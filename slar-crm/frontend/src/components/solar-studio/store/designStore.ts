@@ -3,6 +3,7 @@
 // =============================================================================
 
 import { create } from 'zustand';
+import { message } from 'antd';
 import type {
   ToolType, ViewMode, DesignRoof, DesignObstruction, DesignSubArray,
   DesignInverter, DesignDimension, DesignTextBlock, DesignData,
@@ -15,33 +16,73 @@ import { generateStructure, resolveMountingConfig } from '../engine/MountingStru
 
 // ─── Module & Inverter Databases ─────────────────────────────────────────────
 
-export const MODULE_DATABASE: ModuleSpec[] = [
-  { id: 'ws440', brand: 'Waaree', model: 'WS-440M', wattage: 440, lengthMm: 2108, widthMm: 1048, voc: 49.5, isc: 10.8, vmpp: 41.5, impp: 10.3, efficiency: 0.215, tempCoeffVoc: -0.0028, weightKg: 22.5 },
-  { id: 'ws540', brand: 'Waaree', model: 'WS-540M', wattage: 540, lengthMm: 2272, widthMm: 1134, voc: 49.9, isc: 13.7, vmpp: 42.0, impp: 12.9, efficiency: 0.209, tempCoeffVoc: -0.0028, weightKg: 27.5 },
-  { id: 'ws580', brand: 'Waaree', model: 'WS-580M', wattage: 580, lengthMm: 2382, widthMm: 1134, voc: 51.5, isc: 14.2, vmpp: 43.2, impp: 13.4, efficiency: 0.221, tempCoeffVoc: -0.0028, weightKg: 29.0 },
-  { id: 'adt440', brand: 'Adani Solar', model: 'ADT440MH4', wattage: 440, lengthMm: 2094, widthMm: 1038, voc: 49.2, isc: 10.9, vmpp: 41.2, impp: 10.4, efficiency: 0.213, tempCoeffVoc: -0.0029, weightKg: 22.0 },
-  { id: 'adt545', brand: 'Adani Solar', model: 'ADT545MH4', wattage: 545, lengthMm: 2278, widthMm: 1134, voc: 50.1, isc: 13.8, vmpp: 42.5, impp: 13.0, efficiency: 0.211, tempCoeffVoc: -0.0028, weightKg: 27.8 },
-  { id: 'tp435', brand: 'Tata Power Solar', model: 'TP435M72', wattage: 435, lengthMm: 2094, widthMm: 1038, voc: 48.8, isc: 10.8, vmpp: 40.9, impp: 10.2, efficiency: 0.211, tempCoeffVoc: -0.0029, weightKg: 22.0 },
-  { id: 'tp540', brand: 'Tata Power Solar', model: 'TP540M144', wattage: 540, lengthMm: 2274, widthMm: 1134, voc: 50.2, isc: 13.65, vmpp: 42.3, impp: 12.88, efficiency: 0.209, tempCoeffVoc: -0.0027, weightKg: 27.4 },
-  { id: 'jk580', brand: 'JinkoSolar', model: 'Tiger Neo 580N', wattage: 580, lengthMm: 2465, widthMm: 1134, voc: 52.2, isc: 13.99, vmpp: 44.4, impp: 13.07, efficiency: 0.224, tempCoeffVoc: -0.0024, weightKg: 31.0 },
-  { id: 'lo430', brand: 'LONGi', model: 'Hi-MO 6 430M', wattage: 430, lengthMm: 1722, widthMm: 1134, voc: 41.9, isc: 13.18, vmpp: 35.2, impp: 12.23, efficiency: 0.220, tempCoeffVoc: -0.0026, weightKg: 21.3 },
-  { id: 'lo580', brand: 'LONGi', model: 'Hi-MO 7 580M', wattage: 580, lengthMm: 2278, widthMm: 1134, voc: 45.7, isc: 16.43, vmpp: 38.8, impp: 14.95, efficiency: 0.225, tempCoeffVoc: -0.0025, weightKg: 28.0 },
+export let MODULE_DATABASE: ModuleSpec[] = [
+  // Residential (1-20 kW)
+  { id: 'res400', brand: 'Generic', model: '400W Mono PERC', wattage: 400, lengthMm: 1722, widthMm: 1134, voc: 41.5, isc: 12.5, vmpp: 34.5, impp: 11.6, efficiency: 0.205, tempCoeffVoc: -0.0028, weightKg: 21.0, category: 'residential' },
+  { id: 'res420', brand: 'Generic', model: '420W TOPCon', wattage: 420, lengthMm: 1722, widthMm: 1134, voc: 42.0, isc: 12.8, vmpp: 35.0, impp: 12.0, efficiency: 0.215, tempCoeffVoc: -0.0026, weightKg: 21.0, category: 'residential' },
+  { id: 'res450', brand: 'Generic', model: '450W TOPCon', wattage: 450, lengthMm: 1722, widthMm: 1134, voc: 42.5, isc: 13.5, vmpp: 35.5, impp: 12.7, efficiency: 0.230, tempCoeffVoc: -0.0025, weightKg: 21.5, category: 'residential' },
+  { id: 'res500', brand: 'Generic', model: '500W TOPCon', wattage: 500, lengthMm: 1908, widthMm: 1134, voc: 43.5, isc: 14.2, vmpp: 36.5, impp: 13.7, efficiency: 0.231, tempCoeffVoc: -0.0025, weightKg: 24.0, category: 'residential' },
+
+  // Commercial (20kW-5MW)
+  { id: 'com540', brand: 'Generic', model: '540W Mono PERC', wattage: 540, lengthMm: 2278, widthMm: 1134, voc: 49.9, isc: 13.7, vmpp: 42.0, impp: 12.9, efficiency: 0.209, tempCoeffVoc: -0.0028, weightKg: 27.5, category: 'commercial' },
+  { id: 'com550', brand: 'Generic', model: '550W Mono PERC', wattage: 550, lengthMm: 2278, widthMm: 1134, voc: 50.1, isc: 13.9, vmpp: 42.2, impp: 13.0, efficiency: 0.213, tempCoeffVoc: -0.0028, weightKg: 27.5, category: 'commercial' },
+  { id: 'com565', brand: 'Generic', model: '565W TOPCon', wattage: 565, lengthMm: 2278, widthMm: 1134, voc: 50.5, isc: 14.1, vmpp: 42.5, impp: 13.3, efficiency: 0.219, tempCoeffVoc: -0.0025, weightKg: 28.0, category: 'commercial' },
+  { id: 'com575', brand: 'Generic', model: '575W TOPCon', wattage: 575, lengthMm: 2278, widthMm: 1134, voc: 51.0, isc: 14.3, vmpp: 42.8, impp: 13.4, efficiency: 0.223, tempCoeffVoc: -0.0025, weightKg: 28.0, category: 'commercial' },
+  { id: 'com580', brand: 'Generic', model: '580W TOPCon', wattage: 580, lengthMm: 2278, widthMm: 1134, voc: 51.5, isc: 14.5, vmpp: 43.0, impp: 13.5, efficiency: 0.225, tempCoeffVoc: -0.0025, weightKg: 28.0, category: 'commercial' },
+  { id: 'com590', brand: 'Generic', model: '590W TOPCon', wattage: 590, lengthMm: 2278, widthMm: 1134, voc: 52.0, isc: 14.7, vmpp: 43.5, impp: 13.6, efficiency: 0.228, tempCoeffVoc: -0.0025, weightKg: 28.0, category: 'commercial' },
+
+  // Utility
+  { id: 'uti600', brand: 'Generic', model: '600W TOPCon', wattage: 600, lengthMm: 2384, widthMm: 1134, voc: 52.5, isc: 15.0, vmpp: 44.0, impp: 13.6, efficiency: 0.222, tempCoeffVoc: -0.0025, weightKg: 31.0, category: 'utility' },
+  { id: 'uti620', brand: 'Generic', model: '620W TOPCon', wattage: 620, lengthMm: 2384, widthMm: 1134, voc: 53.0, isc: 15.3, vmpp: 44.5, impp: 13.9, efficiency: 0.229, tempCoeffVoc: -0.0025, weightKg: 31.0, category: 'utility' },
+  { id: 'uti650', brand: 'Generic', model: '650W Bifacial TOPCon', wattage: 650, lengthMm: 2384, widthMm: 1303, voc: 53.5, isc: 16.0, vmpp: 45.0, impp: 14.4, efficiency: 0.209, tempCoeffVoc: -0.0025, weightKg: 34.0, category: 'utility' },
+  { id: 'uti700', brand: 'Generic', model: '700W Bifacial TOPCon', wattage: 700, lengthMm: 2384, widthMm: 1303, voc: 54.5, isc: 16.8, vmpp: 46.0, impp: 15.2, efficiency: 0.225, tempCoeffVoc: -0.0025, weightKg: 34.5, category: 'utility' },
 ];
 
-export const INVERTER_DATABASE: InverterSpec[] = [
-  { id: 'hv3', brand: 'Havells', model: 'Solero 3kW', capacityKw: 3, maxInputVoltage: 600, mpptCount: 2, minString: 5, maxString: 12, efficiency: 0.975, phase: 'Single' },
-  { id: 'hv5', brand: 'Havells', model: 'Solero 5kW', capacityKw: 5, maxInputVoltage: 800, mpptCount: 2, minString: 7, maxString: 16, efficiency: 0.974, phase: 'Single' },
-  { id: 'sl10', brand: 'Solis', model: 'S5-GR3P10K', capacityKw: 10, maxInputVoltage: 1000, mpptCount: 3, minString: 8, maxString: 20, efficiency: 0.980, phase: 'Three' },
-  { id: 'gr10', brand: 'Growatt', model: 'MID 10KTL3-X', capacityKw: 10, maxInputVoltage: 1000, mpptCount: 4, minString: 7, maxString: 23, efficiency: 0.984, phase: 'Three' },
-  { id: 'hw10', brand: 'Huawei', model: 'SUN2000-10KTL', capacityKw: 10, maxInputVoltage: 1100, mpptCount: 4, minString: 8, maxString: 22, efficiency: 0.985, phase: 'Three' },
-  { id: 'gw5', brand: 'GoodWe', model: 'GW5048-EM', capacityKw: 5, maxInputVoltage: 600, mpptCount: 2, minString: 6, maxString: 14, efficiency: 0.977, phase: 'Single' },
-  { id: 'fr10', brand: 'Fronius', model: 'Symo 10.0-3', capacityKw: 10, maxInputVoltage: 1000, mpptCount: 3, minString: 7, maxString: 20, efficiency: 0.980, phase: 'Three' },
-  { id: 'dl10', brand: 'Delta', model: 'M10A 3PH10K', capacityKw: 10, maxInputVoltage: 1000, mpptCount: 4, minString: 8, maxString: 22, efficiency: 0.980, phase: 'Three' },
+export let INVERTER_DATABASE: InverterSpec[] = [
+  // Residential
+  { id: 'resi1', brand: 'Generic', model: '1kW String', capacityKw: 1, maxInputVoltage: 500, mpptCount: 1, minString: 3, maxString: 6, efficiency: 0.97, phase: 'Single', category: 'residential' },
+  { id: 'resi2', brand: 'Generic', model: '2kW String', capacityKw: 2, maxInputVoltage: 500, mpptCount: 1, minString: 4, maxString: 8, efficiency: 0.97, phase: 'Single', category: 'residential' },
+  { id: 'resi3', brand: 'Generic', model: '3kW String', capacityKw: 3, maxInputVoltage: 600, mpptCount: 2, minString: 5, maxString: 12, efficiency: 0.975, phase: 'Single', category: 'residential' },
+  { id: 'resi5', brand: 'Generic', model: '5kW String', capacityKw: 5, maxInputVoltage: 600, mpptCount: 2, minString: 6, maxString: 14, efficiency: 0.975, phase: 'Single', category: 'residential' },
+  { id: 'resi6', brand: 'Generic', model: '6kW String', capacityKw: 6, maxInputVoltage: 600, mpptCount: 2, minString: 6, maxString: 16, efficiency: 0.975, phase: 'Single', category: 'residential' },
+  { id: 'resi8', brand: 'Generic', model: '8kW String', capacityKw: 8, maxInputVoltage: 1000, mpptCount: 2, minString: 7, maxString: 20, efficiency: 0.98, phase: 'Three', category: 'residential' },
+  { id: 'resi10', brand: 'Generic', model: '10kW String', capacityKw: 10, maxInputVoltage: 1000, mpptCount: 2, minString: 8, maxString: 22, efficiency: 0.98, phase: 'Three', category: 'residential' },
+
+  // Commercial
+  { id: 'com20', brand: 'Generic', model: '20kW String', capacityKw: 20, maxInputVoltage: 1000, mpptCount: 3, minString: 8, maxString: 22, efficiency: 0.982, phase: 'Three', category: 'commercial' },
+  { id: 'com30', brand: 'Generic', model: '30kW String', capacityKw: 30, maxInputVoltage: 1000, mpptCount: 4, minString: 8, maxString: 22, efficiency: 0.984, phase: 'Three', category: 'commercial' },
+  { id: 'com50', brand: 'Generic', model: '50kW String', capacityKw: 50, maxInputVoltage: 1100, mpptCount: 5, minString: 10, maxString: 24, efficiency: 0.985, phase: 'Three', category: 'commercial' },
+  { id: 'com80', brand: 'Generic', model: '80kW String', capacityKw: 80, maxInputVoltage: 1100, mpptCount: 6, minString: 10, maxString: 24, efficiency: 0.985, phase: 'Three', category: 'commercial' },
+  { id: 'com100', brand: 'Generic', model: '100kW String', capacityKw: 100, maxInputVoltage: 1100, mpptCount: 9, minString: 12, maxString: 24, efficiency: 0.986, phase: 'Three', category: 'commercial' },
+  { id: 'com110', brand: 'Generic', model: '110kW String', capacityKw: 110, maxInputVoltage: 1100, mpptCount: 9, minString: 12, maxString: 24, efficiency: 0.987, phase: 'Three', category: 'commercial' },
+  { id: 'com125', brand: 'Generic', model: '125kW String', capacityKw: 125, maxInputVoltage: 1500, mpptCount: 10, minString: 15, maxString: 30, efficiency: 0.99, phase: 'Three', category: 'commercial' },
+
+  // Utility
+  { id: 'uti250', brand: 'Generic', model: '250kW Central', capacityKw: 250, maxInputVoltage: 1500, mpptCount: 12, minString: 15, maxString: 30, efficiency: 0.99, phase: 'Three', category: 'utility' },
+  { id: 'uti500', brand: 'Generic', model: '500kW Central', capacityKw: 500, maxInputVoltage: 1500, mpptCount: 1, minString: 15, maxString: 30, efficiency: 0.99, phase: 'Three', category: 'utility' },
+  { id: 'uti1000', brand: 'Generic', model: '1MW Central', capacityKw: 1000, maxInputVoltage: 1500, mpptCount: 1, minString: 15, maxString: 30, efficiency: 0.99, phase: 'Three', category: 'utility' },
+  { id: 'uti2500', brand: 'Generic', model: '2.5MW Central', capacityKw: 2500, maxInputVoltage: 1500, mpptCount: 1, minString: 15, maxString: 30, efficiency: 0.99, phase: 'Three', category: 'utility' },
+  { id: 'uti3125', brand: 'Generic', model: '3.125MW Central', capacityKw: 3125, maxInputVoltage: 1500, mpptCount: 1, minString: 15, maxString: 30, efficiency: 0.99, phase: 'Three', category: 'utility' },
 ];
+
+export async function fetchSolarDatabases() {
+  try {
+    const authHeader = { 'Authorization': `Bearer ${localStorage.getItem('token') || ''}` };
+    const pRes = await fetch((import.meta.env.VITE_API_URL || 'http://localhost:4000/api') + '/solar-engine/panels', { headers: authHeader });
+    const iRes = await fetch((import.meta.env.VITE_API_URL || 'http://localhost:4000/api') + '/solar-engine/inverters', { headers: authHeader });
+    if (pRes.ok) { const d = await pRes.json(); if (d.success && d.data?.length) MODULE_DATABASE = d.data; }
+    if (iRes.ok) { const d = await iRes.json(); if (d.success && d.data?.length) INVERTER_DATABASE = d.data; }
+  } catch (e) {
+    console.warn('Using local PV databases (backend fetch failed)', e);
+  }
+}
 
 // ─── Store State Interface ───────────────────────────────────────────────────
 
 interface DesignStoreState {
+  projectId: string | null;
+  projectName: string;
+  projectConfig: { type: 'residential' | 'commercial' | 'utility'; defaultModuleId: string; defaultInverterId: string; } | null;
   // Design data
   roofs: DesignRoof[];
   obstructions: DesignObstruction[];
@@ -50,6 +91,7 @@ interface DesignStoreState {
   dimensions: DesignDimension[];
   textBlocks: DesignTextBlock[];
   solarAccess: SolarAccessResult;
+  elevationMarkers: DesignElevationMarker[];
   bomResults: Record<string, BOMItem[]>;
 
   // UI state
@@ -112,6 +154,14 @@ interface DesignStoreState {
     legendMin: number;
     legendMax: number;
   };
+
+  // Roof heatmaps (ShadingEngine results)
+  roofHeatmaps: Record<string, any>;
+  setRoofHeatmaps: (data: Record<string, any>) => void;
+  
+  // Diagnostic Mode
+  diagnosticPoint: { x: number; y: number; z: number; roofId: string } | null;
+  setDiagnosticPoint: (pt: { x: number; y: number; z: number; roofId: string } | null) => void;
 
   // Energy results
   energyResults: {
@@ -179,6 +229,7 @@ interface DesignStoreState {
   updateInverter: (id: string, updates: Partial<DesignInverter>) => void;
   deleteInverter: (id: string) => void;
   addStringToInverter: (inverterId: string, str: DesignString) => void;
+  autoStringModules: () => void;
 
   // Dimensions
   addDimension: (dim: DesignDimension) => void;
@@ -200,6 +251,7 @@ interface DesignStoreState {
   // Location
   setLocationData: (data: { address: string; lat: number; lng: number; elevation: number; imageUrl: string } | null) => void;
   setProjectOrigin: (origin: { lat: number; lng: number; alt: number } | null) => void;
+  setProjectConfig: (config: DesignStoreState['projectConfig']) => void;
 
   // Sun simulation
   setSunSimulation: (updates: Partial<DesignStoreState['sunSimulation']>) => void;
@@ -231,9 +283,11 @@ interface DesignStoreState {
   pushHistory: () => void;
 
   // Save/Load
-  saveDesign: () => void;
-  loadDesign: (designId: string) => void;
+  saveDesign: () => Promise<void>;
+  loadDesign: (designId: string) => Promise<void>;
+  duplicateElement: () => void;
   exportJSON: () => string;
+  exportPVsystLayout: () => string;
   importJSON: (json: string) => void;
 }
 
@@ -248,13 +302,18 @@ function getDesignData(state: DesignStoreState): DesignData {
     dimensions: state.dimensions,
     textBlocks: state.textBlocks,
     solarAccess: state.solarAccess,
+    elevationMarkers: state.elevationMarkers,
   };
 }
 
 // ─── Create Store ────────────────────────────────────────────────────────────
 
-export const useDesignStore = create<DesignStoreState>((set, get) => ({
-  // Initial design data
+export const useDesignStore = create<DesignStoreState>()((set, get) => ({
+  projectId: null,
+  projectName: '',
+  projectConfig: null,
+
+  // Initial Data
   roofs: [],
   obstructions: [],
   subArrays: [],
@@ -262,6 +321,7 @@ export const useDesignStore = create<DesignStoreState>((set, get) => ({
   dimensions: [],
   textBlocks: [],
   solarAccess: {},
+  elevationMarkers: [],
   bomResults: {},
 
   // UI state
@@ -330,6 +390,14 @@ export const useDesignStore = create<DesignStoreState>((set, get) => ({
     legendMin: 0.7,
     legendMax: 1.0,
   },
+
+  // Roof heatmaps
+  roofHeatmaps: {},
+  setRoofHeatmaps: (data) => set({ roofHeatmaps: data }),
+
+  // Diagnostic mode
+  diagnosticPoint: null,
+  setDiagnosticPoint: (pt) => set({ diagnosticPoint: pt }),
 
   // Energy results
   energyResults: {
@@ -534,6 +602,141 @@ export const useDesignStore = create<DesignStoreState>((set, get) => ({
       isDirty: true,
     }));
   },
+  autoStringModules: () => {
+    get().pushHistory();
+    const { inverters, subArrays } = get();
+    if (subArrays.length === 0) {
+      message.warning("Please place some solar modules first.");
+      return;
+    }
+    const newInverters = inverters.map(inv => ({ ...inv, strings: [] as DesignString[] }));
+    let inverterIndex = 0;
+
+    const allModules: {id: string, spec: ModuleSpec}[] = [];
+    subArrays.forEach(sa => {
+      const spec = MODULE_DATABASE.find(m => m.id === sa.moduleSpecId);
+      if (spec) sa.modules.forEach(m => allModules.push({id: m.id, spec}));
+    });
+
+    let moduleIndex = 0;
+
+    let needsMoreInverters = false;
+    do {
+      needsMoreInverters = false;
+      while (moduleIndex < allModules.length && inverterIndex < newInverters.length) {
+        let currentInverter = newInverters[inverterIndex];
+        let invSpec = INVERTER_DATABASE.find(s => s.id === currentInverter.inverterSpecId);
+        
+        if (!invSpec) {
+          inverterIndex++;
+          continue;
+        }
+
+        let dcCapacityW = invSpec.capacityKw * 1000 * 1.5; 
+        let currentInverterW = 0;
+        
+        const maxStr = invSpec.maxString;
+        const minStr = invSpec.minString;
+
+        let currentMppt = 0;
+        let stringAddedToInverter = true;
+
+        while (moduleIndex < allModules.length && currentInverterW < dcCapacityW && stringAddedToInverter) {
+          stringAddedToInverter = false;
+
+          const remainingModules = allModules.length - moduleIndex;
+          let stringSize = 0;
+          let stringW = 0;
+          let winterVocTotal = 0;
+          
+          for (let i = 0; i < remainingModules; i++) {
+              const spec = allModules[moduleIndex + i].spec;
+              
+              // Voc(T) = Voc(STC) * (1 + tempCoeff * (T - 25)) 
+              // Delhi winter worst case: -5C
+              const vocWinter = spec.voc * (1 + spec.tempCoeffVoc * (-5 - 25));
+
+              if (winterVocTotal + vocWinter > invSpec.maxInputVoltage) break;
+              if (stringSize >= maxStr) break;
+              if (stringW + spec.wattage > (dcCapacityW - currentInverterW) && stringSize >= minStr) break;
+
+              winterVocTotal += vocWinter;
+              stringSize++;
+              stringW += spec.wattage;
+          }
+
+          if (stringSize >= minStr || (remainingModules > 0 && remainingModules < minStr && inverterIndex === newInverters.length - 1)) {
+            // Fallback for remaining tiny clusters at the very end
+            if (stringSize === 0) { stringSize = remainingModules; }
+
+            const stringModuleIds = [];
+            for (let i = 0; i < stringSize; i++) {
+              stringModuleIds.push(allModules[moduleIndex].id);
+              moduleIndex++;
+            }
+
+            currentInverter.strings.push({
+              id: uid(),
+              inverterPlacementId: currentInverter.id,
+              mpptIndex: currentMppt,
+              moduleIds: stringModuleIds,
+              wireSize: 4 // default 4 sqmm
+            });
+
+            currentInverterW += stringW;
+            currentMppt = (currentMppt + 1) % invSpec.mpptCount;
+            stringAddedToInverter = true;
+          } else if (stringSize > 0 && stringSize < minStr) {
+             // Not enough to make a valid string, and not the last inverter
+             break;
+          }
+        }
+
+        inverterIndex++;
+      }
+
+      if (moduleIndex < allModules.length) {
+         const remainingModulesCount = allModules.length - moduleIndex;
+         const remainingW = allModules.slice(moduleIndex).reduce((sum, m) => sum + m.spec.wattage, 0);
+         const requiredKw = (remainingW / 1000).toFixed(1);
+         
+         const lastInv = newInverters.length > 0 ? newInverters[newInverters.length - 1] : null;
+         const templateSpecId = lastInv ? lastInv.inverterSpecId : (get().projectConfig?.defaultInverterId || INVERTER_DATABASE[0].id);
+         const templateSpec = INVERTER_DATABASE.find(s => s.id === templateSpecId);
+
+           if (templateSpec) {
+             const dcCapacityKw = templateSpec.capacityKw * 1.5;
+             const invertersNeeded = Math.ceil(parseFloat(requiredKw) / dcCapacityKw);
+             
+             message.info(`Automatically added ${invertersNeeded} x ${templateSpec.brand} ${templateSpec.capacityKw}kW inverter(s) to handle the remaining ${requiredKw} kW load.`);
+             
+             const baseLastInvX = lastInv?.x || (allModules[0]?.x || 0);
+             const baseLastInvY = lastInv?.y || ((allModules[0]?.y || 0) + 40);
+             const startX = lastInv ? baseLastInvX + 25 : baseLastInvX;
+             const startY = baseLastInvY;
+             const MAX_COLS = 8;
+             
+             for (let i = 0; i < invertersNeeded; i++) {
+               const col = i % MAX_COLS;
+               const row = Math.floor(i / MAX_COLS);
+               newInverters.push({
+                 id: uid(),
+                 inverterSpecId: templateSpecId,
+                 x: startX + col * 20,
+                 y: startY + row * 20,
+                 quantity: 1,
+                 strings: []
+               });
+             }
+           needsMoreInverters = true;
+         } else {
+           message.warning(`Not enough inverter capacity: ${remainingModulesCount} modules (${requiredKw} kW) could not be stringed. Please place more inverters.`);
+         }
+      }
+    } while (needsMoreInverters);
+
+    set({ inverters: newInverters, isDirty: true });
+  },
 
   // ─── Dimensions ──────────────────────────────────────────────────────────
 
@@ -587,11 +790,17 @@ export const useDesignStore = create<DesignStoreState>((set, get) => ({
 
   // ─── Location ────────────────────────────────────────────────────────────
 
-  setLocationData: (data) => set({
-    locationData: data,
-    projectOrigin: data ? { lat: data.lat, lng: data.lng, alt: data.elevation } : null
-  }),
-  setProjectOrigin: (origin) => set({ projectOrigin: origin }),
+  setLocationData: (data) => {
+    set({ locationData: data, projectOrigin: data ? { lat: data.lat, lng: data.lng, alt: data.elevation } : null });
+    get().pushHistory();
+  },
+  setProjectOrigin: (origin) => {
+    set({ projectOrigin: origin });
+    get().pushHistory();
+  },
+  setProjectConfig: (config) => {
+    set({ projectConfig: config });
+  },
 
   // ─── Sun simulation ──────────────────────────────────────────────────────
 
@@ -780,34 +989,123 @@ export const useDesignStore = create<DesignStoreState>((set, get) => ({
 
   // ─── Save / Load ─────────────────────────────────────────────────────────
 
-  saveDesign: () => {
+  saveDesign: async () => {
     const s = get();
     const data = getDesignData(s);
-    const key = 'solar_design_' + (window.location.pathname.split('/').pop() || 'default');
-    localStorage.setItem(key, JSON.stringify(data));
-    set({ isDirty: false, lastSaved: new Date().toISOString() });
+    try {
+      const authHeader = {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${localStorage.getItem('token') || ''}`
+      };
+      const res = await fetch((import.meta.env.VITE_API_URL || 'http://localhost:4000/api') + '/solar-projects', {
+        method: 'POST',
+        headers: authHeader,
+        body: JSON.stringify({
+          id: s.projectId,
+          name: s.projectName,
+          lat: s.lat,
+          lng: s.lng,
+          designData: data
+        })
+      });
+      const json = await res.json();
+      if (json.success) {
+        set({
+          projectId: json.data.project.id,
+          projectName: json.data.project.name,
+          isDirty: false,
+          lastSaved: new Date().toISOString()
+        });
+      }
+    } catch (e) {
+      console.error('Failed to save project to cloud', e);
+      const key = 'solar_design_fallback';
+      localStorage.setItem(key, JSON.stringify(data));
+      set({ isDirty: false, lastSaved: new Date().toISOString() });
+    }
   },
 
-  loadDesign: (designId) => {
-    const key = 'solar_design_' + designId;
-    const raw = localStorage.getItem(key);
-    if (!raw) return;
+  loadDesign: async (designId) => {
     try {
-      const data: DesignData = JSON.parse(raw);
-      set({
-        ...data,
-        isDirty: false,
-        history: [],
-        historyIndex: -1,
+      const authHeader = { 'Authorization': `Bearer ${localStorage.getItem('token') || ''}` };
+      const res = await fetch((import.meta.env.VITE_API_URL || 'http://localhost:4000/api') + `/solar-projects/${designId}`, {
+        headers: authHeader
       });
+      const json = await res.json();
+      if (json.success) {
+        const p = json.data.project;
+        const data: DesignData = p.designData;
+        set({
+          ...data,
+          projectId: p.id,
+          projectName: p.name,
+          lat: p.lat,
+          lng: p.lng,
+          isDirty: false,
+          history: [],
+          historyIndex: -1,
+        });
+      }
     } catch (e) {
-      console.error('Failed to load design', e);
+      console.error('Failed to load project from cloud', e);
+      const key = 'solar_design_' + designId;
+      const raw = localStorage.getItem(key);
+      if (raw) {
+         set({
+            ...JSON.parse(raw),
+            isDirty: false,
+            history: [],
+            historyIndex: -1
+         });
+      }
     }
   },
 
   exportJSON: () => {
     const s = get();
     return JSON.stringify(getDesignData(s), null, 2);
+  },
+
+  exportPVsystLayout: () => {
+    const s = get();
+    const rows = ['Module ID,X(m),Y(m),Z(m),Azimuth,Tilt,String ID,Inverter ID'];
+    s.subArrays.forEach(sa => {
+       const tilt = sa.tilt || 15;
+       const azimuth = sa.azimuth || 180;
+       sa.modules.forEach(mod => {
+          let strId = '';
+          let invId = '';
+          s.inverters.forEach(inv => {
+             inv.strings.forEach((str, strIdx) => {
+                if (str.moduleIds.includes(mod.id)) {
+                   strId = str.id || `String_${strIdx}`;
+                   invId = inv.id;
+                }
+             });
+          });
+          const xM = mod.x / s.pxPerMeter;
+          const yM = mod.y / s.pxPerMeter;
+          // Interpolate terrain elevation if exists, otherwise 0
+          let zM = 0;
+          if (s.elevationMarkers.length > 0) {
+              // Basic inverse distance weighting
+              let num = 0;
+              let den = 0;
+              s.elevationMarkers.forEach(em => {
+                  const dx = (mod.x - em.x) / s.pxPerMeter;
+                  const dy = (mod.y - em.y) / s.pxPerMeter;
+                  const dist = Math.sqrt(dx*dx + dy*dy);
+                  if (dist < 0.1) { zM = em.elevationM; return; }
+                  const w = 1 / (dist * dist);
+                  num += em.elevationM * w;
+                  den += w;
+              });
+              if (den > 0 && zM === 0) zM = num / den;
+          }
+          rows.push(`${mod.id},${xM.toFixed(3)},${yM.toFixed(3)},${zM.toFixed(3)},${azimuth},${tilt},${strId},${invId}`);
+       });
+    });
+    return rows.join('\\n');
   },
 
   importJSON: (json) => {

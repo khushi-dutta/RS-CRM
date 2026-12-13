@@ -8,6 +8,11 @@ import { prisma } from '../lib/clients';
 import { generateInvoicePDF, InvoiceLineItem } from './invoice.service';
 import { generateAgreementPDF } from './agreement.service';
 import { uploadBufferToS3 } from '../utils/s3';
+import { JwtPayload } from '@slar-crm/shared';
+import { checklistFromProposal } from './fulfilment.service';
+import { HttpError, assertNotCustomer, findLeadForUser, findProposalForUser } from '../utils/access';
+import { nextCode, withUniqueRetry } from '../utils/codes';
+import { splitAddress } from '../utils/lead';
 
 // ─── Constants ─────────────────────────────────────────────────────────────────
 
@@ -40,348 +45,315 @@ const HSN = {
   install: '998521',
 };
 
-// ─── Sequence generators ───────────────────────────────────────────────────────
+// ─── Build the invoice from the proposal ─────────────────────────────────────────
 
-async function nextCustomerCode(): Promise<string> {
-  const year = new Date().getFullYear();
-  const count = await prisma.customer.count({ where: { customerCode: { startsWith: `CUST-${year}` } } });
-  return `CUST-${year}-${String(count + 1).padStart(4, '0')}`;
-}
+const SUBSIDY_LABELS: Record<string, string> = {
+  BOTH: 'PM Surya Ghar + State Scheme',
+  PM_SURYA_GHAR: 'PM Surya Ghar Yojana',
+  CM_SCHEME: 'State Scheme',
+};
 
-async function nextInvoiceNumber(): Promise<string> {
-  const year = new Date().getFullYear();
-  const count = await prisma.invoice.count({ where: { invoiceNumber: { startsWith: `INV-${year}` } } });
-  return `INV-${year}-${String(count + 1).padStart(4, '0')}`;
-}
+/**
+ * The customer pays what the proposal quoted. A proposal stores only its totals, so standard rates
+ * decide how the quoted total is shared between the lines, and the lines always add up to it exactly.
+ */
+export function buildInvoice(proposal: any) {
+  const total = Math.round(proposal.totalCost);
+  const netPayable = Math.round(proposal.netCost);
+  if (!(total > 0) || netPayable < 0 || netPayable > total) {
+    throw new HttpError(409, 'INVALID_PROPOSAL_PRICE', 'This proposal has no valid price. Revise it before closing the deal');
+  }
 
-// ─── Build line items from proposal ─────────────────────────────────────────────
-
-function buildLineItems(proposal: any): InvoiceLineItem[] {
-  const panelCostPerUnit = Math.round(proposal.panelWattage * 28); // ₹28/W default
-  const panelBase = panelCostPerUnit * proposal.panelCount;
-  const panelGst = Math.round(panelBase * 0.12);
-
-  const inverterBase = Math.round(proposal.inverterCapacity * 9000);
-  const inverterGst = Math.round(inverterBase * 0.18);
-
-  const structureBase = Math.round(proposal.systemSizeKw * 7000);
-  const structureGst = Math.round(structureBase * 0.12);
-
-  const cablesBase = Math.round(proposal.systemSizeKw * 3500);
-  const cablesGst = Math.round(cablesBase * 0.18);
-
-  const installBase = Math.round(proposal.systemSizeKw * 4000);
-  const installGst = Math.round(installBase * 0.18);
-
-  const items: InvoiceLineItem[] = [
+  const kw = proposal.systemSizeKw;
+  const parts = [
     {
       description: `${proposal.panelBrand} ${proposal.panelModel} ${proposal.panelWattage}Wp Solar Panel`,
-      hsn: HSN.panel,
-      qty: proposal.panelCount,
-      unit: 'Nos',
-      rate: panelCostPerUnit,
-      gstPct: 12,
-      amount: panelBase,
-      gstAmount: panelGst,
-      total: panelBase + panelGst,
+      hsn: HSN.panel, qty: proposal.panelCount, unit: 'Nos', gstPct: 12,
+      base: proposal.panelWattage * 28 * proposal.panelCount,
     },
     {
       description: `${proposal.inverterBrand} ${proposal.inverterModel} ${proposal.inverterCapacity}kW On-Grid Inverter`,
-      hsn: HSN.inverter,
-      qty: 1,
-      unit: 'Nos',
-      rate: inverterBase,
-      gstPct: 18,
-      amount: inverterBase,
-      gstAmount: inverterGst,
-      total: inverterBase + inverterGst,
+      hsn: HSN.inverter, qty: 1, unit: 'Nos', gstPct: 18, base: proposal.inverterCapacity * 9000,
     },
-    {
-      description: 'MS/GI Mounting Structure with Hardware',
-      hsn: HSN.structure,
-      qty: proposal.systemSizeKw,
-      unit: 'kW',
-      rate: 7000,
-      gstPct: 12,
-      amount: structureBase,
-      gstAmount: structureGst,
-      total: structureBase + structureGst,
-    },
-    {
-      description: 'DC/AC Cables, MC4 Connectors, Cable Trays',
-      hsn: HSN.cable,
-      qty: proposal.systemSizeKw,
-      unit: 'kW',
-      rate: 3500,
-      gstPct: 18,
-      amount: cablesBase,
-      gstAmount: cablesGst,
-      total: cablesBase + cablesGst,
-    },
-    {
-      description: 'Installation, Commissioning & Net Meter Application',
-      hsn: HSN.install,
-      qty: 1,
-      unit: 'Job',
-      rate: installBase,
-      gstPct: 18,
-      amount: installBase,
-      gstAmount: installGst,
-      total: installBase + installGst,
-    },
-  ];
+    { description: 'MS/GI Mounting Structure with Hardware', hsn: HSN.structure, qty: kw, unit: 'kW', gstPct: 12, base: kw * 7000 },
+    { description: 'DC/AC Cables, MC4 Connectors, Cable Trays', hsn: HSN.cable, qty: kw, unit: 'kW', gstPct: 18, base: kw * 3500 },
+    { description: 'Installation, Commissioning & Net Meter Application', hsn: HSN.install, qty: 1, unit: 'Job', gstPct: 18, base: kw * 4000 },
+  ].filter((part) => part.base > 0);
 
-  if (proposal.subsidyAmount && proposal.subsidyAmount > 0) {
-    const sub = Math.round(proposal.subsidyAmount);
-    items.push({
-      description: `Govt. Subsidy Deduction (${proposal.subsidyScheme || 'PM Surya Ghar Yojana'})`,
-      hsn: '—',
-      qty: 1,
-      unit: 'Lump',
-      rate: -sub,
-      gstPct: 0,
-      amount: -sub,
-      gstAmount: 0,
-      total: -sub,
-      isDeduction: true,
+  const withGst = (part: { base: number; gstPct: number }) => part.base * (1 + part.gstPct / 100);
+  const standardTotal = parts.reduce((sum, part) => sum + withGst(part), 0);
+  if (!parts.length) throw new HttpError(409, 'INVALID_PROPOSAL', 'This proposal has no equipment. Revise it before closing the deal');
+
+  let left = total;
+  const lineItems: InvoiceLineItem[] = parts.map(({ base, ...part }, i) => {
+    const isLast = i === parts.length - 1;
+    const lineTotal = isLast ? left : Math.round((withGst({ base, gstPct: part.gstPct }) / standardTotal) * total);
+    left -= lineTotal;
+    const amount = Math.round(lineTotal / (1 + part.gstPct / 100));
+    return {
+      ...part,
+      rate: Math.round((amount / part.qty) * 100) / 100,
+      amount,
+      gstAmount: lineTotal - amount,
+      total: lineTotal,
+    };
+  });
+
+  const subtotal = lineItems.reduce((sum, item) => sum + item.amount, 0);
+  const totalGST = lineItems.reduce((sum, item) => sum + item.gstAmount, 0);
+  const subsidyDeduction = total - netPayable;
+
+  if (subsidyDeduction > 0) {
+    lineItems.push({
+      description: `Govt. Subsidy Deduction (${SUBSIDY_LABELS[proposal.subsidyScheme] || proposal.subsidyScheme || 'PM Surya Ghar Yojana'})`,
+      hsn: '—', qty: 1, unit: 'Lump', rate: -subsidyDeduction, gstPct: 0,
+      amount: -subsidyDeduction, gstAmount: 0, total: -subsidyDeduction, isDeduction: true,
     });
   }
 
-  return items;
+  return { lineItems, subtotal, totalGST, subsidyDeduction, netPayable };
 }
 
-// ─── Round-robin doc officer assignment ──────────────────────────────────────────
+// ─── Doc officer assignment ───────────────────────────────────────────────────────
 
-async function assignDocOfficer(): Promise<string | null> {
-  try {
-    const docUsers = await prisma.user.findMany({
-      where: { role: 'DOCUMENTATION' as any, isActive: true },
-      include: { _count: { select: { docCustomers: true } } },
+/** The least busy documentation officer of the dealer, or of the main company if the dealer has none. */
+async function pickDocOfficer(dealerId: string | null) {
+  const findLeastBusy = async (scope: string | null) => {
+    const officers = await prisma.user.findMany({
+      where: { role: 'DOCUMENTATION', isActive: true, dealerId: scope },
+      select: { id: true, _count: { select: { docCustomers: true } } },
       orderBy: { id: 'asc' },
     });
-    if (!docUsers.length) return null;
-    // Pick the one with fewest active customers
-    docUsers.sort((a: any, b: any) => a._count.docCustomers - b._count.docCustomers);
-    return docUsers[0].id;
-  } catch {
+    return officers.sort((x, y) => x._count.docCustomers - y._count.docCustomers)[0]?.id ?? null;
+  };
+  return (dealerId && (await findLeastBusy(dealerId))) || findLeastBusy(null);
+}
+
+// ─── Documents ────────────────────────────────────────────────────────────────
+
+/** Creates, stores and records one PDF. The deal stands even if this fails, so it reports instead of throwing. */
+async function storePdf(
+  type: 'INVOICE' | 'AGREEMENT', key: string, customerId: string, userId: string, render: () => Promise<Buffer>,
+): Promise<string | null> {
+  try {
+    const url = await uploadBufferToS3(await render(), key, 'application/pdf');
+    await prisma.document.create({ data: { customerId, type, url, uploadedBy: userId } });
+    return url;
+  } catch (err: any) {
+    console.error(`[deal] Could not store ${key}: ${err.message}`);
     return null;
   }
 }
 
-// ─── S3 upload helper ─────────────────────────────────────────────────────────
+// ─── Close deal ───────────────────────────────────────────────────────────────
 
-async function uploadToS3(buffer: Buffer, key: string, contentType = 'application/pdf'): Promise<string> {
-  try {
-    return await uploadBufferToS3(buffer, key, contentType);
-  } catch {
-    return `local://${key}`;
+async function loadDeal(user: JwtPayload, leadId: string, proposalId: string) {
+  const lead = await findLeadForUser(user, leadId);
+  const proposal = await findProposalForUser(user, proposalId);
+  if (proposal.leadId !== lead.id) throw new HttpError(404, 'NOT_FOUND', 'Proposal does not belong to this lead');
+  await assertNotCustomer(lead.id);
+  if (lead.status === 'LOST') throw new HttpError(409, 'LEAD_LOST', 'This lead is marked as lost. Change its status before closing the deal');
+
+  // DRAFT is allowed in case the salesperson agrees the price in person and skips the send step
+  if (!['DRAFT', 'SENT', 'ACCEPTED'].includes(proposal.status)) {
+    throw new HttpError(409, 'PROPOSAL_NOT_OPEN', `A proposal that is ${proposal.status.toLowerCase()} cannot be used to close a deal`);
   }
+  return { lead, proposal, invoice: buildInvoice(proposal) };
 }
 
-// ─── Main closeDeal function ──────────────────────────────────────────────────
-
-export async function closeDeal(leadId: string, proposalId: string, userId: string): Promise<any> {
-  // 1. Validate
-  const lead = await prisma.lead.findUnique({ where: { id: leadId }, include: { customer: true } });
-  if (!lead) throw new Error('Lead not found');
-
-  const proposal = await prisma.solarProposal.findUnique({ where: { id: proposalId } });
-  if (!proposal) throw new Error('Proposal not found');
-  if (proposal.leadId !== leadId) throw new Error('Proposal does not belong to this lead');
-
-  // Allow closing from SENT or DRAFT (in case salesperson skips formal send step)
-  const allowedStatuses = ['DRAFT', 'SENT', 'ACCEPTED'];
-  if (!allowedStatuses.includes(proposal.status)) {
-    throw new Error(`Proposal status ${proposal.status} cannot be used to close a deal`);
-  }
-
-  const now = new Date();
-
-  // 2. Generate codes
-  const customerCode = await nextCustomerCode();
-  const invoiceNumber = await nextInvoiceNumber();
-
-  // 3. Build invoice line items
-  const lineItems = buildLineItems(proposal);
-  const subtotal = lineItems.filter(i => !i.isDeduction).reduce((s, i) => s + i.amount, 0);
-  const totalGST = lineItems.filter(i => !i.isDeduction).reduce((s, i) => s + i.gstAmount, 0);
-  const subsidyDeduction = Math.abs(lineItems.find(i => i.isDeduction)?.total || 0);
-  const netPayable = Math.round(subtotal + totalGST - subsidyDeduction);
-
-  // 4. Create customer record
-  const customer = await prisma.customer.create({
-    data: {
-      customerCode,
-      leadId,
-      name: lead.name,
-      phone: lead.phone,
-      email: lead.email || undefined,
-      address: lead.address || '',
-      city: lead.city || '',
-      pincode: lead.pincode || '',
-      lat: lead.lat,
-      lng: lead.lng,
-      zoneId: lead.zoneId,
-      assignedSalesperson: lead.assignedSalesperson,
-      dealerId: lead.dealerId || undefined,
-      status: 'ACTIVE',
-    },
-  });
-
-  // 5. Update lead → customer link
-  await prisma.lead.update({ where: { id: leadId }, data: { status: 'WON' as any, customerId: customer.id } });
-
-  // 6. accept proposal (supersede others)
-  await prisma.solarProposal.updateMany({
-    where: { leadId, id: { not: proposalId } },
-    data: { status: 'REJECTED' as any },
-  });
-  await prisma.solarProposal.update({
-    where: { id: proposalId },
-    data: { status: 'ACCEPTED' as any, customerId: customer.id },
-  });
-
-  // 7. Create Invoice DB record
-  const invoice = await prisma.invoice.create({
-    data: {
-      invoiceNumber,
-      customerId: customer.id,
-      items: lineItems as any,
-      subtotal,
-      gst: totalGST,
-      totalAmount: subtotal + totalGST,
-      paidAmount: 0,
-      dueAmount: netPayable,
-      status: 'DRAFT',
-      generatedBy: userId,
-    },
-  });
-
-  // 8. Generate PDFs
-  const invoicePdfBuffer = await generateInvoicePDF({
-    invoiceNumber,
-    invoiceDate: now,
-    companyName: COMPANY.name,
-    companyAddress: COMPANY.address,
-    companyGSTIN: COMPANY.gstin,
-    companyPAN: COMPANY.pan,
-    companyPhone: COMPANY.phone,
-    companyEmail: COMPANY.email,
-    upiId: COMPANY.upiId,
-    bankName: COMPANY.bankName,
-    accountNo: COMPANY.accountNo,
-    ifsc: COMPANY.ifsc,
-    customerName: customer.name,
-    customerAddress: customer.address,
-    customerPhone: customer.phone,
-    customerEmail: customer.email || '',
-    lineItems,
-    subtotal,
-    totalGST,
-    subsidyDeduction,
-    netPayable,
-  });
-
-  const agreementPdfBuffer = await generateAgreementPDF({
-    agreementNumber: `AGR-${now.getFullYear()}-${customerCode.split('-').pop()}`,
-    date: now,
-    companyName: COMPANY.name,
-    companyAddress: COMPANY.address,
-    companyGSTIN: COMPANY.gstin,
-    companyRep: 'Authorised Signatory',
-    customerName: customer.name,
-    customerAddress: customer.address,
-    customerPhone: customer.phone,
-    customerEmail: customer.email || '',
-    systemKw: proposal.systemSizeKw,
-    panelBrand: proposal.panelBrand,
-    panelModel: proposal.panelModel,
-    panelWattage: proposal.panelWattage,
-    panelCount: proposal.panelCount,
-    inverterBrand: proposal.inverterBrand,
-    inverterModel: proposal.inverterModel,
-    inverterKw: proposal.inverterCapacity,
-    roofType: proposal.roofType,
-    structureType: proposal.structureType,
-    estimatedInstallDays: 15,
-    totalCost: proposal.totalCost,
-    subsidyAmount: proposal.subsidyAmount || 0,
-    netCost: netPayable,
-    milestones: MILESTONE_DEFAULTS.map(m => ({
-      ...m,
-      amount: Math.round(netPayable * m.pct / 100),
-    })),
-  });
-
-  // 9. Upload to S3
-  const invoicePdfUrl = await uploadToS3(invoicePdfBuffer, `invoices/${invoiceNumber}.pdf`);
-  const agreementPdfUrl = await uploadToS3(agreementPdfBuffer, `agreements/AGR-${customerCode}.pdf`);
-
-  // 10. Store Document records
-  await prisma.document.createMany({
-    data: [
-      { customerId: customer.id, type: 'INVOICE' as any, url: invoicePdfUrl, uploadedBy: userId },
-      { customerId: customer.id, type: 'AGREEMENT' as any, url: agreementPdfUrl, uploadedBy: userId },
-    ],
-  });
-
-  // 11. Assign doc officer
-  const docOfficerId = await assignDocOfficer();
-  if (docOfficerId) {
-    await prisma.customer.update({ where: { id: customer.id }, data: { assignedDocumentation: docOfficerId } });
-    await prisma.documentationChecklist.create({
-      data: {
-        customerId: customer.id,
-        assignedTo: docOfficerId,
-        pmSuryaStatus: 'PENDING',
-        cmSchemeApplicable: (proposal.subsidyScheme || '').includes('Delhi'),
-        loanApplicable: proposal.loanApplicable,
-        loanStatus: proposal.loanApplicable ? 'PENDING' : 'NA',
-      },
-    });
-
-    await prisma.notification.create({
-      data: {
-        userId: docOfficerId,
-        type: 'DEAL_CLOSED',
-        title: 'New Customer Assigned',
-        message: `${customer.name} (${customerCode}) has been assigned to you for documentation.`,
-        entityType: 'Customer',
-        entityId: customer.id,
-      },
-    });
-  }
-
-  // 12. Timeline events
-  await prisma.timelineEvent.createMany({
-    data: [
-      { leadId, customerId: customer.id, eventType: 'DEAL_CLOSED', description: `Deal closed! Customer ${customerCode} created (₹${netPayable.toLocaleString('en-IN')})`, performedBy: userId },
-      { leadId, customerId: customer.id, eventType: 'INVOICE_GENERATED', description: `Invoice ${invoiceNumber} generated (₹${netPayable.toLocaleString('en-IN')})`, performedBy: userId },
-      { leadId, customerId: customer.id, eventType: 'AGREEMENT_GENERATED', description: 'Solar installation agreement generated and ready to send', performedBy: userId },
-    ],
-  });
-
-  // 13. Notify admin + project head
-  const leaders = await prisma.user.findMany({ where: { role: { in: ['ADMIN', 'PROJECT_HEAD'] as any[] }, isActive: true }, select: { id: true } });
-  if (leaders.length) {
-    await prisma.notification.createMany({
-      data: leaders.map((u: any) => ({
-        userId: u.id,
-        type: 'DEAL_CLOSED',
-        title: '🎉 Deal Closed!',
-        message: `${lead.name} converted to customer ${customerCode}. System: ${proposal.systemSizeKw}kW, Value: ₹${netPayable.toLocaleString('en-IN')}`,
-        entityType: 'Customer',
-        entityId: customer.id,
-      })),
-    });
-  }
-
+export async function previewDeal(user: JwtPayload, leadId: string, proposalId: string) {
+  const { lead, invoice } = await loadDeal(user, leadId, proposalId);
   return {
-    customer,
-    invoice,
-    invoicePdfUrl,
-    agreementPdfUrl,
-    netPayable,
-    lineItems,
+    ...invoice,
+    customerName: lead.name,
+    customerAddress: [splitAddress(lead.address).address, lead.city, lead.pincode].filter(Boolean).join(', '),
+    companyName: COMPANY.name,
+    companyGSTIN: COMPANY.gstin,
   };
+}
+
+/** The only way a lead becomes a customer. */
+export async function closeDeal(user: JwtPayload, leadId: string, proposalId: string) {
+  const { lead, proposal, invoice: { lineItems, subtotal, totalGST, subsidyDeduction, netPayable } } =
+    await loadDeal(user, leadId, proposalId);
+  const userId = user.id;
+  const now = new Date();
+  const year = now.getFullYear();
+  const amountText = `₹${netPayable.toLocaleString('en-IN')}`;
+
+  const docOfficerId = await pickDocOfficer(lead.dealerId);
+  const leaders = await prisma.user.findMany({
+    where: {
+      role: { in: ['ADMIN', 'PROJECT_HEAD'] },
+      isActive: true,
+      OR: [{ dealerId: null }, ...(lead.dealerId ? [{ dealerId: lead.dealerId }] : [])],
+    },
+    select: { id: true },
+  });
+
+  const { customer, invoice } = await withUniqueRetry((attempt) =>
+    prisma.$transaction(async (tx) => {
+      // This update locks the lead, so when two people close it together the second one stops here.
+      const claimed = await tx.lead.updateMany({ where: { id: lead.id, customerId: null }, data: { status: 'WON' } });
+      if (claimed.count === 0) throw new HttpError(409, 'ALREADY_CUSTOMER', 'This deal is already closed');
+
+      const customerPrefix = `CUST-${year}-`;
+      const lastCustomer = await tx.customer.findFirst({
+        where: { customerCode: { startsWith: customerPrefix } },
+        orderBy: { createdAt: 'desc' },
+        select: { customerCode: true },
+      });
+      const invoicePrefix = `INV-${year}-`;
+      const lastInvoice = await tx.invoice.findFirst({
+        where: { invoiceNumber: { startsWith: invoicePrefix } },
+        orderBy: { createdAt: 'desc' },
+        select: { invoiceNumber: true },
+      });
+
+      const customer = await tx.customer.create({
+        data: {
+          customerCode: nextCode(customerPrefix, lastCustomer?.customerCode, attempt),
+          leadId: lead.id,
+          name: lead.name,
+          phone: lead.phone,
+          email: lead.email,
+          address: splitAddress(lead.address).address || '',
+          city: lead.city || '',
+          pincode: lead.pincode || '',
+          lat: lead.lat,
+          lng: lead.lng,
+          zoneId: lead.zoneId,
+          assignedSalesperson: lead.assignedSalesperson,
+          assignedDocumentation: docOfficerId,
+          dealerId: lead.dealerId,
+          status: 'ACTIVE',
+        },
+      });
+      await tx.lead.update({ where: { id: lead.id }, data: { customerId: customer.id, lostReason: null } });
+
+      await tx.solarProposal.updateMany({
+        where: { leadId: lead.id, id: { not: proposal.id }, status: { not: 'SUPERSEDED' } },
+        data: { status: 'REJECTED' },
+      });
+      await tx.solarProposal.update({
+        where: { id: proposal.id },
+        data: { status: 'ACCEPTED', acceptedAt: proposal.acceptedAt ?? now, customerId: customer.id },
+      });
+
+      const invoice = await tx.invoice.create({
+        data: {
+          invoiceNumber: nextCode(invoicePrefix, lastInvoice?.invoiceNumber, attempt),
+          customerId: customer.id,
+          items: lineItems as any,
+          subtotal,
+          gst: totalGST,
+          // Payments and the PDF read totalAmount as what the customer has to pay, after subsidy.
+          totalAmount: netPayable,
+          paidAmount: 0,
+          dueAmount: netPayable,
+          status: 'DRAFT',
+          generatedBy: userId,
+        },
+      });
+
+      if (docOfficerId) {
+        await tx.documentationChecklist.create({
+          data: {
+            customerId: customer.id,
+            assignedTo: docOfficerId,
+            ...checklistFromProposal(proposal),
+          },
+        });
+      }
+
+      const notify = (recipientId: string, title: string, message: string) => ({
+        userId: recipientId, type: 'DEAL_CLOSED', title, message, entityType: 'Customer', entityId: customer.id,
+      });
+      await tx.notification.createMany({
+        data: [
+          ...(docOfficerId
+            ? [notify(docOfficerId, 'New Customer Assigned', `${customer.name} (${customer.customerCode}) has been assigned to you for documentation.`)]
+            : []),
+          ...leaders.map((leader) =>
+            notify(leader.id, '🎉 Deal Closed!', `${lead.name} converted to customer ${customer.customerCode}. System: ${proposal.systemSizeKw}kW, Value: ${amountText}`)),
+        ],
+      });
+
+      const event = { leadId: lead.id, customerId: customer.id, performedBy: userId };
+      await tx.timelineEvent.createMany({
+        data: [
+          { ...event, eventType: 'DEAL_CLOSED', description: `Deal closed! Customer ${customer.customerCode} created (${amountText})` },
+          { ...event, eventType: 'INVOICE_GENERATED', description: `Invoice ${invoice.invoiceNumber} generated (${amountText})` },
+        ],
+      });
+
+      return { customer, invoice };
+    }, { timeout: 15000 }),
+  );
+
+  // PDFs come after the commit: they are slow, and a storage problem must not undo a closed deal.
+  const { customerCode } = customer;
+  const { invoiceNumber } = invoice;
+  const invoicePdfUrl = await storePdf('INVOICE', `invoices/${invoiceNumber}.pdf`, customer.id, userId, () =>
+    generateInvoicePDF({
+      invoiceNumber,
+      invoiceDate: now,
+      companyName: COMPANY.name,
+      companyAddress: COMPANY.address,
+      companyGSTIN: COMPANY.gstin,
+      companyPAN: COMPANY.pan,
+      companyPhone: COMPANY.phone,
+      companyEmail: COMPANY.email,
+      upiId: COMPANY.upiId,
+      bankName: COMPANY.bankName,
+      accountNo: COMPANY.accountNo,
+      ifsc: COMPANY.ifsc,
+      customerName: customer.name,
+      customerAddress: customer.address,
+      customerPhone: customer.phone,
+      customerEmail: customer.email || '',
+      lineItems,
+      subtotal,
+      totalGST,
+      subsidyDeduction,
+      netPayable,
+    }));
+  const agreementPdfUrl = await storePdf('AGREEMENT', `agreements/AGR-${customerCode}.pdf`, customer.id, userId, () =>
+    generateAgreementPDF({
+      agreementNumber: `AGR-${now.getFullYear()}-${customerCode.split('-').pop()}`,
+      date: now,
+      companyName: COMPANY.name,
+      companyAddress: COMPANY.address,
+      companyGSTIN: COMPANY.gstin,
+      companyRep: 'Authorised Signatory',
+      customerName: customer.name,
+      customerAddress: customer.address,
+      customerPhone: customer.phone,
+      customerEmail: customer.email || '',
+      systemKw: proposal.systemSizeKw,
+      panelBrand: proposal.panelBrand,
+      panelModel: proposal.panelModel,
+      panelWattage: proposal.panelWattage,
+      panelCount: proposal.panelCount,
+      inverterBrand: proposal.inverterBrand,
+      inverterModel: proposal.inverterModel,
+      inverterKw: proposal.inverterCapacity,
+      roofType: proposal.roofType,
+      structureType: proposal.structureType,
+      estimatedInstallDays: 15,
+      totalCost: proposal.totalCost,
+      subsidyAmount: proposal.subsidyAmount || 0,
+      netCost: netPayable,
+      milestones: MILESTONE_DEFAULTS.map(m => ({
+        ...m,
+        amount: Math.round(netPayable * m.pct / 100),
+      })),
+    }));
+
+  const warnings: string[] = [];
+  if (!docOfficerId) warnings.push('No active documentation officer was found. Ask the project head to assign one.');
+  if (!invoicePdfUrl) warnings.push('The invoice PDF could not be saved to storage. You can still download it here.');
+  if (!agreementPdfUrl) warnings.push('The agreement PDF could not be saved to storage and has to be made again.');
+
+  return { customer, invoice, invoicePdfUrl, agreementPdfUrl, netPayable, lineItems, warnings };
 }

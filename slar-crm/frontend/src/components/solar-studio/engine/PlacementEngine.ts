@@ -3,7 +3,7 @@
 // =============================================================================
 
 import type { Point2D, DesignModule, Orientation } from '../store/types';
-import { uid, pointInPolygon, rectFullyInPolygon, rectOverlapsPolygon, insetPolygon, rotatePoint, boundingBox } from '../utils/geometry';
+import { uid, pointInPolygon, rectFullyInPolygon, rectOverlapsPolygon, bufferPolygon, rotatePoint, boundingBox } from '../utils/geometry';
 import { shadowFreeRowSpacing } from '../utils/geometry';
 import RBush from 'rbush';
 
@@ -48,33 +48,17 @@ export function runPlacement(input: PlacementInput): PlacementResult {
     [moduleWidthPx, moduleHeightPx] = [moduleHeightPx, moduleWidthPx];
   }
 
-  // Step 1: Inset polygon for setback
-  const insetPoly = insetPolygon(roofPolygon, setbackPx);
-  if (insetPoly.length < 3) return { modules: [], count: 0 };
+  if (roofPolygon.length < 3) return { modules: [], count: 0 };
 
-  // Step 2: Buffer obstructions
-  const bufferedObs = obstructions.map(obs => {
-    // Simple: expand each vertex outward from centroid
-    const cx = obs.reduce((s, p) => s + p.x, 0) / obs.length;
-    const cy = obs.reduce((s, p) => s + p.y, 0) / obs.length;
-    return obs.map(p => {
-      const dx = p.x - cx;
-      const dy = p.y - cy;
-      const len = Math.hypot(dx, dy);
-      if (len < 1) return { x: p.x + obstructionBufferPx, y: p.y + obstructionBufferPx };
-      return {
-        x: p.x + (dx / len) * obstructionBufferPx,
-        y: p.y + (dy / len) * obstructionBufferPx,
-      };
-    });
-  });
+  // Step 1: Buffer obstructions outward by obstructionBufferPx
+  const bufferedObs = obstructions.map(obs => bufferPolygon(obs, obstructionBufferPx));
 
-  // Step 3: Rotate coordinate system to align with azimuth
+  // Step 2: Rotate coordinate system to align with azimuth
   const rotAngle = -(azimuthDeg - 180) * DEG;
-  const rotatedPoly = insetPoly.map(p => rotatePoint(p, rotAngle));
+  const rotatedPoly = roofPolygon.map(p => rotatePoint(p, rotAngle));
   const rotatedObs = bufferedObs.map(obs => obs.map(p => rotatePoint(p, rotAngle)));
 
-  // Step 4: Spatial index for obstructions (RBush)
+  // Step 3: Spatial index for obstructions (RBush)
   const tree = new RBush();
   const obsItems = rotatedObs.map((obs, i) => {
     const box = boundingBox(obs);
@@ -82,10 +66,10 @@ export function runPlacement(input: PlacementInput): PlacementResult {
   });
   tree.load(obsItems);
 
-  // Step 5: Bounding box of roof
+  // Step 4: Bounding box of roof
   const bb = boundingBox(rotatedPoly);
 
-  // Step 6: Row spacing
+  // Step 5: Row spacing
   const rowSpacing = input.rowSpacingPx;
   const colSpacing = moduleWidthPx + input.colSpacingPx;
 
@@ -97,6 +81,9 @@ export function runPlacement(input: PlacementInput): PlacementResult {
   const modules: DesignModule[] = [];
   const hw = moduleWidthPx / 2;
   const hh = moduleHeightPx / 2;
+  // Expanded half-extents include setback — equivalent to checking against an inset polygon
+  const ehw = hw + setbackPx;
+  const ehh = hh + setbackPx;
 
   let tableRow = 0;
   for (let ty = bb.minY + hh; ty + tableH <= bb.maxY + hh; ty += tableH + input.tableSpacingPx + rowSpacing) {
@@ -108,8 +95,8 @@ export function runPlacement(input: PlacementInput): PlacementResult {
           const cx = tx + c * colSpacing;
           const cy = ty + r * (moduleHeightPx + input.colSpacingPx);
 
-          // Check module fits inside roof (in rotated frame)
-          if (!rectFullyInPolygon(cx, cy, hw, hh, rotatedPoly)) continue;
+          // Check module + setback fits inside roof (in rotated frame)
+          if (!rectFullyInPolygon(cx, cy, ehw, ehh, rotatedPoly)) continue;
 
           // Spatial search for nearby obstructions
           const searchBox = {

@@ -1,14 +1,15 @@
 import { Router } from 'express';
-import { createLead, bulkUploadLeads, exportLeads, listLeads, getLead, updateLead, addCallLog, convertToCustomer } from '../controllers/lead.controller';
-import { authenticate } from '../middlewares/auth';
+import { createLead, bulkUploadLeads, exportLeads, listLeads, getLead, updateLead, addCallLog } from '../controllers/lead.controller';
+import { authenticate, authorize } from '../middlewares/auth';
 import { validate } from '../middlewares/validate';
+import { SALES_ROLES } from '../utils/access';
 import { body } from 'express-validator';
 import multer from 'multer';
 
 const upload = multer({ storage: multer.memoryStorage() });
 const router = Router();
 
-router.use(authenticate);
+router.use(authenticate, authorize(...SALES_ROLES));
 
 router.get('/', listLeads);
 router.get('/export/csv', exportLeads);
@@ -24,6 +25,6 @@ router.post('/:id/call-log', [
   validate
 ], addCallLog);
 
-router.post('/:id/convert-to-customer', convertToCustomer);
+// A lead becomes a customer only through POST /api/invoices/close-deal.
 
 export default router;

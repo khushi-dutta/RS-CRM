@@ -1,3 +1,4 @@
+import { message } from 'antd';
 import React, { useState, useEffect, useRef } from 'react';
 import { Box, Button, Typography, Dialog, DialogTitle, DialogContent, DialogActions, CircularProgress, List, ListItem, ListItemText, Paper, Chip, TextField, Divider } from '@mui/material';
 import { Mic, MicOff, PlayArrow } from '@mui/icons-material';
@@ -131,7 +132,7 @@ export const VoiceTestInterface: React.FC<{
       setIsRecording(true);
     } catch (err) {
       console.error('Error accessing microphone', err);
-      alert('Could not access microphone.');
+      message.error('Could not access microphone.');
     }
   };
 

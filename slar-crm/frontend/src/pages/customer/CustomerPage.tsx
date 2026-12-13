@@ -1,619 +1,916 @@
 import React, { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { 
-  Steps, Avatar, Button, Table, Tag, Spin, Tooltip, message, Popover, Modal, Select, notification, Input, Image
-} from 'antd';
-import { 
-  Phone, Mail, MapPin, Copy, Clock, CheckCircle, FileText, 
-  ArrowLeft, Printer, Share2, Download, PhoneCall, PhoneMissed, PhoneForwarded,
-  FileCheck, Truck, CreditCard, ShieldCheck, Zap, LineChart, MessageSquare, Edit3, UserPlus, MoreVertical, Plus, Image as ImageIcon, Camera, Video
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Spin, Tooltip, message, Modal, Select, Input, InputNumber, DatePicker, Image, Form } from 'antd';
+import {
+  Phone,
+  Mail,
+  Copy,
+  FileText,
+  MapPin,
+  ArrowLeft,
+  Printer,
+  Share2,
+  Download,
+  PhoneCall,
+  PhoneMissed,
+  PhoneForwarded,
+  FileCheck,
+  Truck,
+  CreditCard,
+  ShieldCheck,
+  UserPlus,
+  Plus,
+  Upload as UploadIcon,
+  Image as ImageIcon,
+  Camera,
+  Check,
+  UserX,
+  AlertCircle,
+  Zap,
+  Calendar,
+  IndianRupee,
 } from 'lucide-react';
+import dayjs from 'dayjs';
+import type { ColumnsType } from 'antd/es/table';
 import { api } from '../../lib/api';
+import { ACCEPTED_FILES, errorText, fileProblem, openDocument, saveFile, uploadCustomerFiles } from '../../lib/documents';
+import { ScheduleVisitModal } from '../../components/ScheduleVisitModal';
+import { useAuthStore } from '../../store/authStore';
+import { usePageHeader } from '../../components/ui/PageHeaderContext';
+import { Card, KpiCard, KpiStrip } from '../../components/ui/Card';
+import { Button } from '../../components/ui/Button';
+import { StatusBadge } from '../../components/ui/Badge';
+import { DataTable } from '../../components/ui/DataTable';
+import { EmptyState } from '../../components/ui/EmptyState';
 
-// Helper functions
-const getInitials = (name: string) => name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2);
-const formatCurrency = (amount: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(amount);
-const formatDate = (date: string | Date) => new Date(date).toLocaleDateString('en-IN', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const getInitials = (name: string) => name.split(' ').map((n) => n[0]).join('').toUpperCase().slice(0, 2);
+const formatCurrency = (amount: number) =>
+  new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2, minimumFractionDigits: 0 }).format(amount);
+const formatDate = (date: string | Date) => dayjs(date).format('D MMM YYYY');
+const formatDateTime = (date: string | Date) => dayjs(date).format('D MMM YYYY, hh:mm A');
+const humanize = (code: string) => code.charAt(0) + code.slice(1).toLowerCase().replace(/_/g, ' ');
+
+const STATUS_LABELS: Record<string, string> = {
+  ACTIVE: 'Active',
+  INSTALLATION_DONE: 'Installed',
+  COMPLETED: 'Completed',
+};
+
+const DOCUMENT_LABELS: Record<string, string> = {
+  AADHAAR_FRONT: 'Aadhaar Card (front)',
+  AADHAAR_BACK: 'Aadhaar Card (back)',
+  ELECTRICITY_BILL: 'Electricity Bill',
+  CUSTOMER_SIGNATURE: 'Customer Signature',
+  AGREEMENT: 'Customer Agreement',
+  INVOICE: 'Invoice',
+  SITE_PHOTO: 'Site Photo',
+  OTHER: 'Other Document',
+};
+const REQUIRED_DOCUMENTS = ['AADHAAR_FRONT', 'AADHAAR_BACK', 'ELECTRICITY_BILL'];
+const PAYMENT_STAGES = [
+  { value: 'BOOKING', label: 'Booking amount' },
+  { value: 'FIRST_INSTALLMENT', label: 'First installment' },
+  { value: 'SECOND_INSTALLMENT', label: 'Second installment' },
+  { value: 'FINAL', label: 'Final payment' },
+  { value: 'OTHER', label: 'Other' },
+];
+const PAYMENT_MODES = [
+  { value: 'UPI', label: 'UPI' },
+  { value: 'NEFT', label: 'NEFT' },
+  { value: 'RTGS', label: 'RTGS' },
+  { value: 'CASH', label: 'Cash' },
+  { value: 'CHEQUE', label: 'Cheque' },
+];
+
+const TEAM = [
+  { field: 'assignedSalesperson', user: 'salesperson', role: 'SALESPERSON', title: 'Sales' },
+  { field: 'assignedDocumentation', user: 'documentationUser', role: 'DOCUMENTATION', title: 'Documentation' },
+  { field: 'assignedInstallation', user: 'installationUser', role: 'INSTALLATION', title: 'Installation' },
+  { field: 'assignedAccountant', user: 'accountantUser', role: 'ACCOUNTANT', title: 'Finance' },
+];
+type TeamRole = (typeof TEAM)[number];
+
+const NEXT_STEP: Record<string, { text: string; roles: string[]; button?: string; to?: (id: string) => string }> = {
+  DOCUMENTS: { text: 'The scheme and net metering applications have to be approved.', roles: ['DOCUMENTATION', 'ADMIN'], button: 'Open Checklists', to: () => '/documentation/customers' },
+  SURVEY: { text: 'The documents are approved. The installer can do the site survey.', roles: ['INSTALLATION', 'ADMIN'], button: 'Start Site Survey', to: (id) => `/installation/survey/${id}` },
+  MATERIAL: { text: 'The survey is done. The warehouse has to dispatch the parts.', roles: ['WAREHOUSE', 'ADMIN'], button: 'Open Dispatch Pipeline', to: () => '/warehouse/pipeline' },
+  INSTALLATION: { text: 'The parts are dispatched. The system can be installed.', roles: ['INSTALLATION', 'ADMIN'], button: 'Complete Installation', to: (id) => `/installation/complete/${id}` },
+  PAYMENT: { text: 'The system is installed. The customer is completed when the balance is paid.', roles: [] },
+};
+
+const SitePhoto: React.FC<{ photo: any }> = ({ photo }) => {
+  const { data: url, isError } = useQuery({
+    queryKey: ['document-url', photo.id],
+    queryFn: async () => (await api.get(`/documents/${photo.id}/download`)).data.url as string,
+    staleTime: 50 * 60 * 1000,
+    retry: false,
+  });
+  return (
+    <div className="relative h-44 w-56 flex-shrink-0 rounded-[10px] overflow-hidden border border-[rgba(0,0,0,0.07)] flex items-center justify-center bg-[#F9FAFB] dark:bg-white/5">
+      {isError ? (
+        <span className="text-[12px] text-[#6E6E73]">Photo unavailable</span>
+      ) : url ? (
+        <Image src={url} alt="Site" width="100%" height="100%" style={{ objectFit: 'cover' }} />
+      ) : (
+        <Spin />
+      )}
+      <div className="absolute bottom-0 inset-x-0 bg-black/60 px-2.5 py-1.5 pointer-events-none text-white text-[11px] font-medium tabular-nums truncate">
+        {formatDate(photo.createdAt)}{photo.uploader?.name ? ` · ${photo.uploader.name}` : ''}
+      </div>
+    </div>
+  );
+};
 
 export const CustomerPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const role = useAuthStore((state) => state.user?.role);
 
-  // Re-assign Modal state
-  const [isModalVisible, setIsModalVisible] = useState(false);
-  const [selectedRole, setSelectedRole] = useState({ id: '', title: '' });
-  const [selectedCurrentUser, setSelectedCurrentUser] = useState<any>(null);
-  const [newAssignee, setNewAssignee] = useState<string | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [visitOpen, setVisitOpen] = useState(false);
+  const [paymentOpen, setPaymentOpen] = useState(false);
+  const [paymentForm] = Form.useForm();
+  const paymentInvoiceId = Form.useWatch('invoiceId', paymentForm);
+  const [teamRole, setTeamRole] = useState<TeamRole | null>(null);
+  const [newAssignee, setNewAssignee] = useState<string>();
+  const [downloading, setDownloading] = useState<string | null>(null);
 
-  // Financials State
-  const [paymentLedger, setPaymentLedger] = useState([
-    { id: 'PAY-881', date: new Date(Date.now() - 15 * 24 * 60 * 60 * 1000).toISOString(), amount: 50000, milestone: 'Booking Amount', mode: 'UPI' },
-    { id: 'PAY-890', date: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString(), amount: 150000, milestone: 'Material Dispatch', mode: 'NEFT' },
-  ]);
-  const [isInvoiceModalVisible, setIsInvoiceModalVisible] = useState(false);
-  const [newInvoiceForm, setNewInvoiceForm] = useState({ amount: '', mode: 'UPI', milestone: 'Installation Pending Balance' });
-
-  // Fetch customer data
-  const { data: customerData, isLoading, error } = useQuery({
+  const { data: customer, isLoading, error, refetch } = useQuery({
     queryKey: ['customer', id],
-    queryFn: async () => {
-      const response = await api.get(`/customers/${id}`);
-      return response.data;
-    },
+    queryFn: async () => (await api.get(`/customers/${id}`)).data.data,
     enabled: !!id,
-    retry: false
+    retry: false,
   });
 
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
-    message.success('Copied to clipboard!');
+  usePageHeader(
+    {
+      breadcrumbs: ['Customers', customer?.name || 'Record'],
+      title: customer?.name || 'Customer Record',
+      entityId: customer?.customerCode,
+      primaryAction: customer?.phone ? (
+        <Button variant="primary" size="compact" icon={<PhoneCall size={14} strokeWidth={1.75} />} href={`tel:${customer.phone}`}>
+          Call
+        </Button>
+      ) : undefined,
+    },
+    [customer?.name, customer?.customerCode, customer?.phone]
+  );
+
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['customer', id] });
+
+  const { data: candidates, isFetching: loadingCandidates, isError: candidatesFailed } = useQuery({
+    queryKey: ['users', teamRole?.role],
+    queryFn: async () => (await api.get('/users', { params: { role: teamRole!.role } })).data.data as any[],
+    enabled: !!teamRole,
+  });
+
+  const paymentMutation = useMutation({
+    mutationFn: (values: any) =>
+      api.post('/payments', {
+        customerId: id,
+        ...values,
+        paymentDate: values.paymentDate.isSame(dayjs(), 'day') ? undefined : values.paymentDate.hour(12).toISOString(),
+      }),
+    onSuccess: () => {
+      message.success('Payment recorded');
+      setPaymentOpen(false);
+      refresh();
+    },
+    onError: (err) => {
+      message.error(errorText(err, 'The payment was not saved. Please try again.'));
+      refresh();
+    },
+  });
+
+  const assignMutation = useMutation({
+    mutationFn: () =>
+      api.post('/project-head/reassign', { customerId: id, roleType: teamRole!.field, newUserId: newAssignee }),
+    onSuccess: () => {
+      message.success(`${teamRole!.title} assigned`);
+      setTeamRole(null);
+      refresh();
+    },
+    onError: (err) => message.error(errorText(err, 'The assignment was not saved. Please try again.')),
+  });
+
+  const uploadMutation = useMutation({
+    mutationFn: ({ type, files }: { type: string; files: File[] }) => uploadCustomerFiles(id!, type, files),
+    onSuccess: () => {
+      message.success('Uploaded');
+      refresh();
+    },
+    onError: (err) => message.error(errorText(err, 'The upload failed. Please try again.')),
+  });
+
+  const pickFiles = (type: string) => (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    const problem = fileProblem(files);
+    if (problem) message.error(problem);
+    else if (files.length) uploadMutation.mutate({ type, files });
   };
 
-  const handlePrint = () => window.print();
-
-  let customer = customerData?.data;
-
-  // Development mock fallback
-  if (error || !customer) {
-    customer = {
-      id: id || 'mock-id',
-      customerCode: id && id.includes('-') ? id : `CUST-${id || '8815'}`,
-      name: 'Rohan Sharma',
-      phone: '+91 9876543210',
-      email: 'rohan.sharma@example.com',
-      address: 'Plot 42, Silicon Valley Layout',
-      city: 'Mumbai, Maharashtra',
-      pincode: '400051',
-      status: 'INSTALLATION_DONE',
-      createdAt: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString(),
-      updatedAt: new Date().toISOString(),
-      salesperson: { name: 'Aditya Raj' },
-      documentationUser: { name: 'Priya Singh' },
-      installationUser: { name: 'Vikram Ops' },
-      accountantUser: { name: 'Neha Fin' },
-    };
+  if (isLoading) {
+    return (
+      <div className="space-y-5">
+        <div className="h-32 rounded-[12px] skeleton-shimmer" />
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {[1, 2, 3, 4].map((i) => (
+            <div key={i} className="h-28 rounded-[12px] skeleton-shimmer" />
+          ))}
+        </div>
+        <div className="h-64 rounded-[12px] skeleton-shimmer" />
+      </div>
+    );
   }
 
-  // --- Actions & Processing ---
+  if (error || !customer) {
+    const missing = (error as any)?.response?.status === 404;
+    return (
+      <div className="max-w-xl mx-auto py-8">
+        <Card>
+          <EmptyState
+            icon={missing ? <UserX size={22} strokeWidth={1.5} /> : <AlertCircle size={22} strokeWidth={1.5} />}
+            title={missing ? 'Customer record not found' : 'Could not load customer'}
+            description={
+              missing
+                ? 'This record may have been removed or is not assigned to your workspace.'
+                : 'Please check your connection and try again.'
+            }
+          />
+          <div className="flex justify-center gap-2 pb-4">
+            <Button variant="secondary" icon={<ArrowLeft size={14} />} onClick={() => navigate(-1)}>
+              Go Back
+            </Button>
+            {!missing && (
+              <Button variant="primary" onClick={() => refetch()}>
+                Try Again
+              </Button>
+            )}
+          </div>
+        </Card>
+      </div>
+    );
+  }
 
-  // Downloads simulation
-  const handleDownloadVaultDoc = (docName: string) => {
-    const content = `Simulation Data for: ${docName}\nBelonging to: ${customer.name}\nTimestamp: ${new Date().toISOString()}`;
-    const blob = new Blob([content], { type: 'application/pdf' });
-    const url = URL.createObjectURL(blob);
-    
-    const formattedName = customer.name.replace(/\s+/g, '_');
-    const formattedDoc = docName.replace(/\s+/g, '_');
-    const filename = `${customer.customerCode}_${formattedName}_${formattedDoc}.pdf`;
+  const { can, proposal, invoices, payments, documents, activity, bomItems, docChecklist, stage } = customer;
 
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    message.success(`Downloading: ${filename}`);
-  };
-
-  // Finance Handlers
-  const totalSystemValue = 280000;
-  const totalAmountPaid = paymentLedger.reduce((sum, item) => sum + item.amount, 0);
-  const balanceDue = totalSystemValue - totalAmountPaid;
-
-  const handleCreateInvoice = () => {
-    if (!newInvoiceForm.amount || isNaN(Number(newInvoiceForm.amount))) {
-      return message.error("Please enter a valid amount.");
+  const copyToClipboard = async (text: string, what: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      message.success(`${what} copied`);
+    } catch {
+      message.warning('Could not copy');
     }
-    const finalAmount = Number(newInvoiceForm.amount);
-    if (finalAmount > balanceDue) {
-      return message.error(`Payment cannot exceed the pending balance of ${formatCurrency(balanceDue)}`);
+  };
+
+  const downloadInvoice = async (invoice: any) => {
+    setDownloading(invoice.id);
+    try {
+      const res = await api.get(`/invoices/${invoice.id}/pdf`, { responseType: 'blob' });
+      saveFile(res.data, `${invoice.invoiceNumber}.pdf`);
+    } catch {
+      message.error('The invoice could not be downloaded. Please try again.');
+    } finally {
+      setDownloading(null);
     }
-
-    const newEntry = {
-      id: `PAY-${Math.floor(1000 + Math.random() * 9000)}`,
-      date: new Date().toISOString(),
-      amount: finalAmount,
-      milestone: newInvoiceForm.milestone,
-      mode: newInvoiceForm.mode
-    };
-    
-    setPaymentLedger([newEntry, ...paymentLedger]);
-    setIsInvoiceModalVisible(false);
-    setNewInvoiceForm({ amount: '', mode: 'UPI', milestone: 'Installation Pending Balance' });
-    notification.success({
-      message: 'Receipt Logged Successfully',
-      description: `Payment for ${formatCurrency(newEntry.amount)} has been added to ledger.`
-    });
   };
 
-  const handleReassignClick = (roleId: string, roleTitle: string, currentUser: any) => {
-    setSelectedRole({ id: roleId, title: roleTitle });
-    setSelectedCurrentUser(currentUser);
-    setNewAssignee(null);
-    setIsModalVisible(true);
+  const amountPaid = invoices.reduce((sum: number, i: any) => sum + i.paidAmount, 0);
+  const balanceDue = invoices.reduce((sum: number, i: any) => sum + i.dueAmount, 0);
+  const openInvoices = invoices.filter((i: any) => i.dueAmount > 0);
+  const payingInvoice = openInvoices.find((i: any) => i.id === paymentInvoiceId);
+  const openPayment = () => {
+    paymentForm.resetFields();
+    paymentForm.setFieldsValue({ invoiceId: openInvoices[0].id, paymentDate: dayjs(), mode: 'UPI' });
+    setPaymentOpen(true);
   };
 
-  const confirmReassign = () => {
-    if (!newAssignee) return message.warning("Please select a new team member.");
-    setIsSubmitting(true);
-    setTimeout(() => {
-      setIsSubmitting(false);
-      setIsModalVisible(false);
-      notification.success({
-        message: 'Assignment Updated',
-        description: `Transferred ${selectedRole.title} ownership to ${newAssignee}.`,
-        placement: 'bottomRight'
-      });
-    }, 1500);
-  };
-
-  const getStatusStep = (status: string) => {
-    const statusMap: Record<string, number> = {
-      'NEW': 0, 'CRM_CALLBACK': 1, 'SITE_SURVEY': 2, 'PROCUREMENT': 3, 'ACTIVE': 3, 'INSTALLATION': 4, 'INSTALLATION_DONE': 5, 'COMPLETED': 6
-    };
-    return statusMap[status] || 0;
-  };
-
-  if (isLoading) return <div className="flex items-center justify-center h-screen"><Spin size="large" /></div>;
-
-  // --- Page Data ---
-  const commActivities = [
-    { type: 'call_ans', title: 'Call Connected', desc: 'Discussed loan status with client.', time: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(), author: 'Aditya Raj' },
-    { type: 'call_rej', title: 'Call Rejected', desc: 'Client was busy, rejected call.', time: new Date(Date.now() - 26 * 60 * 60 * 1000).toISOString(), author: 'Priya Singh' },
-    { type: 'wa', title: 'WhatsApp Sent', desc: 'Sent automated site survey reminder.', time: new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString(), author: 'System' },
-    { type: 'email', title: 'Quotation Emailed', desc: 'Proposal with 5kW Solar setup sent.', time: new Date(Date.now() - 100 * 60 * 60 * 1000).toISOString(), author: 'Aditya Raj' },
+  const steps = [
+    { title: 'Deal Closed', done: true },
+    { title: 'Documentation', done: !!docChecklist?.completedAt },
+    { title: 'Site Survey', done: customer.siteSurveys.some((s: any) => s.bomGenerated) },
+    { title: 'Parts Dispatched', done: bomItems.length > 0 && bomItems.every((i: any) => i.status === 'DISPATCHED') },
+    { title: 'Installation', done: customer.status !== 'ACTIVE' },
+    { title: 'Completed', done: customer.status === 'COMPLETED' },
   ];
+  const nextStep = NEXT_STEP[stage];
+  const needsInstaller = !customer.installationUser && ['SURVEY', 'MATERIAL', 'INSTALLATION'].includes(stage);
+  const currentStep = steps.findIndex((s) => !s.done);
 
-  const bomItems = [
-    { sku: 'TS-540-MONO', name: 'Trina Solar 540W Mono', qty: 10, status: 'RECEIVED' },
-    { sku: 'INV-GW-5K', name: 'Growatt MIN 5000TL-X', qty: 1, status: 'RECEIVED' },
-    { sku: 'MNT-ALUM', name: 'Aluminum Mounting Structure', qty: 2, status: 'PENDING' },
-    { sku: 'CBL-DC-4MM', name: 'DC Cable 4mm', qty: 50, status: 'DISPATCHED' },
+  const nextVisit = customer.visits.find(
+    (v: any) => v.status === 'SCHEDULED' && dayjs(v.scheduledAt).isAfter(dayjs().startOf('day'))
+  );
+
+  const photos = documents.filter((d: any) => d.type === 'SITE_PHOTO');
+  const papers = documents.filter((d: any) => d.type !== 'SITE_PHOTO');
+  const missingPapers = REQUIRED_DOCUMENTS.filter((type) => !papers.some((d: any) => d.type === type));
+
+  const address = [customer.address, customer.city, customer.pincode].filter(Boolean).join(', ');
+  const mapQuery = customer.lat && customer.lng ? `${customer.lat},${customer.lng}` : address;
+
+  const bomColumns: ColumnsType<any> = [
+    {
+      title: 'SKU',
+      dataIndex: 'sku',
+      key: 'sku',
+      render: (t: string) => <span className="font-mono text-[12px] text-[#6E6E73] tabular-nums">{t}</span>,
+    },
+    {
+      title: 'Component',
+      dataIndex: 'itemName',
+      key: 'itemName',
+      render: (t: string) => <span className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">{t}</span>,
+    },
+    {
+      title: 'Quantity',
+      dataIndex: 'quantity',
+      key: 'quantity',
+      render: (q: number, r: any) => <span className="tabular-nums font-medium">{q} {r.unit}</span>,
+    },
+    {
+      title: 'Status',
+      dataIndex: 'status',
+      key: 'status',
+      render: (t: string) => <StatusBadge status={t} label={humanize(t)} />,
+    },
   ];
-
-  const docsVault = [
-    { type: 'PROPOSAL', name: 'Approved System Proposal', status: 'VERIFIED' },
-    { type: 'AGREEMENT', name: 'Signed Customer Agreement', status: 'VERIFIED' },
-    { type: 'AADHAR', name: 'Aadhar Card', status: 'VERIFIED' },
-    { type: 'PAN', name: 'PAN Card', status: 'VERIFIED' },
-    { type: 'ELEC', name: 'Recent Electricity Bill', status: 'PENDING' },
-    { type: 'PM', name: 'PM Surya Ghar App Form', status: 'VERIFIED' },
-  ];
-
-  const siteImages = [
-    { title: "Roof Layout", url: "https://images.unsplash.com/photo-1508514177221-188b1cf16e9d?w=800&q=80" },
-    { title: "Inverter Site", url: "https://images.unsplash.com/photo-1613665813446-82a78c468a1d?w=800&q=80" },
-    { title: "Grid Map", url: "https://images.unsplash.com/photo-1548611716-1f7c70f3fde5?w=800&q=80" }
-  ];
-
-  const teamRoster = [
-    { roleId: 'sales', title: 'Sales & Advisory', name: customer.salesperson?.name },
-    { roleId: 'docs', title: 'Documentation', name: customer.documentationUser?.name },
-    { roleId: 'install', title: 'Installation', name: customer.installationUser?.name },
-    { roleId: 'finance', title: 'Finance', name: customer.accountantUser?.name },
-  ].filter(t => t.name);
 
   return (
-    <div className="w-full min-h-screen bg-slate-50 dark:bg-[#121212] font-sans pb-24 overflow-x-hidden">
-      
-      {/* Top Header Navigation */}
-      <div className="w-full bg-white dark:bg-[#1c1c1e] border-b border-black/5 dark:border-white/5 sticky top-0 z-50 shadow-sm">
-         <div className="max-w-6xl mx-auto px-4 md:px-8 py-4 flex items-center gap-3">
-            <Button type="text" icon={<ArrowLeft size={18} />} onClick={() => navigate(-1)} className="hover:bg-slate-100" />
-            <span className="font-bold text-lg tracking-tight text-slate-800 dark:text-white">Customer Hub</span>
-         </div>
-      </div>
-
-      <div className="max-w-6xl mx-auto px-4 md:px-8 space-y-6 mt-6 print:m-0 print:p-0">
-        
-        {/* BLOCK 1: Top Profile Card (Thematic Blue) */}
-        <div className="bg-white dark:bg-[#1c1c1e] rounded-xl shadow-sm border border-black/5 p-6 flex flex-col md:flex-row justify-between items-start md:items-center">
-            
-            <div className="flex items-center gap-6 mb-4 md:mb-0">
-              <div className="relative">
-                <Avatar size={90} className="bg-gradient-to-br from-blue-500 to-indigo-600 font-bold shadow-md text-3xl">
-                  {getInitials(customer.name)}
-                </Avatar>
-                <div className="absolute -top-2 -right-2 bg-blue-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-sm">
-                  NEW LEAD
-                </div>
-              </div>
-              <div>
-                <h1 className="text-2xl font-bold text-slate-800 dark:text-white mb-1 flex items-center">
+    <div className="space-y-5 pb-10 print:p-0">
+      {/* Top Hero Profile Card */}
+      <Card>
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <div className="flex items-start sm:items-center gap-4 min-w-0">
+            <div className="w-14 h-14 rounded-full bg-[#EAF3FF] text-[#0071E3] font-semibold text-[18px] flex items-center justify-center shrink-0">
+              {getInitials(customer.name)}
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] m-0">
                   {customer.name}
                 </h1>
-                <div className="text-sm font-medium text-slate-500 mb-2">
-                  <span>Code: {customer.customerCode}</span>
-                </div>
-                <div className="font-bold text-lg text-slate-800 dark:text-slate-200 tracking-tight flex items-center gap-2">
-                  {customer.phone} 
-                  <Tooltip title="Copy Phone Number"><Copy size={14} className="text-slate-400 cursor-pointer hover:text-blue-500" onClick={()=>copyToClipboard(customer.phone)}/></Tooltip>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
-               <Button icon={<Share2 size={16}/>} onClick={() => copyToClipboard(window.location.href)} className="font-semibold text-slate-700 h-10 w-full md:w-auto">Share</Button>
-               <Button icon={<Printer size={16}/>} onClick={handlePrint} className="font-semibold text-slate-700 h-10 w-full md:w-auto hidden md:flex">Print</Button>
-               <Button icon={<Download size={16}/>} onClick={() => handleDownloadVaultDoc('Customer_Profile_Snapshot')} className="font-semibold text-slate-700 h-10 w-full md:w-auto">Download</Button>
-               {/* Call Back - Native CRM Blue Color */}
-               <Button type="primary" icon={<PhoneCall size={16}/>} onClick={() => window.open(`tel:${customer.phone}`)} className="bg-blue-600 hover:bg-blue-700 h-10 font-bold tracking-wide w-full md:w-auto border-0">
-                  Call back
-               </Button>
-            </div>
-        </div>
-
-        {/* BLOCK 2: Address Profile */}
-        <div className="bg-white dark:bg-[#1c1c1e] rounded-xl shadow-sm border border-black/5 p-6">
-           <div className="text-xs font-bold text-slate-500 uppercase mb-3 tracking-wider">Site Address</div>
-           <p className="text-slate-800 dark:text-slate-200 font-medium text-[15px] leading-relaxed max-w-4xl mb-6">
-             {customer.address}, {customer.city}. Pincode - {customer.pincode}.
-           </p>
-           
-           <div className="flex gap-4">
-             <Button icon={<LineChart size={18} className="text-slate-600"/>} className="h-11 w-14 flex items-center justify-center rounded-lg border border-black/10 shadow-sm hover:border-blue-500 hover:text-blue-600 transistion-colors" />
-             <Button icon={<MessageSquare size={18} className="text-slate-600"/>} className="h-11 w-14 flex items-center justify-center rounded-lg border border-black/10 shadow-sm hover:border-blue-500 hover:text-blue-600 transistion-colors" />
-             <Button icon={<Phone size={18} className="text-slate-600"/>} className="h-11 w-14 flex items-center justify-center rounded-lg border border-black/10 shadow-sm hover:border-blue-500 hover:text-blue-600 transistion-colors" onClick={() => window.open(`tel:${customer.phone}`)} />
-           </div>
-        </div>
-
-        {/* BLOCK 3: Lead Journey Stepper Horizontal */}
-        <div className="bg-white dark:bg-[#1c1c1e] rounded-xl shadow-sm border border-black/5 p-8 overflow-x-auto no-scrollbar">
-           <div className="text-lg font-bold text-slate-800 dark:text-white mb-8 tracking-tight flex items-center bg">
-             Lead Journey
-           </div>
-           <div className="min-w-[800px]">
-             <Steps
-                current={getStatusStep(customer.status)}
-                labelPlacement="vertical"
-                size="small"
-                className="font-medium"
-                items={[
-                  { title: <span className="font-bold text-sm mt-2 inline-block">Registered</span> },
-                  { title: <span className="font-bold text-sm mt-2 inline-block">CRM callback</span> },
-                  { title: <span className="font-bold text-sm mt-2 inline-block">Site Survey</span> },
-                  { title: <span className="font-bold text-sm mt-2 inline-block">Documentation</span> },
-                  { title: <span className="font-bold text-sm mt-2 inline-block">Installation</span> },
-                  { title: <span className="font-bold text-sm mt-2 inline-block">Complete</span> }
-                ]}
-              />
-           </div>
-        </div>
-
-        <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-           
-           {/* LEFT COLUMN: Main data blocks */}
-           <div className="xl:col-span-2 space-y-6">
-              
-              {/* Snapshot Metrics (Dynamic) */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <div className="bg-white dark:bg-[#1c1c1e] p-5 rounded-xl shadow-sm border border-black/5 text-center">
-                  <div className="text-[11px] font-bold text-slate-500 uppercase mb-1 tracking-wider">System Size</div>
-                  <div className="text-xl font-bold text-blue-600">5 kW</div>
-                </div>
-                <div className="bg-white dark:bg-[#1c1c1e] p-5 rounded-xl shadow-sm border border-black/5 text-center">
-                  <div className="text-[11px] font-bold text-slate-500 uppercase mb-1 tracking-wider">Total Value</div>
-                  <div className="text-xl font-black text-slate-800 dark:text-white">{formatCurrency(totalSystemValue)}</div>
-                </div>
-                <div className="bg-white dark:bg-[#1c1c1e] p-5 rounded-xl shadow-sm border border-black/5 text-center">
-                  <div className="text-[11px] font-bold text-slate-500 uppercase mb-1 tracking-wider">Amount Paid</div>
-                  <div className="text-xl font-black text-emerald-600">{formatCurrency(totalAmountPaid)}</div>
-                </div>
-                <div className="bg-white dark:bg-[#1c1c1e] p-5 rounded-xl shadow-sm border border-black/5 text-center">
-                  <div className="text-[11px] font-bold text-slate-500 uppercase mb-1 tracking-wider">Target Date</div>
-                  <div className="text-xl font-bold text-amber-600">May 15</div>
-                </div>
+                <StatusBadge status={customer.status} label={STATUS_LABELS[customer.status] || customer.status} />
               </div>
 
-              {/* Dedicated Team Block */}
-              <div className="bg-white dark:bg-[#1c1c1e] rounded-xl shadow-sm border border-black/5 p-6">
-                 <h3 className="text-lg font-bold tracking-tight mb-5 text-slate-800 dark:text-white">Dedicated Team</h3>
-                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {teamRoster.map((member, i) => (
-                      <Popover 
-                        key={i} 
-                        trigger="click" 
-                        placement="bottom"
-                        content={
-                          <div className="w-56 font-sans">
-                            <div className="px-3 py-2 border-b border-black/10 bg-slate-50 rounded-t-lg">
-                               <div className="font-bold text-sm text-slate-800">{member.name}</div>
-                               <div className="text-xs text-slate-500">{member.title}</div>
-                            </div>
-                            <div className="p-2 space-y-1 mt-1">
-                               <Button type="text" className="w-full text-left justify-start font-medium h-9 text-slate-600" icon={<Edit3 size={14}/>}>Send a Note</Button>
-                               <Button type="text" className="w-full text-left justify-start font-medium text-blue-600 h-9" icon={<UserPlus size={14}/>} onClick={() => handleReassignClick(member.roleId, member.title, member)}>Re-assign Role</Button>
-                            </div>
-                          </div>
-                        }
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1.5 text-[13px] text-[#6E6E73]">
+                <span className="font-mono tabular-nums">{customer.customerCode}</span>
+                <span className="tabular-nums">Since {formatDate(customer.createdAt)}</span>
+                <span className="inline-flex items-center gap-1.5 text-[#1D1D1F] dark:text-[#F5F5F7] font-medium tabular-nums">
+                  <Phone size={13} strokeWidth={1.5} className="text-[#86868B]" />
+                  {customer.phone}
+                  <Tooltip title="Copy phone">
+                    <button
+                      type="button"
+                      onClick={() => copyToClipboard(customer.phone, 'Phone number')}
+                      className="bg-transparent border-0 p-0 text-[#86868B] hover:text-[#0071E3] cursor-pointer"
+                    >
+                      <Copy size={12} />
+                    </button>
+                  </Tooltip>
+                </span>
+                {customer.email && (
+                  <a href={`mailto:${customer.email}`} className="inline-flex items-center gap-1.5 text-[#6E6E73] hover:text-[#0071E3]">
+                    <Mail size={13} strokeWidth={1.5} />
+                    {customer.email}
+                  </a>
+                )}
+              </div>
+
+              {address && (
+                <div className="flex flex-wrap items-center gap-2 mt-2 text-[13px] text-[#6E6E73]">
+                  <MapPin size={13} strokeWidth={1.5} className="text-[#86868B] shrink-0" />
+                  <span>{address}</span>
+                  <a
+                    href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQuery)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[#0071E3] font-medium hover:underline text-[12px]"
+                  >
+                    Open in Maps
+                  </a>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0 print:hidden">
+            <Button variant="secondary" size="compact" icon={<ArrowLeft size={14} />} onClick={() => navigate(-1)}>
+              Back
+            </Button>
+            <Button variant="secondary" size="compact" icon={<Share2 size={14} />} onClick={() => copyToClipboard(window.location.href, 'Page link')}>
+              Copy Link
+            </Button>
+            <Button variant="secondary" size="compact" icon={<Printer size={14} />} onClick={() => window.print()}>
+              Print
+            </Button>
+          </div>
+        </div>
+      </Card>
+
+      {/* KPI Summary Strip */}
+      <KpiStrip cols={can.viewFinance ? 4 : 3}>
+        <KpiCard
+          label="System Size"
+          value={proposal ? `${Number(proposal.systemSizeKw.toFixed(2))} kW` : 'Pending'}
+          hint={proposal ? `${proposal.panelCount} × ${proposal.panelBrand}` : 'No accepted proposal'}
+          icon={<Zap size={16} strokeWidth={1.5} />}
+        />
+        {can.viewFinance && (
+          <>
+            <KpiCard
+              label="Total Contract"
+              value={invoices.length ? formatCurrency(amountPaid + balanceDue) : 'No invoice'}
+              trend={`${invoices.length} invoice${invoices.length === 1 ? '' : 's'}`}
+              trendVariant="info"
+              icon={<IndianRupee size={16} strokeWidth={1.5} />}
+            />
+            <KpiCard
+              label="Balance Due"
+              value={invoices.length ? (balanceDue <= 0 ? 'Paid in Full' : formatCurrency(balanceDue)) : '—'}
+              trend={`Paid: ${formatCurrency(amountPaid)}`}
+              trendVariant={balanceDue <= 0 && invoices.length ? 'success' : 'warning'}
+              icon={<CreditCard size={16} strokeWidth={1.5} />}
+            />
+          </>
+        )}
+        <KpiCard
+          label="Next Visit"
+          value={nextVisit ? formatDate(nextVisit.scheduledAt) : 'None'}
+          hint={nextVisit ? humanize(nextVisit.visitType) : 'No scheduled visit'}
+          icon={<Calendar size={16} strokeWidth={1.5} />}
+        />
+      </KpiStrip>
+
+      {/* Fulfillment Journey Grid */}
+      <Card title="Fulfillment Journey" subtitle={nextStep ? nextStep.text : 'All milestone stages are complete'}>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+          {steps.map((s, idx) => {
+            const active = currentStep === idx;
+            return (
+              <div
+                key={s.title}
+                className={[
+                  'flex items-center gap-2.5 px-3 py-2.5 rounded-[10px] border text-[12.5px] font-medium transition-colors',
+                  s.done
+                    ? 'bg-[#E8F8EE] border-[#22C55E]/20 text-[#157F3D]'
+                    : active
+                      ? 'bg-[#EAF3FF] border-[#0071E3]/30 text-[#0062C4]'
+                      : 'bg-[#F9FAFB] dark:bg-white/5 border-[rgba(0,0,0,0.07)] text-[#86868B]',
+                ].join(' ')}
+              >
+                <span
+                  className={[
+                    'w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-semibold tabular-nums shrink-0',
+                    s.done
+                      ? 'bg-[#22C55E] text-white'
+                      : active
+                        ? 'bg-[#0071E3] text-white'
+                        : 'bg-[#E5E5EA] dark:bg-white/10 text-[#6E6E73]',
+                  ].join(' ')}
+                >
+                  {s.done ? <Check size={11} strokeWidth={2.5} /> : idx + 1}
+                </span>
+                <span className="truncate">{s.title}</span>
+              </div>
+            );
+          })}
+        </div>
+
+        {nextStep && (
+          <div className="mt-4 pt-4 border-t border-[rgba(0,0,0,0.07)] flex flex-wrap items-center justify-between gap-3">
+            <div className="text-[13px] text-[#6E6E73]">
+              <span className="font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">Next action: </span>
+              {nextStep.text}
+              {needsInstaller && <span className="text-[#B45309] font-medium ml-1">(No installer assigned yet)</span>}
+            </div>
+            <div className="flex flex-wrap gap-2 print:hidden">
+              {stage === 'SURVEY' && can.scheduleVisit && (
+                <Button variant="secondary" size="compact" onClick={() => setVisitOpen(true)}>
+                  Schedule Survey
+                </Button>
+              )}
+              {nextStep.to && role && nextStep.roles.includes(role) && (
+                <Button variant="primary" size="compact" onClick={() => navigate(nextStep.to!(customer.id))}>
+                  {nextStep.button}
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+      </Card>
+
+      {/* Main 2-Column Enterprise Layout */}
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5 items-start">
+        {/* Left 2/3 Column */}
+        <div className="xl:col-span-2 space-y-5 min-w-0">
+          <Card title="Dedicated Team" subtitle="Role owners assigned across fulfillment stages">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {TEAM.map((r) => {
+                const member = customer[r.user];
+                return (
+                  <div
+                    key={r.field}
+                    className="flex items-center justify-between gap-3 p-3.5 rounded-[10px] bg-[#F9FAFB] dark:bg-white/5 border border-[rgba(0,0,0,0.07)]"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={[
+                          'w-9 h-9 rounded-full flex items-center justify-center text-[12px] font-semibold shrink-0',
+                          member ? 'bg-[#EAF3FF] text-[#0071E3]' : 'bg-[#E5E5EA] dark:bg-white/10 text-[#86868B]',
+                        ].join(' ')}
                       >
-                        <div className="group flex items-center justify-between bg-slate-50 dark:bg-black/20 p-3 rounded-lg border border-black/5 hover:border-blue-500/50 hover:shadow-sm transition-all cursor-pointer">
-                          <div className="flex items-center gap-3">
-                            <Avatar className="bg-blue-100 text-blue-700 font-bold">{getInitials(member.name)}</Avatar>
-                            <div>
-                              <div className="font-bold text-[14px] text-slate-800 dark:text-white leading-none">{member.name}</div>
-                              <div className="text-[11px] text-slate-500 font-semibold mt-1 uppercase tracking-wider">{member.title}</div>
-                            </div>
-                          </div>
-                          <MoreVertical size={16} className="text-slate-400 opacity-0 group-hover:opacity-100 transition-opacity"/>
-                        </div>
-                      </Popover>
-                    ))}
-                 </div>
-              </div>
-
-               {/* BILL OF MATERIALS */}
-               <div className="bg-white dark:bg-[#1c1c1e] rounded-xl shadow-sm border border-black/5 p-6">
-                 <h3 className="text-lg font-bold tracking-tight flex items-center text-slate-800 dark:text-white mb-5">
-                   <Truck className="mr-2 text-blue-500" size={20}/> Bill of Materials & Inventory
-                 </h3>
-                 <div className="max-h-[350px] overflow-y-auto no-scrollbar">
-                   <Table 
-                      dataSource={bomItems}
-                      pagination={false}
-                      rowKey="sku"
-                      size="small"
-                      columns={[
-                        { title: <span className="text-xs uppercase tracking-widest text-slate-500">SKU</span>, dataIndex: 'sku', render: t=><span className="font-mono text-xs font-bold text-slate-600">{t}</span> },
-                        { title: <span className="text-xs uppercase tracking-widest text-slate-500">Component</span>, dataIndex: 'name', render: t=><span className="font-bold text-slate-800 dark:text-white">{t}</span> },
-                        { title: <span className="text-xs uppercase tracking-widest text-slate-500">Qty</span>, dataIndex: 'qty', render: t=><span className="font-black text-blue-600 text-[15px]">{t}</span> },
-                        { title: <span className="text-xs uppercase tracking-widest text-slate-500">Status</span>, dataIndex: 'status', render: t=>(
-                          <Tag color={t==='RECEIVED'?'blue':t==='DISPATCHED'?'processing':'warning'} className="font-bold tracking-wide rounded border-0 px-2">{t}</Tag>
-                        )}
-                      ]}
-                    />
-                 </div>
-              </div>
-
-              {/* SITE IMAGES GALLERY - Moved below BOM, enhanced aspect ratio */}
-              <div className="bg-white dark:bg-[#1c1c1e] rounded-xl shadow-sm border border-black/5 p-6">
-                 <h3 className="text-lg font-bold tracking-tight flex items-center text-slate-800 dark:text-white mb-5">
-                   <ImageIcon className="mr-2 text-indigo-500" size={20}/> Site Visuals
-                 </h3>
-                 <div className="flex overflow-x-auto gap-4 pb-2 no-scrollbar px-1">
-                    
-                    {/* Capture Layout - HTML5 Native Device Camera Access */}
-                    <label className="min-w-[140px] h-48 aspect-video flex flex-col items-center justify-center bg-blue-50 dark:bg-blue-900/20 rounded-xl border-2 border-dashed border-blue-300 dark:border-blue-700 cursor-pointer hover:bg-blue-100 transition-colors flex-shrink-0">
-                      <input type="file" accept="image/*" capture="environment" className="hidden" onChange={() => message.success("Image uploaded to project logs!")}/>
-                      <Camera size={26} className="text-blue-600 mb-2" />
-                      <span className="text-xs font-bold text-blue-800">Take Photo</span>
-                    </label>
-
-                    {/* Record Video Layout */}
-                    <label className="min-w-[140px] h-48 aspect-video flex flex-col items-center justify-center bg-indigo-50 dark:bg-indigo-900/20 rounded-xl border-2 border-dashed border-indigo-300 dark:border-indigo-700 cursor-pointer hover:bg-indigo-100 transition-colors flex-shrink-0">
-                      <input type="file" accept="video/*" capture="environment" className="hidden" onChange={() => message.success("Video log saved!")}/>
-                      <Video size={26} className="text-indigo-600 mb-2" />
-                      <span className="text-xs font-bold text-indigo-800">Record Video</span>
-                    </label>
-
-                    {/* Visual Records Output */}
-                    {siteImages.map((img, i) => (
-                       <div key={i} className="group relative h-48 aspect-video flex-shrink-0 rounded-xl overflow-hidden shadow-sm border border-black/10 hover:shadow-md transition-shadow">
-                          {/* Image preview capability baked into Ant Design Image wrapping component */}
-                          <Image src={img.url} className="w-full h-full object-cover" />
-                          <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/80 to-transparent p-4 pt-12 pointer-events-none">
-                             <div className="text-white text-sm font-bold">{img.title}</div>
-                          </div>
-                          
-                          {/* Top Right Download Direct Image logic */}
-                          <Button 
-                             icon={<Download size={14} className="text-slate-600"/>} 
-                             className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 bg-white/90 border-0 shadow-sm"
-                             size="small"
-                             onClick={(e) => {
-                               e.stopPropagation(); // Stop Ant Design Preview trigger
-                               handleDownloadVaultDoc(img.title);
-                             }}
-                          />
-                       </div>
-                    ))}
-                 </div>
-              </div>
-
-           </div>
-
-           {/* RIGHT COLUMN: Comms, Docs, Finance */}
-           <div className="space-y-6">
-              
-              {/* COMMS LOGS (Fixed absolute positional clipping via robust inner wrapping width) */}
-              <div className="bg-white dark:bg-[#1c1c1e] rounded-xl shadow-sm border border-black/5 p-6">
-                 <h3 className="text-lg font-bold tracking-tight flex items-center text-slate-800 dark:text-white mb-6">
-                   <PhoneCall className="mr-2 text-blue-500" size={20}/> Communication Log
-                 </h3>
-                 <div className="max-h-[400px] overflow-y-auto pr-2 no-scrollbar w-full pl-3">
-                    <div className="relative border-l-2 border-slate-100 ml-2 space-y-6 py-2">
-                      {commActivities.map((log, idx) => (
-                        <div key={idx} className="relative pl-6">
-                          {/* Clipping safely avoided due to the padding layer injected in the scroll container */}
-                          <div className={`absolute -left-[14px] top-0 w-7 h-7 rounded-full border-4 border-white dark:border-[#1c1c1e] flex items-center justify-center
-                            ${log.type === 'call_ans' ? 'bg-blue-100 text-blue-600' : 
-                              log.type === 'call_rej' ? 'bg-red-100 text-red-600' :
-                              log.type === 'wa' ? 'bg-indigo-100 text-indigo-600' : 'bg-slate-100 text-slate-600'}`}>
-                            {log.type === 'call_ans' && <PhoneForwarded size={12}/>}
-                            {log.type === 'call_rej' && <PhoneMissed size={12}/>}
-                            {log.type === 'wa' && <CheckCircle size={12}/>}
-                            {log.type === 'email' && <Mail size={12}/>}
-                          </div>
-                          <div>
-                             <div className="flex justify-between items-start mb-0.5">
-                                <span className="font-bold text-sm text-slate-800 dark:text-white">{log.title}</span>
-                                <span className="text-[10px] text-slate-500 font-medium">{formatDate(log.time)}</span>
-                             </div>
-                             <p className="text-slate-600 dark:text-slate-400 text-sm leading-snug mb-1">{log.desc}</p>
-                             <div className="text-[10px] text-slate-500 font-semibold">User: {log.author}</div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                 </div>
-              </div>
-
-              {/* DOCS VAULT WITH DOWNLOAD HOOKS */}
-              <div className="bg-white dark:bg-[#1c1c1e] rounded-xl shadow-sm border border-black/5 p-6">
-                 <h3 className="text-lg font-bold tracking-tight flex items-center text-slate-800 dark:text-white mb-4">
-                   <ShieldCheck className="mr-2 text-indigo-500" size={20}/> Document Vault
-                 </h3>
-                 <div className="space-y-3">
-                   {docsVault.map((doc, i) => (
-                     <div 
-                        key={i} 
-                        onClick={() => doc.status === 'VERIFIED' ? handleDownloadVaultDoc(doc.name) : null}
-                        className={`flex items-center p-3 rounded-lg border border-black/5 bg-slate-50 transition-colors
-                          ${doc.status === 'VERIFIED' ? 'cursor-pointer hover:border-blue-500/50 hover:bg-white group' : 'opacity-70'}`}
-                     >
-                        <div className={`mr-3 ${doc.status==='VERIFIED'?'text-blue-500':'text-amber-500'}`}>
-                          <FileCheck size={18} />
-                        </div>
-                        <div className="flex-1">
-                          <div className="font-bold text-[13px] leading-none mb-1 text-slate-800">{doc.name}</div>
-                          <div className="text-[11px] font-semibold text-slate-500">{doc.status === 'VERIFIED' ? 'Verified (Click to Download)' : 'Pending Upload'}</div>
-                        </div>
-                        {doc.status === 'VERIFIED' && <Download size={14} className="text-slate-400 opacity-0 group-hover:opacity-100 transition-opacity" />}
-                     </div>
-                   ))}
-                 </div>
-               </div>
-
-              {/* INTERACTIVE FINANCE ENGINE */}
-              <div className="bg-white dark:bg-[#1c1c1e] rounded-xl shadow-sm border border-black/5 p-6">
-                 <div className="flex flex-wrap items-center justify-between mb-4 gap-2">
-                   <h3 className="text-lg font-bold tracking-tight flex items-center text-slate-800 dark:text-white">
-                     <CreditCard className="mr-2 text-blue-500" size={20}/> Payments
-                   </h3>
-                   <Button type="primary" size="small" icon={<Plus size={14}/>} onClick={() => setIsInvoiceModalVisible(true)} className="bg-blue-600 rounded-lg text-xs font-bold pointer-events-auto">
-                     New Invoice
-                   </Button>
-                 </div>
-                 
-                 <div className="space-y-3 mb-4 max-h-64 overflow-y-auto pr-2 no-scrollbar">
-                   {paymentLedger.map((pay, i) => (
-                      <div key={i} className="flex justify-between items-center pb-3 border-b border-black/5 last:border-0 last:pb-0">
-                         <div>
-                            <div className="font-bold text-[13px] text-slate-800 dark:text-white">{pay.milestone}</div>
-                            <div className="text-[11px] text-slate-500 font-mono mt-0.5">{pay.id} • {pay.mode} • {formatDate(pay.date)}</div>
-                         </div>
-                         <div className="font-black text-[15px]">{formatCurrency(pay.amount)}</div>
+                        {member ? getInitials(member.name) : '?'}
                       </div>
-                   ))}
-                 </div>
-                 
-                 <div className={`p-4 bg-slate-50 dark:bg-black/20 rounded-lg text-center border border-black/10 transition-all ${balanceDue <= 0 ? 'bg-emerald-50 border-emerald-100' : ''}`}>
-                   <div className={`text-xs font-bold uppercase tracking-widest mb-1 ${balanceDue <= 0 ? 'text-emerald-600' : 'text-slate-500'}`}>Balance Due</div>
-                   <div className={`text-xl font-black ${balanceDue <= 0 ? 'text-emerald-600' : 'text-blue-600'}`}>{balanceDue <= 0 ? 'PAID IN FULL' : formatCurrency(balanceDue)}</div>
-                 </div>
-              </div>
+                      <div className="min-w-0">
+                        <div className={`text-[13.5px] font-semibold truncate ${member ? 'text-[#1D1D1F] dark:text-[#F5F5F7]' : 'text-[#86868B]'}`}>
+                          {member?.name || 'Not assigned'}
+                        </div>
+                        <div className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#6E6E73]">
+                          {r.title}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0 print:hidden">
+                      {member?.phone && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          tooltip={`Call ${member.name}`}
+                          href={`tel:${member.phone}`}
+                          icon={<Phone size={14} strokeWidth={1.5} />}
+                        />
+                      )}
+                      {can.reassign && (
+                        <Button
+                          variant="secondary"
+                          size="compact"
+                          icon={<UserPlus size={13} strokeWidth={1.5} />}
+                          onClick={() => {
+                            setNewAssignee(undefined);
+                            setTeamRole(r);
+                          }}
+                        >
+                          {member ? 'Change' : 'Assign'}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </Card>
 
-           </div>
+          <Card
+            title="Bill of Materials"
+            subtitle={
+              proposal
+                ? `Agreed system: ${proposal.panelCount} × ${proposal.panelBrand} ${proposal.panelModel} with ${proposal.inverterBrand} ${proposal.inverterModel}`
+                : 'Hardware requirements generated from site survey'
+            }
+            noPadding
+          >
+            <DataTable
+              columns={bomColumns}
+              dataSource={bomItems}
+              rowKey="id"
+              pagination={false}
+              stickyHeader={false}
+              emptyTitle="No parts listed yet"
+              emptyDescription="Components appear here automatically when the site survey is completed."
+            />
+          </Card>
+
+          {can.documents && (
+            <Card title="Site Photos" subtitle="Field inspection and installation imagery">
+              <div className="flex overflow-x-auto gap-3 pb-1">
+                <label className="w-36 h-44 flex flex-col items-center justify-center bg-[#F9FAFB] dark:bg-white/5 rounded-[10px] border border-dashed border-[#0071E3]/40 cursor-pointer hover:bg-[#EAF3FF]/50 transition-colors flex-shrink-0 print:hidden">
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    multiple
+                    className="hidden"
+                    disabled={uploadMutation.isPending}
+                    onChange={pickFiles('SITE_PHOTO')}
+                  />
+                  {uploadMutation.isPending && uploadMutation.variables?.type === 'SITE_PHOTO' ? (
+                    <Spin />
+                  ) : (
+                    <Camera size={22} strokeWidth={1.5} className="text-[#0071E3] mb-2" />
+                  )}
+                  <span className="text-[12px] font-medium text-[#0071E3]">Add Photos</span>
+                </label>
+                {photos.length ? (
+                  <Image.PreviewGroup>
+                    {photos.map((p: any) => (
+                      <SitePhoto key={p.id} photo={p} />
+                    ))}
+                  </Image.PreviewGroup>
+                ) : (
+                  <div className="self-center text-[13px] text-[#86868B] px-3">No site photos uploaded yet</div>
+                )}
+              </div>
+            </Card>
+          )}
+        </div>
+
+        {/* Right 1/3 Column */}
+        <div className="space-y-5 min-w-0">
+          {can.viewFinance && (
+            <Card
+              title="Invoices & Payments"
+              extra={
+                can.recordPayment && openInvoices.length > 0 ? (
+                  <Button variant="primary" size="compact" icon={<Plus size={13} />} onClick={openPayment}>
+                    Record Payment
+                  </Button>
+                ) : undefined
+              }
+            >
+              <div className="space-y-3">
+                {invoices.map((inv: any) => (
+                  <div
+                    key={inv.id}
+                    className="flex justify-between items-center p-3 rounded-[10px] border border-[rgba(0,0,0,0.07)] bg-[#F9FAFB] dark:bg-white/5"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-mono font-semibold text-[12.5px] text-[#1D1D1F] dark:text-[#F5F5F7] tabular-nums">
+                        {inv.invoiceNumber}
+                      </div>
+                      <div className="mt-1">
+                        <StatusBadge status={inv.status} label={humanize(inv.status)} />
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="font-semibold text-[13.5px] text-[#1D1D1F] dark:text-[#F5F5F7] tabular-nums">
+                        {formatCurrency(inv.paidAmount + inv.dueAmount)}
+                      </div>
+                      <Button
+                        variant="ghost"
+                        size="compact"
+                        icon={<Download size={12} />}
+                        loading={downloading === inv.id}
+                        onClick={() => downloadInvoice(inv)}
+                      >
+                        PDF
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+
+                {payments.length > 0 ? (
+                  <div className="divide-y divide-[rgba(0,0,0,0.07)] max-h-60 overflow-y-auto pt-1">
+                    {payments.map((pay: any) => (
+                      <div key={pay.id} className="flex justify-between items-center py-2.5 gap-3">
+                        <div className="min-w-0">
+                          <div className="text-[13px] font-medium text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+                            {PAYMENT_STAGES.find((m) => m.value === pay.milestone)?.label || pay.milestone}
+                          </div>
+                          <div className="text-[11.5px] text-[#6E6E73] tabular-nums truncate">
+                            {pay.mode} · {formatDate(pay.paymentDate)}
+                            {pay.transactionRef ? ` · ${pay.transactionRef}` : ''}
+                          </div>
+                        </div>
+                        <div className="font-semibold text-[13.5px] text-[#157F3D] tabular-nums shrink-0">
+                          {formatCurrency(pay.amount)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-[13px] text-[#86868B] py-2">No payments recorded yet</div>
+                )}
+
+                {invoices.length > 0 && (
+                  <div
+                    className={`p-3.5 rounded-[10px] flex justify-between items-center border ${
+                      balanceDue <= 0
+                        ? 'bg-[#E8F8EE] border-[#22C55E]/20 text-[#157F3D]'
+                        : 'bg-[#FEF6E7] border-[#F59E0B]/20 text-[#B45309]'
+                    }`}
+                  >
+                    <span className="text-[12px] font-semibold uppercase tracking-[0.04em]">Balance Due</span>
+                    <span className="text-[16px] font-semibold tabular-nums">
+                      {balanceDue <= 0 ? 'Paid in Full' : formatCurrency(balanceDue)}
+                    </span>
+                  </div>
+                )}
+              </div>
+            </Card>
+          )}
+
+          {can.documents && (
+            <Card
+              title="Documents"
+              extra={
+                <label className="text-[12.5px] font-medium text-[#0071E3] cursor-pointer hover:underline print:hidden">
+                  <input
+                    type="file"
+                    accept={ACCEPTED_FILES}
+                    multiple
+                    className="hidden"
+                    disabled={uploadMutation.isPending}
+                    onChange={pickFiles('OTHER')}
+                  />
+                  + Add file
+                </label>
+              }
+            >
+              <div className="space-y-2.5">
+                {papers.map((doc: any) => (
+                  <button
+                    key={doc.id}
+                    type="button"
+                    onClick={() => openDocument(doc.id)}
+                    className="w-full text-left flex items-center gap-3 p-3 rounded-[10px] border border-[rgba(0,0,0,0.07)] bg-[#F9FAFB] dark:bg-white/5 cursor-pointer hover:border-[#0071E3]/40 transition-colors"
+                  >
+                    <FileCheck size={16} strokeWidth={1.75} className="text-[#157F3D] shrink-0" />
+                    <div className="flex-1 min-w-0">
+                      <div className="text-[13px] font-medium text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+                        {DOCUMENT_LABELS[doc.type] || doc.type}
+                      </div>
+                      <div className="text-[11.5px] text-[#6E6E73] tabular-nums truncate">
+                        {formatDate(doc.createdAt)}{doc.uploader?.name ? ` · ${doc.uploader.name}` : ''}
+                      </div>
+                    </div>
+                    <Download size={14} className="text-[#86868B] shrink-0 print:hidden" />
+                  </button>
+                ))}
+                {missingPapers.map((type) => (
+                  <label
+                    key={type}
+                    className="flex items-center gap-3 p-3 rounded-[10px] border border-dashed border-[#F59E0B]/50 bg-[#FEF6E7]/40 cursor-pointer hover:bg-[#FEF6E7] transition-colors"
+                  >
+                    <input
+                      type="file"
+                      accept={ACCEPTED_FILES}
+                      className="hidden"
+                      disabled={uploadMutation.isPending}
+                      onChange={pickFiles(type)}
+                    />
+                    <FileText size={16} strokeWidth={1.5} className="text-[#B45309] shrink-0" />
+                    <div className="flex-1 min-w-0">
+                      <div className="text-[13px] font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
+                        {DOCUMENT_LABELS[type]}
+                      </div>
+                      <div className="text-[11.5px] text-[#B45309]">Missing · click to upload</div>
+                    </div>
+                    {uploadMutation.isPending && uploadMutation.variables?.type === type ? (
+                      <Spin size="small" />
+                    ) : (
+                      <UploadIcon size={14} className="text-[#B45309] shrink-0 print:hidden" />
+                    )}
+                  </label>
+                ))}
+              </div>
+            </Card>
+          )}
+
+          <Card title="Calls & Activity">
+            {activity.length === 0 ? (
+              <EmptyState title="No activity yet" description="Calls, status transitions, and uploads appear here." className="py-6" />
+            ) : (
+              <div className="max-h-[380px] overflow-y-auto pr-1 space-y-4">
+                {activity.map((log: any) => {
+                  const missed = log.title === 'CALL_NOT_RECEIVED';
+                  return (
+                    <div key={log.id} className="flex items-start gap-3">
+                      <div
+                        className={[
+                          'w-7 h-7 rounded-full flex items-center justify-center shrink-0 mt-0.5',
+                          missed
+                            ? 'bg-[#FEECEC] text-[#B91C1C]'
+                            : log.kind === 'CALL'
+                              ? 'bg-[#EAF3FF] text-[#0071E3]'
+                              : 'bg-[#F2F2F7] text-[#6E6E73]',
+                        ].join(' ')}
+                      >
+                        {missed ? (
+                          <PhoneMissed size={12} />
+                        ) : log.kind === 'CALL' ? (
+                          <PhoneForwarded size={12} />
+                        ) : (
+                          <FileText size={12} />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          {log.kind === 'CALL' ? 'Call: ' : ''}
+                          {humanize(log.title)}
+                        </div>
+                        {log.description && (
+                          <p className="text-[12.5px] text-[#6E6E73] leading-snug mt-0.5 mb-0 break-words">
+                            {log.description}
+                          </p>
+                        )}
+                        <div className="text-[11px] text-[#86868B] mt-1 tabular-nums">
+                          {formatDateTime(log.at)}{log.by ? ` · ${log.by}` : ''}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </Card>
         </div>
       </div>
 
-      {/* --- INVOICE GENERATION MODAL --- */}
-      <Modal
-         title={<div className="font-bold text-xl pt-2 pb-1 text-slate-800">Create Invoice / Payment</div>}
-         open={isInvoiceModalVisible}
-         onCancel={() => setIsInvoiceModalVisible(false)}
-         footer={null}
-         className="font-sans"
-      >
-         <div className="pt-4 space-y-4">
-            <div>
-               <label className="text-xs font-bold uppercase tracking-widest text-slate-500 mb-1 block">Payment Amount (INR)</label>
-               <Input 
-                 size="large" 
-                 type="number"
-                 placeholder="e.g. 50000" 
-                 value={newInvoiceForm.amount} 
-                 onChange={e => setNewInvoiceForm({...newInvoiceForm, amount: e.target.value})} 
-                 className="font-bold text-lg rounded-lg"
-                 prefix="₹"
-               />
-            </div>
-            <div>
-               <label className="text-xs font-bold uppercase tracking-widest text-slate-500 mb-1 flex justify-between">
-                  <span>Milestone Reference</span>
-                  <span className="text-blue-500 font-medium normal-case">Pending: {formatCurrency(balanceDue)}</span>
-               </label>
-               <Input 
-                 size="large" 
-                 placeholder="e.g. Clearance Balance" 
-                 value={newInvoiceForm.milestone} 
-                 onChange={e => setNewInvoiceForm({...newInvoiceForm, milestone: e.target.value})}
-                 className="rounded-lg font-medium"
-               />
-            </div>
-            <div>
-               <label className="text-xs font-bold uppercase tracking-widest text-slate-500 mb-1 block">Payment Mode</label>
-               <Select
-                  size="large"
-                  className="w-full font-medium"
-                  value={newInvoiceForm.mode}
-                  onChange={val => setNewInvoiceForm({...newInvoiceForm, mode: val})}
-                  options={[
-                    { label: 'UPI / NetBanking', value: 'UPI' },
-                    { label: 'NEFT / RTGS', value: 'NEFT' },
-                    { label: 'Cash Receipt', value: 'CASH' },
-                    { label: 'Cheque Clearance', value: 'CHEQUE' },
-                  ]}
-               />
-            </div>
-            <div className="pt-4 flex gap-3">
-               <Button size="large" onClick={() => setIsInvoiceModalVisible(false)} className="w-full font-bold rounded-lg border-black/10 text-slate-600">Discard</Button>
-               <Button size="large" type="primary" onClick={handleCreateInvoice} className="w-full font-bold rounded-lg bg-blue-600 shadow-sm border-0">Record Payment</Button>
-            </div>
-         </div>
-      </Modal>
+      <ScheduleVisitModal visible={visitOpen} customer={customer} onClose={() => setVisitOpen(false)} onSuccess={refresh} />
 
-      {/* --- REASSIGN MODAL --- */}
       <Modal
-        title={null}
-        closable={false}
-        open={isModalVisible}
-        onCancel={() => setIsModalVisible(false)}
+        title="Record Payment"
+        open={paymentOpen}
+        onCancel={() => setPaymentOpen(false)}
         footer={null}
-        className="font-sans"
-        bodyStyle={{ padding: 0 }}
+        width={480}
+        forceRender
       >
-         <div className="p-6 text-slate-800">
-            <h2 className="text-xl font-bold mb-1 tracking-tight">Re-assign {selectedRole.title}</h2>
-            <p className="text-slate-500 text-sm mb-6">Transfer ownership of this role on the project to an active team member.</p>
-            
-            <div className="mb-6 space-y-4">
-               <div>
-                  <div className="text-[11px] font-bold uppercase tracking-widest text-slate-500 mb-2">Current Assignee</div>
-                  <div className="flex items-center gap-3 p-3 bg-slate-50 border border-slate-200 rounded-lg">
-                    <Avatar className="bg-slate-200 text-slate-600 font-bold">{getInitials(selectedCurrentUser?.name || 'NA')}</Avatar>
-                    <span className="font-bold text-[15px]">{selectedCurrentUser?.name}</span>
-                  </div>
-               </div>
-               
-               <div>
-                 <div className="text-[11px] font-bold uppercase tracking-widest text-slate-500 mb-2">Select New Assignee</div>
-                 <Select
-                   showSearch
-                   placeholder="Search employee directory..."
-                   className="w-full h-12 font-medium"
-                   onChange={(val) => setNewAssignee(val)}
-                   value={newAssignee}
-                   options={[
-                     'Surya Devi Reddy', 'Arjun Prasad', 'Pooja Mehta', 'Siddharth Roy', 'Tech Vendor A'
-                   ].filter(n => n !== selectedCurrentUser?.name).map(name => ({ label: name, value: name }))}
-                 />
-               </div>
-            </div>
-
-            <div className="flex gap-3 justify-end pt-4 border-t border-black/5 mt-4">
-               <Button onClick={() => setIsModalVisible(false)} className="rounded-lg font-semibold h-10 px-6 text-slate-600 border-black/10">Cancel</Button>
-               <Button type="primary" loading={isSubmitting} onClick={confirmReassign} className="rounded-lg font-semibold h-10 px-6 bg-blue-600 border-0">
-                  Confirm Transfer
-               </Button>
-            </div>
-         </div>
+        <Form form={paymentForm} layout="vertical" validateTrigger={['onBlur', 'onSubmit']} requiredMark={false} onFinish={(values) => paymentMutation.mutate(values)}>
+          <Form.Item name="invoiceId" label="Invoice" hidden={openInvoices.length < 2} rules={[{ required: true }]}>
+            <Select options={openInvoices.map((i: any) => ({ value: i.id, label: `${i.invoiceNumber} (${formatCurrency(i.dueAmount)} due)` }))} />
+          </Form.Item>
+          <Form.Item
+            name="amount"
+            label="Amount Received"
+            extra={payingInvoice && `${formatCurrency(payingInvoice.dueAmount)} is due on ${payingInvoice.invoiceNumber}`}
+            dependencies={['invoiceId']}
+            rules={[
+              { required: true, message: 'Please enter the amount' },
+              {
+                validator: (_, value) =>
+                  value == null
+                    ? Promise.resolve()
+                    : value <= 0
+                      ? Promise.reject(new Error('The amount must be more than zero'))
+                      : payingInvoice && value > payingInvoice.dueAmount
+                        ? Promise.reject(new Error('This is more than the balance due'))
+                        : Promise.resolve(),
+              },
+            ]}
+          >
+            <InputNumber prefix="₹" precision={2} className="w-full tabular-nums" placeholder="e.g. 50000" />
+          </Form.Item>
+          <Form.Item name="milestone" label="Payment Stage" rules={[{ required: true, message: 'Please choose the payment stage' }]}>
+            <Select options={PAYMENT_STAGES} placeholder="What is this payment for?" />
+          </Form.Item>
+          <Form.Item name="mode" label="Payment Mode" rules={[{ required: true, message: 'Please choose how it was paid' }]}>
+            <Select options={PAYMENT_MODES} />
+          </Form.Item>
+          <Form.Item name="paymentDate" label="Date Received" rules={[{ required: true, message: 'Please choose the date' }]}>
+            <DatePicker className="w-full" allowClear={false} disabledDate={(d) => d.isAfter(dayjs(), 'day')} />
+          </Form.Item>
+          <Form.Item name="transactionRef" label="Transaction Reference (Optional)">
+            <Input maxLength={100} placeholder="UTR, UPI or cheque number" className="font-mono" />
+          </Form.Item>
+          <div className="flex justify-end gap-2 pt-3 border-t border-[rgba(0,0,0,0.07)]">
+            <Button variant="secondary" onClick={() => setPaymentOpen(false)} disabled={paymentMutation.isPending}>
+              Cancel
+            </Button>
+            <Button variant="primary" loading={paymentMutation.isPending} onClick={() => paymentForm.submit()}>
+              Record Payment
+            </Button>
+          </div>
+        </Form>
       </Modal>
 
+      <Modal
+        title={`Assign ${teamRole?.title || ''}`}
+        open={!!teamRole}
+        onCancel={() => setTeamRole(null)}
+        footer={null}
+        width={420}
+      >
+        {teamRole && (
+          <div className="space-y-4">
+            <div className="text-[13px] text-[#6E6E73]">
+              Currently assigned: <span className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">{customer[teamRole.user]?.name || 'Not assigned'}</span>
+            </div>
+            <Select
+              showSearch
+              optionFilterProp="label"
+              placeholder="Choose a team member"
+              className="w-full"
+              loading={loadingCandidates}
+              value={newAssignee}
+              onChange={setNewAssignee}
+              notFoundContent={loadingCandidates ? <Spin size="small" /> : candidatesFailed ? 'Team could not be loaded' : 'No eligible team members'}
+              options={(candidates || [])
+                .filter((u) => u.id !== customer[teamRole.field] && (!u.dealerId || u.dealerId === customer.dealerId))
+                .map((u) => ({ value: u.id, label: u.name }))}
+            />
+            <div className="flex justify-end gap-2 pt-3 border-t border-[rgba(0,0,0,0.07)]">
+              <Button variant="secondary" onClick={() => setTeamRole(null)} disabled={assignMutation.isPending}>
+                Cancel
+              </Button>
+              <Button variant="primary" disabled={!newAssignee} loading={assignMutation.isPending} onClick={() => assignMutation.mutate()}>
+                Assign
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 };

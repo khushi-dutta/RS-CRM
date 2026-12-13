@@ -5,6 +5,7 @@ import { api as backendApi } from '../../lib/api';
 import { Card, Button, Form, Input, Select, InputNumber, Upload, message, Tabs, Typography, Spin, Popconfirm } from 'antd';
 import { EnvironmentOutlined, CheckCircleOutlined, UploadOutlined, ClearOutlined, SaveOutlined, CarOutlined } from '@ant-design/icons';
 import SignatureCanvas from 'react-signature-canvas';
+import VisitOutcomeModal from '../../components/VisitOutcomeModal';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -20,7 +21,9 @@ export default function VisitDetail() {
   const [distance, setDistance] = useState<number | null>(null);
   const [checkInStatus, setCheckInStatus] = useState<any>(null);
   
+  const [outcomeOpen, setOutcomeOpen] = useState(false);
   const [form] = Form.useForm();
+  const showError = (fallback: string) => (err: any) => message.error(err.response?.data?.error?.message || fallback);
   
   // Queries
   const { data: visit, isLoading } = useQuery({
@@ -83,19 +86,21 @@ export default function VisitDetail() {
         queryClient.invalidateQueries({ queryKey: ['visit', id] });
       }
     },
-    onError: () => message.error('Check-in failed. Please verify your location settings.')
+    onError: showError('Check-in failed. Please verify your location settings.')
   });
 
   const saveFormMutation = useMutation({
     mutationFn: async (values: any) => backendApi.put(`/visits/${id}/form`, values),
-    onSuccess: () => message.success('Survey saved.')
+    onSuccess: () => message.success('Survey saved.'),
+    onError: showError('The survey was not saved. Please try again.')
   });
 
   const uploadDocsMutation = useMutation({
     mutationFn: async (formData: FormData) => backendApi.post(`/visits/${id}/documents`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' }
     }),
-    onSuccess: () => message.success('Documents & Signature uploaded successfully.')
+    onSuccess: () => message.success('Documents & Signature uploaded successfully.'),
+    onError: showError('The documents were not uploaded. Please try again.')
   });
 
   const completeMutation = useMutation({
@@ -103,8 +108,12 @@ export default function VisitDetail() {
     onSuccess: () => {
       message.success('Visit marked as completed!');
       navigate('/salesperson/route');
-    }
+    },
+    onError: showError('The visit was not completed. Please try again.')
   });
+
+  const isLeadVisit = !!visit?.leadId;
+  const hasPosition = !!visit?.lat && !!visit?.lng;
 
   const renderCheckInLocker = () => {
     if (visit.status === 'COMPLETED') return <div className="text-center p-6"><CheckCircleOutlined className="text-4xl text-emerald-500 mb-2" /><br/><b>Completed</b></div>;
@@ -114,8 +123,8 @@ export default function VisitDetail() {
       <Card className="text-center shadow-sm border-blue-200 bg-blue-50/50">
         <CarOutlined className="text-4xl text-apple-gray mb-2" />
         <div className="mb-4">
-          <div className="text-2xl font-bold">{distance !== null ? `${distance}m` : 'Measuring...'}</div>
-          <Text type="secondary">from customer location</Text>
+          <div className="text-2xl font-bold">{!hasPosition ? 'No map position' : distance !== null ? `${distance}m` : 'Measuring...'}</div>
+          <Text type="secondary">{hasPosition ? 'from customer location' : 'This address could not be found on the map, so check-in is not available'}</Text>
         </div>
         <Button 
           type="primary" 
@@ -184,7 +193,8 @@ export default function VisitDetail() {
                 </Form>
               )
             },
-            {
+            // Documents belong to a customer, and a lead has none until the deal is closed
+            ...(isLeadVisit ? [] : [{
               key: '2',
               label: 'Documents & Sign',
               children: (
@@ -221,20 +231,35 @@ export default function VisitDetail() {
                   </Button>
                 </div>
               )
-            }
+            }])
           ]} />
         </Card>
       )}
 
-      {visit.status === 'CHECKED_IN' && (
+      {(visit.status === 'CHECKED_IN' || (visit.status === 'SCHEDULED' && isLeadVisit && !hasPosition)) && (
         <div className="fixed bottom-0 left-0 right-0 p-4 bg-apple-cardLight dark:bg-apple-cardDark border-t lg:static lg:bg-transparent lg:p-0 lg:border-0 lg:mt-6 z-50">
-          <Popconfirm title="Complete this visit? You cannot edit basic details after completion." onConfirm={() => completeMutation.mutate()}>
-            <Button type="primary" size="large" className="w-full h-12 bg-emerald-600 hover:bg-emerald-500" icon={<CheckCircleOutlined />}>
-              Complete Visit & Return
+          {isLeadVisit ? (
+            <Button type="primary" size="large" className="w-full h-12 bg-emerald-600 hover:bg-emerald-500" icon={<CheckCircleOutlined />} onClick={() => setOutcomeOpen(true)}>
+              Record Outcome & Finish Visit
             </Button>
-          </Popconfirm>
+          ) : (
+            <Popconfirm title="Complete this visit? You cannot edit basic details after completion." onConfirm={() => completeMutation.mutate()}>
+              <Button type="primary" size="large" className="w-full h-12 bg-emerald-600 hover:bg-emerald-500" icon={<CheckCircleOutlined />}>
+                Complete Visit & Return
+              </Button>
+            </Popconfirm>
+          )}
         </div>
       )}
+
+      <VisitOutcomeModal
+        visit={outcomeOpen ? visit : null}
+        onClose={() => setOutcomeOpen(false)}
+        onSaved={(outcome) => {
+          ['visit', 'my-route', 'lead'].forEach((key) => queryClient.invalidateQueries({ queryKey: [key] }));
+          navigate(outcome === 'AGREED' ? `/salesperson/leads/${visit.leadId}?closeDeal=1` : '/salesperson/route');
+        }}
+      />
     </div>
   );
 }

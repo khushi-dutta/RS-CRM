@@ -1,29 +1,23 @@
 import { useState } from 'react';
-import { Table, Tag, Button, Input, Typography, Space, DatePicker, Select, Dropdown, MenuProps, message } from 'antd';
+import { DatePicker, Select, message } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api as backendApi } from '../../lib/api';
-import { PhoneOutlined, EnvironmentOutlined, EyeOutlined, BulbOutlined, PlusOutlined, UploadOutlined, DownloadOutlined, MailOutlined, CloseCircleOutlined, SwapOutlined, EditOutlined, CalendarOutlined } from '@ant-design/icons';
+import { Phone, MapPin, Plus, Upload, Download, Mail, XCircle, Eye, ArrowUpRight } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import type { ColumnsType } from 'antd/es/table';
 import { AddLeadModal } from '../../components/AddLeadModal';
 import { UploadLeadsModal } from '../../components/UploadLeadsModal';
-import { LogInteractionModal } from '../../components/LogInteractionModal';
+import { LogInteractionModal, InteractionOutcome } from '../../components/LogInteractionModal';
 import { ScheduleVisitModal } from '../../components/ScheduleVisitModal';
+import { useSalespeople, useZones } from '../../api/queries';
+import { useAuthStore } from '../../store/authStore';
+import { DataTable } from '../../components/ui/DataTable';
+import { Button } from '../../components/ui/Button';
+import { StatusBadge } from '../../components/ui/Badge';
+import { SlideOverDrawer } from '../../components/ui/SlideOverDrawer';
+import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
-const { Title } = Typography;
-const { Search } = Input;
 const { RangePicker } = DatePicker;
-const { Option } = Select;
-
-const STATUS_COLORS: Record<string, string> = {
-  NEW: 'default',
-  FOLLOW_UP: 'blue',
-  VISIT_SCHEDULED: 'orange',
-  PROPOSAL_SENT: 'purple',
-  NEGOTIATION: 'magenta',
-  WON: 'green',
-  LOST: 'red',
-};
 
 const STATUS_LABELS: Record<string, string> = {
   NEW: 'New',
@@ -51,17 +45,41 @@ export default function LeadsBoard() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [searchTerm, setSearchTerm] = useState('');
-  
+
   const [isAddModalVisible, setAddModalVisible] = useState(false);
   const [isUploadModalVisible, setUploadModalVisible] = useState(false);
+  const [drawerLead, setDrawerLead] = useState<Lead | null>(null);
 
   const [interactionLead, setInteractionLead] = useState<Lead | null>(null);
+  const [interactionOutcome, setInteractionOutcome] = useState<InteractionOutcome>();
   const [salesVisitLead, setSalesVisitLead] = useState<Lead | null>(null);
 
   const [dateRange, setDateRange] = useState<any>(null);
   const [zoneId, setZoneId] = useState<string>();
   const [assignedSalesperson, setAssignedSalesperson] = useState<string>();
-  const [status, setStatus] = useState<string>();
+  const [status, setStatus] = useState<string>('ALL');
+
+  const isSalesperson = useAuthStore((state) => state.user?.role) === 'SALESPERSON';
+  const { data: zones } = useZones();
+  const { data: salespeople } = useSalespeople(!isSalesperson);
+
+  usePageHeader(
+    {
+      breadcrumbs: ['Sales', 'Leads Pipeline'],
+      title: 'Leads Pipeline',
+      primaryAction: (
+        <Button
+          variant="primary"
+          size="compact"
+          icon={<Plus size={14} strokeWidth={1.75} />}
+          onClick={() => setAddModalVisible(true)}
+        >
+          New Lead
+        </Button>
+      ),
+    },
+    []
+  );
 
   const { data: leadsData, isLoading } = useQuery({
     queryKey: ['sales-leads', dateRange, zoneId, assignedSalesperson, status],
@@ -71,59 +89,20 @@ export default function LeadsBoard() {
       if (dateRange && dateRange[1]) params.dateTo = dateRange[1].toISOString();
       if (zoneId) params.zoneId = zoneId;
       if (assignedSalesperson) params.assignedSalesperson = assignedSalesperson;
-      if (status) params.status = status
-      if (assignedSalesperson) params.assignedSalesperson = assignedSalesperson;
-      if (status) params.status = status;
-      
-      const res = await backendApi.get('/leads', { params });
-      
-      const demoCustomers: Lead[] = [
-        {
-          id: 'demo-1',
-          leadCode: 'LD-1001',
-          name: 'Acme Corp',
-          phone: '(555) 123-4567',
-          email: 'contact@acmecorp.com',
-          city: 'New York',
-          address: '123 Business Rd.',
-          status: 'NEW',
-          createdAt: new Date().toISOString()
-        },
-        {
-          id: 'demo-2',
-          leadCode: 'LD-1002',
-          name: 'Stark Industries',
-          phone: '(555) 987-6543',
-          email: 'stark@industries.com',
-          city: 'Los Angeles',
-          address: 'Avengers Tower',
-          status: 'WON',
-          createdAt: new Date(Date.now() - 86400000).toISOString()
-        },
-        {
-          id: 'demo-3',
-          leadCode: 'LD-1003',
-          name: 'Wayne Enterprises',
-          phone: '(555) 555-0199',
-          email: 'info@wayne.com',
-          city: 'Gotham',
-          address: '1007 Mountain Drive',
-          status: 'FOLLOW_UP',
-          createdAt: new Date(Date.now() - 2*86400000).toISOString()
-        }
-      ];
+      if (status !== 'ALL') params.status = status;
 
-      const apiLeads = res.data.data?.leads || [];
-      return [...demoCustomers, ...apiLeads];
-    }
+      const res = await backendApi.get('/leads', { params });
+      return res.data.data.leads as Lead[];
+    },
   });
 
-  const leads = (leadsData && leadsData.length > 0) ? leadsData : [];
+  const leads = leadsData || [];
 
-  const filteredLeads = leads.filter((l: Lead) =>
-    l.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    l.phone.includes(searchTerm) ||
-    l.leadCode.toLowerCase().includes(searchTerm.toLowerCase())
+  const filteredLeads = leads.filter(
+    (l: Lead) =>
+      l.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      l.phone.includes(searchTerm) ||
+      l.leadCode.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
   const handleExport = async () => {
@@ -133,49 +112,43 @@ export default function LeadsBoard() {
       if (dateRange && dateRange[1]) params.dateTo = dateRange[1].toISOString();
       if (zoneId) params.zoneId = zoneId;
       if (assignedSalesperson) params.assignedSalesperson = assignedSalesperson;
-      if (status) params.status = status;
-      
-      const queryParams = new URLSearchParams(params).toString();
-      window.open('/api/leads/export/csv?' + queryParams, '_blank');
-    } catch(err) { console.error(err); }
-  };
+      if (status !== 'ALL') params.status = status;
 
-  const initiateInteraction = (record: Lead) => {
-    setTimeout(() => {
-      setInteractionLead(record);
-    }, 100);
-  };
-
-  const handleQuickAction = (key: string, record: Lead) => {
-    if (key === 'sales_visit') {
-      setSalesVisitLead(record);
-    } else if (['follow_up', 'not_interested', 'lead_lost'].includes(key)) {
-      setInteractionLead(record);
-    } else {
-      message.success(`Action "${key.replace('_', ' ')}" selected for ${record.name}`);
+      const res = await backendApi.get('/leads/export/csv', { params, responseType: 'blob' });
+      const url = URL.createObjectURL(res.data);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'leads.csv';
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      message.error(leads.length ? 'Could not export the leads' : 'There are no leads to export');
     }
   };
 
-  const getQuickActionMenu = (record: Lead): MenuProps => ({
-    onClick: ({ key }) => handleQuickAction(key, record),
-    items: [
-      { key: 'follow_up', label: 'Follow Up', icon: <PhoneOutlined /> },
-      { key: 'sales_visit', label: 'Sales Visit', icon: <EnvironmentOutlined /> },
-      { key: 'not_interested', label: 'Not Interested', icon: <CloseCircleOutlined /> },
-    ],
-  });
+  const logInteraction = (record: Lead, outcome?: InteractionOutcome) => {
+    setInteractionOutcome(outcome);
+    setInteractionLead(record);
+  };
 
   const columns: ColumnsType<Lead> = [
     {
-      title: 'Customer',
+      title: 'Lead',
       dataIndex: 'name',
       key: 'name',
       render: (name: string, record: Lead) => (
         <div>
-          <div className="font-medium text-blue-600 cursor-pointer hover:underline" onClick={() => navigate('/salesperson/leads/' + record.id)}>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              navigate('/salesperson/leads/' + record.id);
+            }}
+            className="bg-transparent border-0 p-0 font-medium text-[#0071E3] hover:underline cursor-pointer text-left"
+          >
             {name}
-          </div>
-          <div className="text-xs text-gray-500 font-mono mt-1">{record.leadCode}</div>
+          </button>
+          <div className="text-[11.5px] text-[#6E6E73] font-mono tabular-nums">{record.leadCode}</div>
         </div>
       ),
     },
@@ -183,22 +156,22 @@ export default function LeadsBoard() {
       title: 'Contact',
       key: 'contact',
       render: (_, record: Lead) => (
-        <div className="flex flex-col gap-2 p-1 -ml-1">
+        <div className="flex flex-col gap-0.5 text-[12.5px]" onClick={(e) => e.stopPropagation()}>
           <a
             href={`tel:${record.phone}`}
-            onClick={() => initiateInteraction(record)}
-            className="flex items-center gap-2 text-sm text-blue-600 hover:text-blue-800 w-fit"
+            onClick={() => logInteraction(record)}
+            className="inline-flex items-center gap-1.5 text-[#1D1D1F] dark:text-[#F5F5F7] hover:text-[#0071E3] tabular-nums w-fit"
           >
-            <PhoneOutlined className="text-gray-400" />
+            <Phone size={12} strokeWidth={1.5} className="text-[#86868B]" />
             {record.phone}
           </a>
           {record.email && (
             <a
               href={`mailto:${record.email}`}
-              onClick={() => initiateInteraction(record)}
-              className="flex items-center gap-2 text-xs text-blue-600 hover:text-blue-800 w-fit mt-1"
+              onClick={() => logInteraction(record)}
+              className="inline-flex items-center gap-1.5 text-[#6E6E73] hover:text-[#0071E3] w-fit"
             >
-              <MailOutlined className="text-gray-400" />
+              <Mail size={12} strokeWidth={1.5} className="text-[#86868B]" />
               {record.email}
             </a>
           )}
@@ -206,149 +179,212 @@ export default function LeadsBoard() {
       ),
     },
     {
-      title: 'Address',
+      title: 'Location',
       key: 'address',
       render: (_, record: Lead) => (
-        <div className="flex items-start gap-1 text-sm text-gray-600">
-          <EnvironmentOutlined className="text-gray-400 mt-1" />
-          <span className="line-clamp-2">{record.address || record.city || '-'}</span>
-        </div>
+        <span className="text-[#6E6E73] line-clamp-1">{record.address || record.city || '—'}</span>
       ),
     },
     {
-      title: 'Created Date',
+      title: 'Created',
       dataIndex: 'createdAt',
       key: 'createdAt',
       render: (date?: string) => (
-        <div className="flex items-center gap-1 text-sm text-gray-600">
-          <CalendarOutlined className="text-gray-400" />
-          {date ? new Date(date).toLocaleDateString() : '-'}
-        </div>
-      )
+        <span className="tabular-nums text-[#6E6E73]">
+          {date ? new Date(date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'}
+        </span>
+      ),
     },
     {
       title: 'Status',
       dataIndex: 'status',
       key: 'status',
-      filters: [
-        { text: 'New', value: 'NEW' },
-        { text: 'Follow Up', value: 'FOLLOW_UP' },
-        { text: 'Visit Scheduled', value: 'VISIT_SCHEDULED' },
-        { text: 'Proposal Sent', value: 'PROPOSAL_SENT' },
-        { text: 'Negotiation', value: 'NEGOTIATION' },
-        { text: 'Won', value: 'WON' },
-        { text: 'Lost', value: 'LOST' },
-      ],
-      onFilter: (value, record) => record.status === value,
-      render: (status: string) => (
-        <Tag color={STATUS_COLORS[status] || 'default'}>
-          {STATUS_LABELS[status] || status}
-        </Tag>
-      ),
+      render: (s: string) => <StatusBadge status={s} label={STATUS_LABELS[s] || s} />,
     },
     {
       title: 'Actions',
       key: 'actions',
+      align: 'right',
       render: (_, record: Lead) => (
-        <Space size="small">
-          <Button type="text" size="small" icon={<CloseCircleOutlined />} danger title="Lead Lost" onClick={() => handleQuickAction('lead_lost', record)} />
-          <Button type="text" size="small" icon={<PhoneOutlined />} className="text-blue-600" title="Follow Up" onClick={() => handleQuickAction('follow_up', record)} />
-          <Button type="text" size="small" icon={<EnvironmentOutlined />} className="text-orange-600" title="Sales Visit" onClick={() => handleQuickAction('sales_visit', record)} />
-          <Button type="text" size="small" icon={<SwapOutlined />} className="text-gray-600" title="Reassign" onClick={() => handleQuickAction('reassign', record)} />
-          <Button type="text" size="small" icon={<EditOutlined />} className="text-gray-600" title="Edit" onClick={() => handleQuickAction('edit', record)} />
-        </Space>
+        <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+          {record.status !== 'WON' && (
+            <>
+              <Button
+                variant="ghost"
+                size="icon"
+                tooltip="Mark Lost"
+                disabled={record.status === 'LOST'}
+                onClick={() => logInteraction(record, 'LOST')}
+                icon={<XCircle size={14} strokeWidth={1.5} className="text-[#B91C1C]" />}
+              />
+              <Button
+                variant="ghost"
+                size="icon"
+                tooltip="Log Follow-up"
+                onClick={() => logInteraction(record, 'FOLLOW_UP')}
+                icon={<Phone size={14} strokeWidth={1.5} />}
+              />
+              <Button
+                variant="ghost"
+                size="icon"
+                tooltip="Schedule Sales Visit"
+                onClick={() => setSalesVisitLead(record)}
+                icon={<MapPin size={14} strokeWidth={1.5} />}
+              />
+            </>
+          )}
+          <Button
+            variant="ghost"
+            size="icon"
+            tooltip="Open Lead"
+            onClick={() => navigate('/salesperson/leads/' + record.id)}
+            icon={<Eye size={14} strokeWidth={1.5} />}
+          />
+        </div>
       ),
     },
   ];
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-        <div>
-          <Title level={3} className="!mb-1">Customer Leads</Title>
-          <p className="text-gray-500">Manage and track your customer pipeline.</p>
-        </div>
-        
-        <div className="flex flex-wrap gap-3">
-          <Button type="primary" size="large" className="bg-blue-600 shadow-md hover:bg-blue-700" icon={<PlusOutlined />} onClick={() => setAddModalVisible(true)}>
-            Add Customer
-          </Button>
-          <Button size="large" icon={<UploadOutlined />} onClick={() => setUploadModalVisible(true)}>
-            Import Excel
-          </Button>
-          <Button size="large" icon={<DownloadOutlined />} onClick={handleExport}>
-            Export CSV
-          </Button>
-        </div>
-      </div>
-      
-      <div className="flex flex-col md:flex-row gap-4 bg-white p-5 rounded-xl shadow-sm border border-gray-100">
-        <Search
-          size="large"
-          placeholder="Search by name, code or city"
-          allowClear
-          onChange={e => setSearchTerm(e.target.value)}
-          className="max-w-md"
-        />
-        <RangePicker size="large" onChange={(dates) => setDateRange(dates)} className="w-full md:w-auto" />
-        <Select size="large" allowClear placeholder="Filter by Status" onChange={(val) => setStatus(val)} className="w-full md:w-[180px]">
-          <Select.Option value="NEW">New Lead</Select.Option>
-          <Select.Option value="CONTACTED">Contacted</Select.Option>
-          <Select.Option value="QUALIFIED">Qualified</Select.Option>
-          <Select.Option value="PROPOSAL">Proposal</Select.Option>
-          <Select.Option value="WON">Won</Select.Option>
-          <Select.Option value="LOST">Lost</Select.Option>
-          <Select.Option value="ON_HOLD">On Hold</Select.Option>
-        </Select>
-        <Select allowClear placeholder="Select Zone" onChange={(val) => setZoneId(val)} className="min-w-[150px]">
-          {/* Options will be populated from API */}
-        </Select>
-        <Select allowClear placeholder="Salesperson" onChange={(val) => setAssignedSalesperson(val)} className="min-w-[150px]">
-          {/* Options will be populated from API */}
-        </Select>
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] m-0">
+          Customer Leads
+        </h1>
+        <p className="text-[13.5px] text-[#6E6E73] mt-0.5 mb-0">
+          Manage your active sales pipeline, schedule site visits, and send proposals
+        </p>
       </div>
 
-      <div className="bg-white rounded-xl shadow-md border border-gray-100 overflow-hidden">
-        <Table
-          columns={columns}
-          dataSource={filteredLeads}
-          rowKey="id"
-          loading={isLoading}
-          pagination={{
-            pageSize: 10,
-            showSizeChanger: true,
-            showTotal: (total) => `Showing ${total} customers`,
-            pageSizeOptions: ['10', '20', '50', '100'],
-            className: "!px-6 !py-4 !m-0 border-t border-gray-100 bg-gray-50/50"
-          }}
-          className="custom-leads-table"
-        />
-      </div>
-      
-      <AddLeadModal 
-        visible={isAddModalVisible} 
-        onClose={() => setAddModalVisible(false)} 
-        onSuccess={() => queryClient.invalidateQueries({ queryKey: ['sales-leads'] })}
-      />
-      
-      <UploadLeadsModal 
-        visible={isUploadModalVisible} 
-        onClose={() => setUploadModalVisible(false)} 
-        onSuccess={() => queryClient.invalidateQueries({ queryKey: ['sales-leads'] })}
+      <DataTable
+        columns={columns}
+        dataSource={filteredLeads}
+        rowKey="id"
+        loading={isLoading}
+        onRowClick={(record) => setDrawerLead(record)}
+        pagination={{ pageSize: 12 }}
+        emptyTitle="No leads found"
+        emptyDescription="Add a new lead or import an Excel sheet to get started."
+        emptyActionLabel="New Lead"
+        onEmptyAction={() => setAddModalVisible(true)}
+        toolbar={{
+          searchValue: searchTerm,
+          onSearchChange: setSearchTerm,
+          searchPlaceholder: 'Search name, phone, or code...',
+          activeTab: status,
+          onTabChange: setStatus,
+          tabs: [
+            { key: 'ALL', label: 'All' },
+            { key: 'NEW', label: 'New' },
+            { key: 'FOLLOW_UP', label: 'Follow-up' },
+            { key: 'PROPOSAL_SENT', label: 'Proposal' },
+            { key: 'WON', label: 'Won' },
+          ],
+          filters: (
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              <RangePicker onChange={(dates) => setDateRange(dates)} />
+              <Select
+                allowClear
+                placeholder="Zone"
+                onChange={(val) => setZoneId(val)}
+                className="w-full sm:w-auto min-w-[130px]"
+                options={(zones || []).map((z) => ({ value: z.id, label: z.name }))}
+              />
+              {!isSalesperson && (
+                <Select
+                  allowClear
+                  showSearch
+                  optionFilterProp="label"
+                  placeholder="Salesperson"
+                  onChange={(val) => setAssignedSalesperson(val)}
+                  className="w-full sm:w-auto min-w-[140px]"
+                  options={(salespeople || []).map((u) => ({ value: u.id, label: u.name }))}
+                />
+              )}
+            </div>
+          ),
+          rightExtra: (
+            <div className="flex items-center gap-2">
+              <Button variant="secondary" size="compact" icon={<Upload size={13} strokeWidth={1.5} />} onClick={() => setUploadModalVisible(true)}>
+                Import
+              </Button>
+              <Button variant="secondary" size="compact" icon={<Download size={13} strokeWidth={1.5} />} onClick={handleExport}>
+                Export
+              </Button>
+            </div>
+          ),
+        }}
       />
 
-      <LogInteractionModal 
-        visible={!!interactionLead} 
+      <SlideOverDrawer
+        open={!!drawerLead}
+        onClose={() => setDrawerLead(null)}
+        title={drawerLead?.name || ''}
+        subtitle={
+          drawerLead ? (
+            <>
+              <span className="font-mono tabular-nums">{drawerLead.leadCode}</span>
+              <StatusBadge status={drawerLead.status} label={STATUS_LABELS[drawerLead.status] || drawerLead.status} />
+            </>
+          ) : null
+        }
+        headerExtra={
+          drawerLead ? (
+            <Button
+              variant="primary"
+              size="compact"
+              iconRight={<ArrowUpRight size={13} />}
+              onClick={() => navigate('/salesperson/leads/' + drawerLead.id)}
+            >
+              Full Lead View
+            </Button>
+          ) : null
+        }
+      >
+        {drawerLead && (
+          <div className="space-y-4">
+            <div className="bg-[#F9FAFB] rounded-[10px] p-4 border border-[rgba(0,0,0,0.07)] space-y-2.5 text-[13.5px]">
+              <div className="flex justify-between"><span className="text-[#6E6E73]">Phone</span><span className="tabular-nums font-medium">{drawerLead.phone}</span></div>
+              <div className="flex justify-between"><span className="text-[#6E6E73]">Email</span><span>{drawerLead.email || '—'}</span></div>
+              <div className="flex justify-between"><span className="text-[#6E6E73]">Location</span><span className="text-right max-w-[240px]">{drawerLead.address || drawerLead.city || '—'}</span></div>
+            </div>
+            {drawerLead.status !== 'WON' && (
+              <div className="flex flex-wrap gap-2">
+                <Button variant="secondary" icon={<Phone size={14} />} onClick={() => logInteraction(drawerLead, 'FOLLOW_UP')}>
+                  Log Follow-up
+                </Button>
+                <Button variant="secondary" icon={<MapPin size={14} />} onClick={() => setSalesVisitLead(drawerLead)}>
+                  Schedule Visit
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+      </SlideOverDrawer>
+
+      <AddLeadModal
+        visible={isAddModalVisible}
+        onClose={() => setAddModalVisible(false)}
+        onSuccess={() => queryClient.invalidateQueries({ queryKey: ['sales-leads'] })}
+      />
+      <UploadLeadsModal
+        visible={isUploadModalVisible}
+        onClose={() => setUploadModalVisible(false)}
+        onSuccess={() => queryClient.invalidateQueries({ queryKey: ['sales-leads'] })}
+      />
+      <LogInteractionModal
+        visible={!!interactionLead}
         lead={interactionLead}
-        onClose={() => setInteractionLead(null)} 
+        defaultOutcome={interactionOutcome}
+        onClose={() => setInteractionLead(null)}
         onSuccess={() => queryClient.invalidateQueries({ queryKey: ['sales-leads'] })}
       />
-
-      <ScheduleVisitModal 
-        visible={!!salesVisitLead} 
+      <ScheduleVisitModal
+        visible={!!salesVisitLead}
         lead={salesVisitLead}
-        onClose={() => setSalesVisitLead(null)} 
+        onClose={() => setSalesVisitLead(null)}
         onSuccess={() => queryClient.invalidateQueries({ queryKey: ['sales-leads'] })}
-      />    </div>
+      />
+    </div>
   );
 }

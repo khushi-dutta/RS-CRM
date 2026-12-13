@@ -92,7 +92,7 @@ const s = StyleSheet.create({
 const PageHeader = ({ title }: { title: string }) => (
   <View style={s.pageHeader}>
     <Text style={s.pageHeaderTitle}>{title}</Text>
-    <Text style={s.pageHeaderLogo}>⚡ Slar Solar</Text>
+    <Text style={s.pageHeaderLogo}>Slar Solar</Text>
   </View>
 );
 
@@ -167,7 +167,7 @@ const CoverPage = ({ data }: { data: ProposalData }) => (
   <Page size="A4" style={s.coverPage}>
     <View style={s.coverHeader}>
       <View>
-        <Text style={s.logoText}>⚡ SLAR</Text>
+        <Text style={s.logoText}>SLAR</Text>
         <Text style={s.tagline}>Powering India's Solar Transition</Text>
       </View>
       <View style={{ alignItems:'flex-end' }}>

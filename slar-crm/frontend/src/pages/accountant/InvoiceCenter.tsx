@@ -1,134 +1,265 @@
-import React, { useState } from 'react';
-import { Card, Table, Tag, Button, Input, Modal, Select, message } from 'antd';
-import { Search, FilePlus, Send, AlertCircle, CheckCircle } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { message } from 'antd';
+import { ArrowUpRight, Download, Send } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from 'react-router-dom';
+import dayjs from 'dayjs';
+import { api } from '../../lib/api';
+import { errorText, saveFile } from '../../lib/documents';
 import CustomerLink from '../../components/CustomerLink';
-const { Option } = Select;
-
-const mockInvoices = [
-  { id: 'INV-26048', date: '2026-03-22', customer: 'Priya Singh', amount: 250000, due: '2026-04-05', status: 'DRAFT' },
-  { id: 'INV-26047', date: '2026-03-21', customer: 'Rahul Sharma', amount: 150000, due: '2026-04-01', status: 'PENDING' },
-  { id: 'INV-26046', date: '2026-03-15', customer: 'Amit Desai', amount: 80000, due: '2026-03-25', status: 'PARTIAL' },
-  { id: 'INV-26045', date: '2026-02-10', customer: 'Vikram Singh', amount: 150000, due: '2026-02-25', status: 'OVERDUE' },
-  { id: 'INV-26044', date: '2026-01-05', customer: 'Neha Patel', amount: 350000, due: '2026-01-20', status: 'PAID' },
-];
+import { DataTable } from '../../components/ui/DataTable';
+import { Button } from '../../components/ui/Button';
+import { StatusBadge } from '../../components/ui/Badge';
+import { SlideOverDrawer } from '../../components/ui/SlideOverDrawer';
+import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
 const InvoiceCenter: React.FC = () => {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [searchText, setSearchText] = useState('');
-  const [newInvoiceModal, setNewInvoiceModal] = useState(false);
+  const [statusTab, setStatusTab] = useState('ALL');
+  const [drawerInvoice, setDrawerInvoice] = useState<any>(null);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
-  const handleBulkSend = () => {
-    message.success("Invoice reminders sent to all Pending and Overdue clients.");
+  const { data: invoices = [], isLoading } = useQuery<any[]>({
+    queryKey: ['finance-invoices'],
+    queryFn: async () => (await api.get('/invoices')).data.data || [],
+    refetchInterval: 30000,
+  });
+
+  const sendMutation = useMutation({
+    mutationFn: (id: string) => api.post(`/invoices/${id}/send`),
+    onSuccess: () => {
+      message.success('Invoice sent to customer');
+      queryClient.invalidateQueries({ queryKey: ['finance-invoices'] });
+    },
+    onError: (err) => message.error(errorText(err, 'Could not send invoice.')),
+  });
+
+  const handleDownloadPdf = async (inv: any) => {
+    setDownloadingId(inv.id);
+    try {
+      const res = await api.get(`/invoices/${inv.id}/pdf`, { responseType: 'blob' });
+      saveFile(res.data, `${inv.invoiceNumber}.pdf`);
+    } catch {
+      message.error('Could not download invoice PDF.');
+    } finally {
+      setDownloadingId(null);
+    }
   };
 
-  const handleCreateDraft = () => {
-    message.success("Draft Invoice Generated successfully.");
-    setNewInvoiceModal(false);
-  };
+  usePageHeader(
+    {
+      breadcrumbs: ['Finance', 'Invoices'],
+      title: 'Invoice Center',
+      primaryAction: (
+        <Button
+          variant="secondary"
+          size="compact"
+          onClick={() => navigate('/accountant/receivables')}
+        >
+          View Receivables
+        </Button>
+      ),
+    },
+    []
+  );
+
+  const filtered = useMemo(() => {
+    const q = searchText.trim().toLowerCase();
+    return invoices.filter((inv) => {
+      const name = (inv.customer?.name || '').toLowerCase();
+      const code = (inv.customer?.customerCode || '').toLowerCase();
+      const num = (inv.invoiceNumber || '').toLowerCase();
+      const matchQ = !q || num.includes(q) || name.includes(q) || code.includes(q);
+      const matchTab = statusTab === 'ALL' || inv.status === statusTab;
+      return matchQ && matchTab;
+    });
+  }, [invoices, searchText, statusTab]);
 
   const columns = [
-    { title: 'Invoice No.', dataIndex: 'id', key: 'id', render: (t: string) => <span className="font-bold text-apple-textLight dark:text-apple-textDark">{t}</span> },
-    { title: 'Issue Date', dataIndex: 'date', key: 'date' },
-    { title: 'Customer', dataIndex: 'customer', key: 'customer', render: (t: string, r: any) => <CustomerLink name={t} customerId={r.id} /> },
-    { title: 'Total Amount', dataIndex: 'amount', key: 'amount', render: (v: number) => <span className="semibold text-apple-textLight dark:text-apple-textDark">₹{v.toLocaleString()}</span> },
-    { title: 'Due Date', dataIndex: 'due', key: 'due' },
-    { 
-      title: 'Status', 
-      dataIndex: 'status', 
-      key: 'status',
-      render: (t: string) => {
-        if (t === 'DRAFT') return <Tag color="default">Draft</Tag>;
-        if (t === 'PENDING') return <Tag color="processing">Pending</Tag>;
-        if (t === 'PARTIAL') return <Tag color="warning">Partial Paid</Tag>;
-        if (t === 'OVERDUE') return <Tag color="error" icon={<AlertCircle size={12} className="mr-1 inline"/>}>Overdue</Tag>;
-        if (t === 'PAID') return <Tag color="success" icon={<CheckCircle size={12} className="mr-1 inline"/>}>Paid</Tag>;
-        return <Tag>{t}</Tag>;
-      }
+    {
+      title: 'Invoice No.',
+      dataIndex: 'invoiceNumber',
+      key: 'invoiceNumber',
+      render: (t: string) => (
+        <span className="font-mono font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] tabular-nums">{t}</span>
+      ),
     },
-    { 
-      title: 'Actions', 
-      key: 'actions',
+    {
+      title: 'Issue Date',
+      dataIndex: 'createdAt',
+      key: 'createdAt',
+      render: (d: string) => <span className="tabular-nums text-[#6E6E73]">{dayjs(d).format('D MMM YYYY')}</span>,
+    },
+    {
+      title: 'Customer',
+      key: 'customer',
       render: (_: unknown, r: any) => (
-        <div className="flex gap-2">
-          <Button size="small" type="link">View</Button>
-          {(r.status === 'DRAFT') && <Button size="small" type="link">Edit</Button>}
-          {(r.status === 'PENDING' || r.status === 'OVERDUE') && <Button size="small" type="link" className="text-amber-600">Remind</Button>}
+        <CustomerLink
+          name={r.customer?.name || 'Customer'}
+          customerId={r.customerId}
+          customerCode={r.customer?.customerCode}
+        />
+      ),
+    },
+    {
+      title: 'Total Amount',
+      dataIndex: 'totalAmount',
+      key: 'totalAmount',
+      align: 'right' as const,
+      render: (v: number) => <span className="font-semibold tabular-nums">₹{Math.round(v || 0).toLocaleString('en-IN')}</span>,
+    },
+    {
+      title: 'Due Date',
+      dataIndex: 'dueDate',
+      key: 'dueDate',
+      render: (d: string | null) => (
+        <span className="tabular-nums text-[#6E6E73]">{d ? dayjs(d).format('D MMM YYYY') : '—'}</span>
+      ),
+    },
+    {
+      title: 'Status',
+      dataIndex: 'status',
+      key: 'status',
+      render: (t: string) => <StatusBadge status={t} />,
+    },
+    {
+      title: 'Actions',
+      key: 'actions',
+      align: 'right' as const,
+      render: (_: unknown, r: any) => (
+        <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+          <Button
+            variant="ghost"
+            size="icon"
+            tooltip="Download PDF"
+            aria-label="Download PDF"
+            loading={downloadingId === r.id}
+            icon={<Download size={14} strokeWidth={1.5} />}
+            onClick={() => handleDownloadPdf(r)}
+          />
+          {r.status === 'DRAFT' && (
+            <Button
+              variant="primary"
+              size="compact"
+              loading={sendMutation.isPending && sendMutation.variables === r.id}
+              icon={<Send size={13} strokeWidth={1.5} />}
+              onClick={() => sendMutation.mutate(r.id)}
+            >
+              Send
+            </Button>
+          )}
+          <Button variant="secondary" size="compact" onClick={() => setDrawerInvoice(r)}>
+            View
+          </Button>
         </div>
-      )
-    }
+      ),
+    },
   ];
 
   return (
-    <div className="p-6 bg-transparent min-h-screen">
-      <div className="flex justify-between items-center mb-6">
-        <h1 className="text-2xl font-bold text-apple-textLight dark:text-apple-textDark">Invoice Center</h1>
-        <div className="flex gap-3">
-          <Button 
-            className="border-blue-300 text-blue-600 hover:bg-blue-50"
-            icon={<Send size={16} />}
-            onClick={handleBulkSend}
-          >
-            Bulk Send Pending
-          </Button>
-          <Button 
-            type="primary" 
-            icon={<FilePlus size={16} />}
-            onClick={() => setNewInvoiceModal(true)}
-          >
-            Generate Invoice
-          </Button>
-        </div>
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] m-0">
+          Invoice Center
+        </h1>
+        <p className="text-[13.5px] text-[#6E6E73] mt-0.5 mb-0">
+          Review milestone tax invoices, download PDFs, and track payment settlement
+        </p>
       </div>
 
-      <Card className="shadow-sm rounded-lg" bodyStyle={{ padding: '16px 24px' }}>
-        <div className="mb-4">
-          <Input 
-            placeholder="Search Invoice No. or Customer Name..." 
-            prefix={<Search size={16} className="text-apple-gray"/>} 
-            value={searchText}
-            onChange={e => setSearchText(e.target.value)}
-            style={{ width: 300 }}
-          />
-        </div>
+      <DataTable
+        columns={columns}
+        dataSource={filtered}
+        rowKey="id"
+        loading={isLoading}
+        onRowClick={(r) => setDrawerInvoice(r)}
+        pagination={{ pageSize: 15 }}
+        emptyTitle="No invoices yet"
+        emptyDescription="Customer invoices are generated automatically when deals are closed."
+        toolbar={{
+          searchValue: searchText,
+          onSearchChange: setSearchText,
+          searchPlaceholder: 'Search invoice no. or customer...',
+          activeTab: statusTab,
+          onTabChange: setStatusTab,
+          tabs: [
+            { key: 'ALL', label: 'All', count: invoices.length },
+            { key: 'SENT', label: 'Sent', count: invoices.filter((i) => i.status === 'SENT' || i.status === 'PARTIAL').length },
+            { key: 'OVERDUE', label: 'Overdue', count: invoices.filter((i) => i.status === 'OVERDUE').length },
+            { key: 'PAID', label: 'Paid', count: invoices.filter((i) => i.status === 'PAID').length },
+          ],
+        }}
+      />
 
-        <Table 
-          columns={columns} 
-          dataSource={mockInvoices} 
-          rowKey="id"
-          pagination={{ pageSize: 15 }}
-        />
-      </Card>
-
-      {/* NEW INVOICE MODAL */}
-      <Modal
-        title="Generate New Invoice"
-        open={newInvoiceModal}
-        onOk={handleCreateDraft}
-        onCancel={() => setNewInvoiceModal(false)}
-        okText="Generate Draft"
+      <SlideOverDrawer
+        open={!!drawerInvoice}
+        onClose={() => setDrawerInvoice(null)}
+        title={drawerInvoice?.invoiceNumber || ''}
+        subtitle={
+          drawerInvoice ? (
+            <>
+              <span>{drawerInvoice.customer?.name}</span>
+              <StatusBadge status={drawerInvoice.status} />
+            </>
+          ) : null
+        }
+        headerExtra={
+          drawerInvoice?.customerId ? (
+            <Button
+              variant="secondary"
+              size="compact"
+              iconRight={<ArrowUpRight size={13} />}
+              onClick={() => navigate(`/customer/${drawerInvoice.customerId}`)}
+            >
+              Customer Record
+            </Button>
+          ) : null
+        }
       >
-        <div className="mt-4 space-y-4">
-          <div>
-            <label className="block text-apple-textMuted font-medium mb-1">Select Customer</label>
-            <Select showSearch placeholder="Search customer name or ID..." className="w-full">
-              <Option value="CUST-8815">Neha Patel (CUST-8815)</Option>
-              <Option value="CUST-8891">Rajesh Kumar (CUST-8891)</Option>
-            </Select>
-          </div>
-          <div>
-             <label className="block text-apple-textMuted font-medium mb-1">Milestone Billing</label>
-             <Select placeholder="Select milestone..." className="w-full">
-               <Option value="BOOKING">Booking / Advance</Option>
-               <Option value="FIRST">First Installment</Option>
-               <Option value="FINAL">Final Payment</Option>
-               <Option value="CUSTOM">Custom Line Items</Option>
-             </Select>
-          </div>
-          <div className="text-xs text-apple-textMuted bg-slate-100 p-2 rounded">
-             This generates a DRAFT invoice based on the customer's accepted quotation. You can edit line items before sending it to the client.
-          </div>
-        </div>
-      </Modal>
+        {drawerInvoice && (
+          <div className="space-y-4">
+            <div className="bg-[#F9FAFB] dark:bg-white/5 rounded-[10px] p-4 border border-[rgba(0,0,0,0.07)] space-y-2.5 text-[13.5px] tabular-nums">
+              <div className="flex justify-between">
+                <span className="text-[#6E6E73]">Customer</span>
+                <span className="font-medium">{drawerInvoice.customer?.name || '—'}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#6E6E73]">Issue Date</span>
+                <span>{dayjs(drawerInvoice.createdAt).format('D MMM YYYY')}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#6E6E73]">Due Date</span>
+                <span>{drawerInvoice.dueDate ? dayjs(drawerInvoice.dueDate).format('D MMM YYYY') : '—'}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#6E6E73]">Paid Amount</span>
+                <span className="text-[#157F3D] font-medium">₹{Math.round(drawerInvoice.paidAmount || 0).toLocaleString('en-IN')}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#6E6E73]">Balance Due</span>
+                <span className="text-[#B91C1C] font-medium">₹{Math.round(drawerInvoice.dueAmount || 0).toLocaleString('en-IN')}</span>
+              </div>
+              <div className="flex justify-between pt-2 border-t border-[rgba(0,0,0,0.07)]">
+                <span className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">Total Amount</span>
+                <span className="font-semibold text-[15px]">₹{Math.round(drawerInvoice.totalAmount || 0).toLocaleString('en-IN')}</span>
+              </div>
+            </div>
 
+            <div className="flex gap-2">
+              <Button
+                variant="secondary"
+                icon={<Download size={14} />}
+                loading={downloadingId === drawerInvoice.id}
+                onClick={() => handleDownloadPdf(drawerInvoice)}
+              >
+                Download PDF
+              </Button>
+            </div>
+          </div>
+        )}
+      </SlideOverDrawer>
     </div>
   );
 };

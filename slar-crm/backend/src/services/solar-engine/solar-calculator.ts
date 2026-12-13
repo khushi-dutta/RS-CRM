@@ -13,6 +13,13 @@ export interface MonthlyGeneration {
   kwh: number;
 }
 
+export interface GenerationResult {
+  annualKwh: number;
+  monthlyBreakdown: MonthlyGeneration[];
+  performanceRatio: number;
+  specGen: number;
+}
+
 export interface SubsidySlab {
   label: string;
   kwCovered: number;
@@ -52,6 +59,8 @@ export interface InverterSpec {
   mpptVoltageMax: number;
   maxInputCurrent: number;
   mpptCount: number;
+  capacityKw?: number;
+  efficiency?: number;
 }
 
 export interface PanelSpec {
@@ -150,24 +159,77 @@ export function calculatePanelCount(systemKw: number, panelWattage: number): num
 
 export function calculateAnnualGeneration(input: {
   systemKw: number;
-  performanceRatio?: number;
-  peakSunHours?: number;
-}): { annualKwh: number; monthlyBreakdown: MonthlyGeneration[] } {
-  const { systemKw, performanceRatio = 0.75 } = input;
-
+  panelSpec?: PanelSpec;
+  inverterSpec?: InverterSpec;
+  lat?: number;
+}): GenerationResult {
+  const { systemKw, panelSpec, inverterSpec, lat = 28.6 } = input;
   if (systemKw <= 0) throw new Error('systemKw must be > 0');
 
-  const monthlyBreakdown: MonthlyGeneration[] = Object.entries(DELHI_MONTHLY_PSH).map(
-    ([month, psh]) => {
-      const days = DAYS_IN_MONTH[month];
-      const kwh = systemKw * performanceRatio * psh * days;
-      return { month, peakSunHours: psh, days, kwh: Math.round(kwh) };
+  // Realistic Base Losses
+  const soilingLoss = 0.02;
+  const dcCableLoss = 0.015;
+  const acCableLoss = 0.01;
+  const lidLoss = 0.015; // Light Induced Degradation
+  const mismatchLoss = 0.01;
+  
+  const baseLossFactor = (1 - soilingLoss) * (1 - dcCableLoss) * (1 - acCableLoss) * (1 - lidLoss) * (1 - mismatchLoss);
+  
+  const tempCoeffPmax = panelSpec ? panelSpec.tempCoeffVoc : -0.0035; // approx -0.35%/C if missing
+  const invEfficiency = inverterSpec ? inverterSpec.efficiency : 0.97;
+  const invCapacityKw = inverterSpec ? inverterSpec.capacityKw : systemKw; // assume 1 DC:AC if missing
+
+  const generateMonthlyPSH = (monthIdx: number, lat: number) => {
+    const basePsh = [4.8, 5.2, 5.8, 6.2, 6.5, 5.5, 4.5, 4.8, 5.2, 5.5, 5.0, 4.6];
+    return basePsh[monthIdx];
+  };
+
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  
+  let totalKwh = 0;
+  const monthlyBreakdown: MonthlyGeneration[] = months.map((month, idx) => {
+    const days = DAYS_IN_MONTH[month];
+    const psh = generateMonthlyPSH(idx, lat);
+    
+    // Approximate monthly daytime ambient temp (Delhi context)
+    const ambientTemps = [15, 20, 25, 35, 40, 38, 35, 33, 33, 30, 22, 16];
+    const avgAmbient = ambientTemps[idx];
+    
+    // Cell temp = Ambient + 25C under nominal operation
+    const cellTemp = avgAmbient + 25; 
+    
+    // Temperature derating: Power loss = coeff * (Tcell - 25)
+    let tempDerating = 1;
+    if (cellTemp > 25) {
+      tempDerating = 1 + tempCoeffPmax * (cellTemp - 25);
     }
-  );
+    
+    // DC Yield before inverter clipping
+    const dailyDcKwh = systemKw * psh * tempDerating * baseLossFactor;
+    
+    // Inverter Clipping logic
+    const dcPeakApprox = systemKw * tempDerating * baseLossFactor;
+    let clippedDcKwh = dailyDcKwh;
+    if (dcPeakApprox > invCapacityKw) {
+       const overloadFactor = dcPeakApprox / invCapacityKw;
+       clippedDcKwh = dailyDcKwh * (1 - (overloadFactor - 1) * 0.1); 
+    }
+    
+    // Final AC Yield
+    const dailyAcKwh = clippedDcKwh * invEfficiency;
+    const monthlyKwh = dailyAcKwh * days;
+    
+    totalKwh += monthlyKwh;
+    
+    return { month, peakSunHours: psh, days, kwh: Math.round(monthlyKwh) };
+  });
 
-  const annualKwh = monthlyBreakdown.reduce((sum, m) => sum + m.kwh, 0);
+  const annualKwh = Math.round(totalKwh);
+  const specGen = Math.round(annualKwh / systemKw);
+  const theoreticalIdeal = systemKw * 365 * 5.2;
+  const performanceRatio = Math.round((annualKwh / theoreticalIdeal) * 100) / 100;
 
-  return { annualKwh, monthlyBreakdown };
+  return { annualKwh, monthlyBreakdown, performanceRatio, specGen };
 }
 
 // ─── 4. SUBSIDY CALCULATION ──────────────────────────────────────────────────

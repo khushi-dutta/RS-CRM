@@ -60,7 +60,7 @@ export function resolveMountingConfig(subArray: DesignSubArray): MountingConfig 
     ?? structureTypeFromTemplate(subArray.templateType);
   const defaults = DEFAULT_MOUNTING_CONFIGS[structureType];
 
-  return {
+  const config: MountingConfig = {
     structureType,
     tilt: subArray.tilt,
     azimuth: subArray.azimuth,
@@ -75,17 +75,46 @@ export function resolveMountingConfig(subArray: DesignSubArray): MountingConfig 
     railSectionH: defaults.railSectionH || 35,
     bracingEnabled: defaults.bracingEnabled ?? false,
     material: defaults.material || 'steel_galv',
-    windZone: defaults.windZone || 'II',
+    windZone: defaults.windZone || 'IV', // Default to Zone IV for Delhi
     snowLoadKPa: defaults.snowLoadKPa || 0.75,
     ewTiltDeg: defaults.ewTiltDeg ?? 10,
     trackerRotationDeg: defaults.trackerRotationDeg ?? 0,
     driveAisleWidthM: defaults.driveAisleWidthM ?? 1,
     ...subArray.mountingConfig,
   };
+
+  // IS 875 specific engineering validations for Delhi (Wind Zone IV - 47m/s)
+  if (config.windZone === 'IV') {
+    if (['elevated_roof', 'fixed_tilt_single', 'fixed_tilt_double', 'east_west', 'sat_single_axis'].includes(config.structureType)) {
+      config.bracingEnabled = true;
+    }
+    if (config.structureType === 'elevated_roof' && config.columnSectionMm < 80) {
+      config.columnSectionMm = 80;
+    }
+  }
+
+  return config;
 }
 
 export function generateStructure(input: StructureGenerationInput): StructuralAssembly {
   const config = resolveMountingConfig(input.subArray);
+
+  // IS 875 Wind Load Validation (Dynamic Structural Sizing)
+  const tableArea = input.subArray.modules.length * (input.moduleSpec.lengthMm/1000) * (input.moduleSpec.widthMm/1000);
+  const Vz = config.windZone === 'IV' ? 47 : 39; // m/s
+  const pz = 0.6 * Vz * Vz; // Design wind pressure in Pa (N/m2)
+  const windForceKN = (pz * tableArea * 1.3) / 1000; // 1.3 is net pressure coefficient Cp
+  const overturningMomentKNm = windForceKN * (config.groundClearanceM + (input.moduleSpec.lengthMm/2000));
+  
+  if (overturningMomentKNm > 50) {
+      config.columnSectionMm = Math.max(config.columnSectionMm, 100);
+      config.bracingEnabled = true;
+      config.foundationDepthM = Math.max(config.foundationDepthM, 1.2);
+  } else if (overturningMomentKNm > 20) {
+      config.columnSectionMm = Math.max(config.columnSectionMm, 80);
+      config.bracingEnabled = true;
+      config.foundationDepthM = Math.max(config.foundationDepthM, 0.8);
+  }
 
   const draft = (() => {
     switch (config.structureType) {
@@ -244,13 +273,26 @@ export function generateBallasted(input: StructureGenerationInput, config = reso
   const foundations: FoundationDescriptor[] = [];
 
   for (const table of ctx.tables) {
-    addRailPair(members, table, ctx, 0.2, 0.8, 'aluminum');
-    for (const x of supportXs(table, 1.5)) {
-      for (const z of [-table.height / 2 + 0.25, table.height / 2 - 0.25]) {
-        const pos = localToWorld(table, [x, ctx.baseY, z]);
-        addFoundation(foundations, pos, ctx, 0.6, 'ballast');
-      }
+    const frontZ = supportEdgeZ(table, -1) + 0.1;
+    const backZ = supportEdgeZ(table, 1) - 0.1;
+
+    for (const x of supportXs(table, ctx.config.legSpacingM || 1.5)) {
+      const frontBase = localToWorld(table, [x, ctx.baseY, frontZ]);
+      const backBase = localToWorld(table, [x, ctx.baseY, backZ]);
+      
+      const frontTop = localToWorld(table, [x, table.planeYAt(frontZ) - 0.05, frontZ]);
+      const backTop = localToWorld(table, [x, table.planeYAt(backZ) - 0.05, backZ]);
+
+      members.push(member('column', frontBase, frontTop, ctx.columnW, ctx.columnW, 'aluminum'));
+      members.push(member('column', backBase, backTop, ctx.columnW, ctx.columnW, 'aluminum'));
+      members.push(member('rafter', frontTop, backTop, ctx.railW, ctx.railH, 'aluminum'));
+      members.push(member('brace', frontBase, backBase, ctx.railW * 0.8, ctx.railH * 0.8, 'aluminum'));
+
+      addFoundation(foundations, frontBase, ctx, 0.4, 'ballast');
+      addFoundation(foundations, backBase, ctx, 0.6, 'ballast');
     }
+
+    addRailPair(members, table, ctx, 0.2, 0.8, 'aluminum');
   }
 
   return { members, foundations };
@@ -378,13 +420,30 @@ function buildTables(input: StructureGenerationInput, moduleW: number, moduleH: 
     grouped.set(key, [...(grouped.get(key) || []), mod]);
   }
 
+  const cosA = Math.cos(-azimuthRad);
+  const sinA = Math.sin(-azimuthRad);
+
   return Array.from(grouped.values()).map(modules => {
-    const xs = modules.map(m => m.x / input.pxPerMeter);
-    const zs = modules.map(m => m.y / input.pxPerMeter);
-    const width = Math.max(moduleW, Math.max(...xs) - Math.min(...xs) + moduleW);
-    const height = Math.max(moduleH, Math.max(...zs) - Math.min(...zs) + moduleH);
-    const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
-    const cz = (Math.min(...zs) + Math.max(...zs)) / 2;
+    const worldXs = modules.map(m => m.x / input.pxPerMeter);
+    const worldZs = modules.map(m => m.y / input.pxPerMeter);
+    const cx = (Math.min(...worldXs) + Math.max(...worldXs)) / 2;
+    const cz = (Math.min(...worldZs) + Math.max(...worldZs)) / 2;
+
+    const localXs = modules.map(m => {
+      const dx = m.x / input.pxPerMeter - cx;
+      const dz = m.y / input.pxPerMeter - cz;
+      return dx * cosA - dz * sinA;
+    });
+
+    const localZs = modules.map(m => {
+      const dx = m.x / input.pxPerMeter - cx;
+      const dz = m.y / input.pxPerMeter - cz;
+      return dx * sinA + dz * cosA;
+    });
+
+    const width = Math.max(moduleW, Math.max(...localXs) - Math.min(...localXs) + moduleW);
+    const height = Math.max(moduleH, Math.max(...localZs) - Math.min(...localZs) + moduleH);
+    
     const planeYAt = (z: number) => (input.baseElevationM ?? 0) + groundClearanceM + (z + height / 2) * Math.sin(tiltRad);
 
     return {
@@ -496,5 +555,6 @@ function foundationLabel(type: string): string {
 function structureTypeFromTemplate(templateType: DesignSubArray['templateType']): MountingStructureType {
   if (templateType === 'ew_tracking') return 'east_west';
   if (templateType === 'roof_mount') return 'flush_roof';
+  if (templateType === 'ground_mount') return 'fixed_tilt_double';
   return 'fixed_tilt_double';
 }

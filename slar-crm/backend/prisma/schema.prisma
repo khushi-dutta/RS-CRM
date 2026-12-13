@@ -299,6 +299,9 @@ model User {
   // Travel Logs
   travelLogs       TravelLog[]
 
+  // Solar Studio
+  solarProjects    SolarProject[]
+
   @@index([role])
   @@index([dealerId])
   @@index([isActive])
@@ -1113,4 +1116,19 @@ model TravelLog {
   @@index([userId])
   @@index([date])
   @@index([status])
+}
+
+// 33. Solar Studio Projects
+model SolarProject {
+  id          String   @id @default(uuid())
+  name        String
+  lat         Float
+  lng         Float
+  designData  Json
+  createdById String
+  createdBy   User     @relation(fields: [createdById], references: [id])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([createdById])
 }

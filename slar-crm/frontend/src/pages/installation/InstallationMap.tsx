@@ -1,16 +1,18 @@
 import { useEffect, useState, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
-  Button, Card, Typography, Tag, Modal, Form, Input,
+  Alert, Button, Card, Typography, Tag, Form, Input,
   message, Drawer, Space, Divider, Badge,
 } from 'antd';
 import {
   AimOutlined, EnvironmentOutlined, PhoneOutlined,
   CheckCircleOutlined, ClockCircleOutlined, CarOutlined,
-  SwapOutlined, WarningOutlined, ToolOutlined,
+  SwapOutlined, WarningOutlined,
   ArrowLeftOutlined,
 } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import backendApi from '../../lib/axios';
+import { useAuthStore } from '../../store/authStore';
 import dayjs from 'dayjs';
 
 const { Title, Text } = Typography;
@@ -20,12 +22,6 @@ const DEFAULT_START = { lat: 28.7041, lng: 77.1025, label: 'Rocker Solar, Rohini
 const GOOGLE_MAPS_KEY = import.meta.env.VITE_GOOGLE_MAPS_KEY;
 const PROXIMITY_METERS = 200;
 const TODAY = dayjs().format('YYYY-MM-DD');
-
-const DEMO_SITES = [
-  { id: 's1', customerId: 'demo-c1', name: 'Amit Verma', phone: '+91 76543 21098', address: '78, Sector 62, Noida', lat: 28.6271, lng: 77.3776, scheduledAt: `${TODAY}T10:00:00Z`, status: 'PENDING', type: 'SITE_SURVEY' },
-  { id: 's2', customerId: 'demo-c2', name: 'Vikram Singh', phone: '+91 54321 09876', address: '56, Dwarka Sector 10, Delhi', lat: 28.5921, lng: 77.0460, scheduledAt: `${TODAY}T12:00:00Z`, status: 'PENDING', type: 'INSTALLATION' },
-  { id: 's3', customerId: 'demo-c3', name: 'Sunita Patel', phone: '+91 65432 10987', address: '23, NIT, Faridabad', lat: 28.4089, lng: 77.3178, scheduledAt: `${TODAY}T14:30:00Z`, status: 'COMPLETED', type: 'INSTALLATION' },
-];
 
 function haversine(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const R = 6371000;
@@ -202,6 +198,8 @@ function InstallationMapView({ start, sites, currentLoc, navTarget, onRouteReady
 // ─── Main Page ────────────────────────────────────────────────────────────────
 export default function InstallationMap() {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const userId = useAuthStore((state) => state.user?.id);
   const mapsLoaded = useGoogleMaps();
 
   const [currentLoc, setCurrentLoc] = useState<{ lat: number; lng: number } | null>(null);
@@ -217,25 +215,20 @@ export default function InstallationMap() {
   // Distances — recalculated from currentLoc OR startLocation
   const [distances, setDistances] = useState<Record<string, number>>({});
 
-  // Completion modal
-  const [completionSite, setCompletionSite] = useState<any>(null);
-  const [completionForm] = Form.useForm();
-
-  const { data: routeData } = useQuery({
+  const { data: routeData, isError } = useQuery({
     queryKey: ['installation-route'],
     queryFn: async () => (await backendApi.get('/installation/my-route')).data.data,
     refetchInterval: 60000,
   });
 
   const todaySites: any[] = (() => {
-    let api = (routeData || []).filter((v: any) => dayjs(v.scheduledAt).format('YYYY-MM-DD') === TODAY);
-    if (api.length === 0) api = DEMO_SITES.map(v => ({...v}));
+    let api: any[] = routeData || []; // the server sends today's sites only
     
     const pending = api.filter((v: any) => v.lat && v.lng && v.status !== 'COMPLETED');
     const others = api.filter((v: any) => !v.lat || !v.lng || v.status === 'COMPLETED');
     
     // Sort pending based on optimized order from DirectionsService
-    if (optimizedOrder.length > 0 && pending.length > 1) {
+    if (pending.length > 1 && optimizedOrder.length === pending.length - 1) {
       const targetDest = pending[pending.length - 1];
       const waypointsUnsorted = pending.slice(0, -1);
       const waypointsSorted = optimizedOrder.map(i => waypointsUnsorted[i]);
@@ -267,49 +260,43 @@ export default function InstallationMap() {
   }, []);
 
   const isNearby = (v: any) => {
-    if (!currentLoc || !v.lat || !v.lng) return false;
+    if (!v.lat || !v.lng) return true; // without a map position there is no distance to check
+    if (!currentLoc) return false;
     return haversine(currentLoc.lat, currentLoc.lng, v.lat, v.lng) <= PROXIMITY_METERS;
   };
 
   // Next pending site (nearest)
   const nextSite = todaySites.find(v => v.status !== 'COMPLETED' && v.lat && v.lng);
 
-  const completionMutation = useMutation({
-    mutationFn: async (payload: any) => {
-      try { return await backendApi.post(`/installation/${payload.siteId}/complete`, payload); }
-      catch { return payload; }
-    },
-    onSuccess: async () => {
-      message.success('Site work completed!');
-      await queryClient.invalidateQueries(['installation-route'] as any);
-      
-      const pendingCount = todaySites.filter(v => v.id !== completionSite?.id && v.status !== 'COMPLETED').length;
-      if (pendingCount === 0 && todaySites.length > 0) {
-        const stops = [
-          { lat: startLocation.lat, lng: startLocation.lng, name: startLocation.label },
-          ...todaySites.map(v => ({ lat: v.lat, lng: v.lng, name: v.name }))
-        ].filter(s => s.lat && s.lng);
-        
-        backendApi.post('/travel-logs', {
-          date: dayjs().format('YYYY-MM-DD'),
-          stops,
-          notes: 'Auto-submitted after completing all installation sites'
-        }).then(() => {
-          message.success('Daily travel log auto-submitted to accounting!');
-        }).catch(console.error);
-      }
+  // Finishing a site needs its own form: the survey with the parts list, or the installation checklist
+  const openSite = (v: any) => navigate(v.type === 'SITE_SURVEY' ? `/installation/survey/${v.customerId}` : `/installation/complete/${v.customerId}`);
 
-      setCompletionSite(null);
-      completionForm.resetFields();
+  // The log is a petrol claim, so it is sent once a day, after the last site
+  const allDone = todaySites.length > 0 && todaySites.every((v) => v.status === 'COMPLETED');
+  const now = dayjs();
+  const { data: logs } = useQuery<any[]>({
+    queryKey: ['travel-logs', userId, TODAY],
+    queryFn: async () => (await backendApi.get('/travel-logs', { params: { userId, month: now.month() + 1, year: now.year() } })).data.data,
+    enabled: allDone && !!userId,
+  });
+  const logSent = logs?.some((log) => log.date.slice(0, 10) === TODAY);
+  const travelLog = useMutation({
+    mutationFn: () => backendApi.post('/travel-logs', {
+      date: TODAY,
+      stops: [
+        { lat: startLocation.lat, lng: startLocation.lng, name: startLocation.label },
+        ...todaySites.filter((v) => v.lat && v.lng).map((v) => ({ lat: v.lat, lng: v.lng, name: v.name })),
+      ],
+      notes: 'Submitted after completing all installation sites',
+    }),
+    onSuccess: () => {
+      message.success('Daily travel log submitted to accounting');
+      queryClient.invalidateQueries({ queryKey: ['travel-logs'] });
     },
+    onError: () => message.error('The travel log could not be submitted'),
   });
 
-  const handleCompletion = async () => {
-    const vals = await completionForm.validateFields();
-    completionMutation.mutate({ siteId: completionSite.id, customerId: completionSite.customerId, ...vals });
-  };
-
-  const statusColor: Record<string, string> = { PENDING: 'default', COMPLETED: 'green', IN_PROGRESS: 'blue' };
+  const statusColor: Record<string, string> = { SCHEDULED: 'default', READY: 'blue', COMPLETED: 'green', CHECKED_IN: 'blue' };
   const typeColor: Record<string, string> = { SITE_SURVEY: 'orange', INSTALLATION: 'blue' };
 
   // ── Navigation mode UI ──────────────────────────────────────────────────────
@@ -320,9 +307,9 @@ export default function InstallationMap() {
         {/* Nav Header */}
         <div className="flex items-center gap-3 p-3 bg-blue-600 text-white flex-shrink-0">
           <Button icon={<ArrowLeftOutlined />} type="text" className="text-white hover:text-blue-200" onClick={() => { setNavTarget(null); setNavLegs([]); }} />
-          <div className="flex-1">
-            <div className="font-bold text-base">{navTarget.name}</div>
-            <div className="text-xs opacity-80">{navTarget.address}</div>
+          <div className="flex-1 min-w-0">
+            <div className="font-bold text-base truncate">{navTarget.name}</div>
+            <div className="text-xs opacity-80 truncate">{navTarget.address}</div>
           </div>
           {leg && (
             <div className="text-right">
@@ -373,14 +360,14 @@ export default function InstallationMap() {
               block
               icon={<CheckCircleOutlined />}
               className="h-12 bg-blue-600 hover:bg-blue-500 border-none text-base font-semibold"
-              onClick={() => { setCompletionSite(navTarget); }}
+              onClick={() => openSite(navTarget)}
             >
-              You've arrived — Mark Complete
+              You've arrived: Open Site Form
             </Button>
           ) : (
             <div className="text-center">
               <div className="text-2xl font-bold text-blue-600">{distances[navTarget.id] !== undefined ? fmtDist(distances[navTarget.id]) : '...'}</div>
-              <div className="text-xs text-gray-500">to destination • Mark Complete unlocks within 200m</div>
+              <div className="text-xs text-gray-500">to destination • the site form unlocks within 200m</div>
             </div>
           )}
         </div>
@@ -390,7 +377,7 @@ export default function InstallationMap() {
 
   // ── Normal route view ───────────────────────────────────────────────────────
   return (
-    <div className="flex flex-col gap-4 h-[calc(100vh-80px)]">
+    <div className="flex flex-col gap-4 min-h-[calc(100vh-110px)] lg:h-[calc(100vh-104px)]">
       {/* Header */}
       <div className="flex justify-between items-center flex-shrink-0 flex-wrap gap-2">
         <div>
@@ -418,9 +405,15 @@ export default function InstallationMap() {
         </Space>
       </div>
 
+      {isError && <Alert type="error" showIcon message="Today's sites could not be loaded. Please refresh the page." />}
+      {allDone && logs && (
+        <Alert type="success" showIcon message={logSent ? 'All sites are done and the travel log of today is submitted.' : 'All sites of today are done.'}
+          action={!logSent && <Button size="small" type="primary" loading={travelLog.isPending} onClick={() => travelLog.mutate()}>Submit Travel Log</Button>} />
+      )}
+
       <div className="flex flex-col lg:flex-row gap-4 flex-1 min-h-0">
         {/* Map */}
-        <div className="flex-1 rounded-xl overflow-hidden shadow-sm min-h-[300px] lg:min-h-0 bg-slate-100">
+        <div className="h-[340px] sm:h-[420px] lg:h-auto lg:flex-1 rounded-xl overflow-hidden shadow-sm min-h-[300px] lg:min-h-0 bg-slate-100">
           {mapsLoaded ? (
             <InstallationMapView
               start={startLocation}
@@ -440,7 +433,7 @@ export default function InstallationMap() {
         </div>
 
         {/* Side Panel */}
-        <div className="w-full lg:w-[380px] flex flex-col gap-3 overflow-y-auto pr-1">
+        <div className="w-full lg:w-[380px] flex flex-col gap-3 lg:overflow-y-auto lg:pr-1">
           {/* Today's Sites */}
           <Card
             title={<span className="font-semibold">Today's Sites <Badge count={todaySites.length} className="ml-2" /></span>}
@@ -458,7 +451,8 @@ export default function InstallationMap() {
                         <div className="min-w-0">
                           <div className="font-semibold text-sm truncate" title={v.name}>{v.name}</div>
                           <div className="text-xs text-gray-500 truncate" title={v.address}>{v.address}</div>
-                          {v.scheduledAt && (
+                          {v.scheduledAt && dayjs(v.scheduledAt).isBefore(dayjs(), 'day') && <div className="text-xs text-red-500 mt-0.5">Overdue since {dayjs(v.scheduledAt).format('D MMM')}</div>}
+                          {v.scheduledAt && !dayjs(v.scheduledAt).isBefore(dayjs(), 'day') && (
                             <div className="text-xs text-blue-600 mt-0.5">
                               <ClockCircleOutlined className="mr-1" />{dayjs(v.scheduledAt).format('hh:mm A')}
                             </div>
@@ -473,8 +467,8 @@ export default function InstallationMap() {
 
                     <div className={`text-xs mt-2 font-medium flex items-center gap-1 ${near ? 'text-blue-600' : 'text-gray-500'}`}>
                       <EnvironmentOutlined />
-                      {dist !== undefined ? fmtDist(dist) : '...'} away
-                      {near && <span className="text-blue-600 font-bold"> — You're here!</span>}
+                      {dist !== undefined ? `${fmtDist(dist)} away` : 'No map position'}
+                      {near && dist !== undefined && <span className="text-blue-600 font-bold"> — You're here!</span>}
                     </div>
 
                     <div className="flex flex-wrap gap-2 mt-2">
@@ -484,7 +478,7 @@ export default function InstallationMap() {
                           size="small"
                           icon={<CarOutlined />}
                           className="flex-1 min-w-[90px] flex items-center justify-center"
-                          onClick={() => window.open(`https://www.google.com/maps/dir/?api=1&destination=${v.lat},${v.lng}&dir_action=navigate`, '_blank')}
+                          onClick={() => window.open(`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(v.lat && v.lng ? `${v.lat},${v.lng}` : v.address)}&dir_action=navigate`, '_blank')}
                         >
                           Navigate
                         </Button>
@@ -495,9 +489,9 @@ export default function InstallationMap() {
                         icon={<CheckCircleOutlined />}
                         disabled={!near || v.status === 'COMPLETED'}
                         className="flex-[1.5] min-w-[100px] flex items-center justify-center"
-                        onClick={() => { setCompletionSite(v); }}
+                        onClick={() => openSite(v)}
                       >
-                        {v.status === 'COMPLETED' ? 'Done' : near ? 'Complete' : `${dist !== undefined ? fmtDist(dist) : '?'}`}
+                        {v.status === 'COMPLETED' ? 'Done' : near ? (v.type === 'SITE_SURVEY' ? 'Survey' : 'Complete') : `${dist !== undefined ? fmtDist(dist) : '?'}`}
                       </Button>
                     </div>
                     {!near && v.status !== 'COMPLETED' && (
@@ -508,7 +502,7 @@ export default function InstallationMap() {
                   </div>
                 );
               })}
-              {todaySites.length === 0 && <div className="text-center text-gray-400 py-4 text-sm">No sites scheduled today</div>}
+              {todaySites.length === 0 && <div className="text-center text-gray-400 py-4 text-sm">No surveys or installations for today</div>}
             </div>
           </Card>
         </div>
@@ -555,30 +549,6 @@ export default function InstallationMap() {
         </Form>
       </Drawer>
 
-      {/* Completion Modal */}
-      <Modal
-        title={`Complete ${completionSite?.type === 'SITE_SURVEY' ? 'Site Survey' : 'Installation'} — ${completionSite?.name}`}
-        open={!!completionSite}
-        onCancel={() => { setCompletionSite(null); completionForm.resetFields(); }}
-        footer={null}
-        width={480}
-      >
-        <Form form={completionForm} layout="vertical" className="mt-4">
-          <div className="mb-3 p-3 bg-blue-50 dark:bg-blue-900/20 rounded-lg text-sm text-blue-700 dark:text-blue-400">
-            <ToolOutlined className="mr-2" />
-            Mark this {completionSite?.type === 'SITE_SURVEY' ? 'site survey' : 'installation'} as complete.
-          </div>
-          <Form.Item label="Notes (optional)" name="notes">
-            <Input.TextArea rows={3} placeholder="Any observations or issues..." />
-          </Form.Item>
-          <div className="flex gap-2 justify-end mt-4">
-            <Button onClick={() => { setCompletionSite(null); completionForm.resetFields(); }}>Cancel</Button>
-            <Button type="primary" icon={<CheckCircleOutlined />} onClick={handleCompletion} loading={completionMutation.isPending} className="bg-blue-600 hover:bg-blue-500 border-none">
-              Mark Complete
-            </Button>
-          </div>
-        </Form>
-      </Modal>
     </div>
   );
 }

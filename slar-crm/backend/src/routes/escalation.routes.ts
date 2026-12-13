@@ -7,7 +7,7 @@ const router = Router();
 
 router.use(authenticate);
 
-// Get escalation logs
+// Get, acknowledge and resolve are open to every role: escalationScope decides which escalations each user reaches
 router.get('/', escalationController.getEscalationLogs.bind(escalationController));
 
 // Trigger escalation check (admin only)

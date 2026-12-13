@@ -32,29 +32,123 @@ export function pointInPolygon(pt: Point2D, polygon: Point2D[]): boolean {
   return inside;
 }
 
-/** Check if a rect is fully inside a polygon (checks corners, midpoints, and center for robustness) */
-export function rectFullyInPolygon(cx: number, cy: number, hw: number, hh: number, polygon: Point2D[]): boolean {
-  const points: Point2D[] = [
-    { x: cx - hw, y: cy - hh }, { x: cx + hw, y: cy - hh }, // top corners
-    { x: cx + hw, y: cy + hh }, { x: cx - hw, y: cy + hh }, // bottom corners
-    { x: cx, y: cy - hh }, { x: cx, y: cy + hh },           // top/bottom midpoints
-    { x: cx - hw, y: cy }, { x: cx + hw, y: cy },           // left/right midpoints
-    { x: cx, y: cy }                                        // center
-  ];
-  return points.every(p => pointInPolygon(p, polygon));
+/** Check if two line segments intersect */
+function doSegmentsIntersect(p1: Point2D, q1: Point2D, p2: Point2D, q2: Point2D): boolean {
+  const orient = (p: Point2D, q: Point2D, r: Point2D) => {
+    const val = (q.y - p.y) * (r.x - q.x) - (q.x - p.x) * (r.y - q.y);
+    if (Math.abs(val) < 1e-6) return 0;
+    return val > 0 ? 1 : 2;
+  };
+  const onSeg = (p: Point2D, q: Point2D, r: Point2D) =>
+    q.x <= Math.max(p.x, r.x) && q.x >= Math.min(p.x, r.x) &&
+    q.y <= Math.max(p.y, r.y) && q.y >= Math.min(p.y, r.y);
+
+  const o1 = orient(p1, q1, p2), o2 = orient(p1, q1, q2);
+  const o3 = orient(p2, q2, p1), o4 = orient(p2, q2, q1);
+  if (o1 !== o2 && o3 !== o4) return true;
+  if (o1 === 0 && onSeg(p1, p2, q1)) return true;
+  if (o2 === 0 && onSeg(p1, q2, q1)) return true;
+  if (o3 === 0 && onSeg(p2, p1, q2)) return true;
+  if (o4 === 0 && onSeg(p2, q1, q2)) return true;
+  return false;
 }
 
-/** Check if any corner of a rect overlaps a polygon */
+/** Check if any edge of a rect crosses any edge of a polygon */
+function rectEdgesCrossPolygon(cx: number, cy: number, hw: number, hh: number, polygon: Point2D[]): boolean {
+  const corners: Point2D[] = [
+    { x: cx - hw, y: cy - hh }, { x: cx + hw, y: cy - hh },
+    { x: cx + hw, y: cy + hh }, { x: cx - hw, y: cy + hh },
+  ];
+  for (let i = 0; i < 4; i++) {
+    const rc1 = corners[i], rc2 = corners[(i + 1) % 4];
+    for (let j = 0; j < polygon.length; j++) {
+      if (doSegmentsIntersect(rc1, rc2, polygon[j], polygon[(j + 1) % polygon.length])) return true;
+    }
+  }
+  return false;
+}
+
+/** Check if a rect is fully inside a polygon — all corners inside AND no edge crossings */
+export function rectFullyInPolygon(cx: number, cy: number, hw: number, hh: number, polygon: Point2D[]): boolean {
+  const corners: Point2D[] = [
+    { x: cx - hw, y: cy - hh }, { x: cx + hw, y: cy - hh },
+    { x: cx + hw, y: cy + hh }, { x: cx - hw, y: cy + hh },
+  ];
+  // All corners must be inside
+  if (!corners.every(c => pointInPolygon(c, polygon))) return false;
+  // No edge of the rect must cross any edge of the polygon
+  if (rectEdgesCrossPolygon(cx, cy, hw, hh, polygon)) return false;
+  return true;
+}
+
+/** Check if a rect overlaps a polygon — any corner inside, any polygon vertex inside rect, or edge crossing */
 export function rectOverlapsPolygon(cx: number, cy: number, hw: number, hh: number, polygon: Point2D[]): boolean {
   const corners: Point2D[] = [
     { x: cx - hw, y: cy - hh }, { x: cx + hw, y: cy - hh },
     { x: cx + hw, y: cy + hh }, { x: cx - hw, y: cy + hh },
   ];
-  return corners.some(c => pointInPolygon(c, polygon));
+  // Any panel corner inside the obstruction polygon
+  if (corners.some(c => pointInPolygon(c, polygon))) return true;
+  // Any obstruction vertex inside the panel rect
+  if (polygon.some(p => p.x >= cx - hw && p.x <= cx + hw && p.y >= cy - hh && p.y <= cy + hh)) return true;
+  // Any edge of rect crosses any edge of polygon
+  if (rectEdgesCrossPolygon(cx, cy, hw, hh, polygon)) return true;
+  return false;
 }
 
-/** Inset polygon by offset (simplified edge-parallel shrink) */
+/** Inset polygon by offset (positive = shrink inward) with winding-direction detection */
 export function insetPolygon(polygon: Point2D[], offsetM: number): Point2D[] {
+  if (polygon.length < 3) return polygon;
+  const n = polygon.length;
+
+  // Detect winding direction via signed area
+  let signedArea = 0;
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    signedArea += polygon[i].x * polygon[j].y - polygon[j].x * polygon[i].y;
+  }
+  const isCCW = signedArea > 0;
+  // Right-hand normal (dy, -dx) points inward for CW, outward for CCW
+  const effectiveOffset = isCCW ? -offsetM : offsetM;
+
+  const result: Point2D[] = [];
+  for (let i = 0; i < n; i++) {
+    const prev = polygon[(i - 1 + n) % n];
+    const curr = polygon[i];
+    const next = polygon[(i + 1) % n];
+
+    const e1x = curr.x - prev.x, e1y = curr.y - prev.y;
+    const e2x = next.x - curr.x, e2y = next.y - curr.y;
+    const len1 = Math.hypot(e1x, e1y), len2 = Math.hypot(e2x, e2y);
+    if (len1 === 0 || len2 === 0) { result.push({ ...curr }); continue; }
+
+    const n1x = e1y / len1, n1y = -e1x / len1;
+    const n2x = e2y / len2, n2y = -e2x / len2;
+
+    const bx = n1x + n2x, by = n1y + n2y;
+    const blen = Math.hypot(bx, by);
+    if (blen < 1e-6) { result.push({ x: curr.x + n1x * effectiveOffset, y: curr.y + n1y * effectiveOffset }); continue; }
+
+    const dot = n1x * (bx / blen) + n1y * (by / blen);
+    if (Math.abs(dot) < 1e-6) { result.push({ ...curr }); continue; }
+    const scale = effectiveOffset / dot;
+    result.push({ x: curr.x + (bx / blen) * scale, y: curr.y + (by / blen) * scale });
+  }
+  return result;
+}
+
+/** Convert a center+radius obstruction to a polygon approximation (16-sided) */
+export function obstructionToPolygon(center: Point2D, radius: number, sides: number = 16): Point2D[] {
+  const result: Point2D[] = [];
+  for (let i = 0; i < sides; i++) {
+    const angle = (2 * Math.PI * i) / sides;
+    result.push({ x: center.x + radius * Math.cos(angle), y: center.y + radius * Math.sin(angle) });
+  }
+  return result;
+}
+
+/** Inset polygon with per-edge setbacks (N, E, S, W mapped to edges) */
+export function insetPolygonPerEdge(polygon: Point2D[], setbacks: { n: number; e: number; s: number; w: number }): Point2D[] {
   if (polygon.length < 3) return polygon;
   const n = polygon.length;
   const result: Point2D[] = [];
@@ -72,22 +166,34 @@ export function insetPolygon(polygon: Point2D[], offsetM: number): Point2D[] {
     const n1x = e1y / len1, n1y = -e1x / len1;
     const n2x = e2y / len2, n2y = -e2x / len2;
 
-    const bx = n1x + n2x, by = n1y + n2y;
-    const blen = Math.hypot(bx, by);
-    if (blen < 1e-6) { result.push({ x: curr.x + n1x * offsetM, y: curr.y + n1y * offsetM }); continue; }
+    const getOffset = (nx: number, ny: number) => {
+      const dotN = -ny, dotS = ny, dotE = nx, dotW = -nx;
+      let offset = 0;
+      if (dotN > 0) offset += dotN * setbacks.n;
+      if (dotS > 0) offset += dotS * setbacks.s;
+      if (dotE > 0) offset += dotE * setbacks.e;
+      if (dotW > 0) offset += dotW * setbacks.w;
+      return offset;
+    };
 
-    const dot = n1x * (bx / blen) + n1y * (by / blen);
-    const scale = dot === 0 ? offsetM : offsetM / dot;
-    result.push({ x: curr.x + (bx / blen) * scale, y: curr.y + (by / blen) * scale });
+    const offset1 = getOffset(n1x, n1y);
+    const offset2 = getOffset(n2x, n2y);
+
+    const det = n1x * n2y - n1y * n2x;
+    if (Math.abs(det) < 1e-6) {
+       result.push({ x: curr.x + n1x * offset1, y: curr.y + n1y * offset1 });
+    } else {
+       const dx = (offset1 * n2y - offset2 * n1y) / det;
+       const dy = (n1x * offset2 - n1y * offset1) / det;
+       result.push({ x: curr.x + dx, y: curr.y + dy });
+    }
   }
   return result;
 }
 
-/** Inset polygon with per-edge setbacks (N, E, S, W mapped to edges) */
-export function insetPolygonPerEdge(polygon: Point2D[], setbacks: { n: number; e: number; s: number; w: number }): Point2D[] {
-  // Simple approach: use average setback for the general inset
-  const avg = (setbacks.n + setbacks.e + setbacks.s + setbacks.w) / 4;
-  return insetPolygon(polygon, avg);
+/** Outward uniform buffer for polygons */
+export function bufferPolygon(polygon: Point2D[], offsetM: number): Point2D[] {
+  return insetPolygon(polygon, -offsetM);
 }
 
 /** Rotate a point by angle (radians) around origin */
@@ -167,15 +273,27 @@ export function metersToPx(m: number, pxPerMeter: number): number {
   return m * pxPerMeter;
 }
 
-/** Shadow-free row spacing calculation */
+/** Shadow-free row spacing calculation (9 AM / 3 PM Winter Solstice window) */
 export function shadowFreeRowSpacing(moduleLengthM: number, tiltDeg: number, latDeg: number): number {
-  const dec = -23.45; // winter solstice declination
-  const elevDeg = 90 - Math.abs(latDeg) - 23.45;
+  const dec = -23.45 * DEG; 
+  const lat = Math.abs(latDeg) * DEG;
+  const ha = 45 * DEG; // 9 AM (3 hours from solar noon)
+
+  const sinElev = Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(ha);
+  const elev = Math.asin(Math.max(-1, Math.min(1, sinElev)));
+  
+  if (Math.tan(elev) < 1e-6) return moduleLengthM * 3.0;
+
+  const cosAzimuth = (Math.sin(dec) - Math.sin(lat) * sinElev) / (Math.cos(lat) * Math.cos(elev));
+  const sunAzimuth = Math.acos(Math.max(-1, Math.min(1, cosAzimuth))); 
+
   const tilt = tiltDeg * DEG;
-  const elev = elevDeg * DEG;
-  if (Math.tan(elev) < 1e-6) return moduleLengthM * 2.0;
-  const shadowLength = moduleLengthM * Math.cos(tilt) + moduleLengthM * Math.sin(tilt) / Math.tan(elev);
-  return shadowLength;
+  const effectiveHeight = moduleLengthM * Math.sin(tilt);
+  const horizontalShadow = effectiveHeight / Math.tan(elev);
+  
+  const nsShadow = horizontalShadow * Math.abs(Math.cos(Math.PI - sunAzimuth));
+  
+  return moduleLengthM * Math.cos(tilt) + nsShadow;
 }
 
 /** Generate unique ID */

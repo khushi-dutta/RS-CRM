@@ -1,29 +1,38 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Table, Input, Select, DatePicker, Button, Tag, Progress, Space, Spin } from 'antd';
-import { Search, Filter, Download, Eye } from 'lucide-react';
+import { DatePicker, Progress } from 'antd';
+import dayjs from 'dayjs';
+import { Download, Eye, FileCheck } from 'lucide-react';
 import ChecklistDrawer from './ChecklistDrawer';
 import { useQuery } from '@tanstack/react-query';
 import backendApi from '../../lib/axios';
+import { saveCsv } from '../../lib/documents';
+import { DataTable } from '../../components/ui/DataTable';
+import { Button } from '../../components/ui/Button';
+import { StatusBadge } from '../../components/ui/Badge';
+import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
-const { Option } = Select;
+const STATUS_LABELS: Record<string, string> = {
+  NOT_STARTED: 'Not Started',
+  IN_PROGRESS: 'In Progress',
+  COMPLETE: 'Complete',
+};
+
 const { RangePicker } = DatePicker;
 
 const MyCustomers: React.FC = () => {
   const navigate = useNavigate();
   const [searchText, setSearchText] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
-  
-  const [drawerVisible, setDrawerVisible] = useState(false);
+  const [dates, setDates] = useState<any>(null);
   const [selectedCustomer, setSelectedCustomer] = useState<any>(null);
 
-  const { data: customerData = [], isLoading } = useQuery({
+  const { data: customerData = [], isLoading, isError } = useQuery({
     queryKey: ['documentation-my-customers'],
     queryFn: async () => {
       const res = await backendApi.get('/documentation/my-customers');
       const raw: any[] = res.data.data ?? [];
 
-      // Normalize raw Customer + docChecklist into the shape the table expects
       return raw.map((c: any) => {
         const dl = c.docChecklist;
         const schemes: string[] = [];
@@ -35,16 +44,11 @@ const MyCustomers: React.FC = () => {
         }
 
         const pct: number = c.completionPercentage ?? 0;
-        const status =
-          pct === 100 ? 'COMPLETE' : pct > 0 ? 'IN_PROGRESS' : 'OVERDUE';
+        const status = pct === 100 ? 'COMPLETE' : pct > 0 ? 'IN_PROGRESS' : 'NOT_STARTED';
 
         return {
           ...c,
-          customerId: c.id,            // customer primary key
           schemes,
-          assignedDate: c.createdAt
-            ? new Date(c.createdAt).toLocaleDateString('en-IN')
-            : '-',
           status,
         };
       });
@@ -55,66 +59,110 @@ const MyCustomers: React.FC = () => {
   const filteredData = useMemo(() => {
     let result = customerData;
     if (searchText) {
-      result = result.filter((c: any) => c.name.toLowerCase().includes(searchText.toLowerCase()) || c.customerCode.toLowerCase().includes(searchText.toLowerCase()));
+      const q = searchText.toLowerCase();
+      result = result.filter(
+        (c: any) => c.name.toLowerCase().includes(q) || c.customerCode.toLowerCase().includes(q)
+      );
     }
     if (statusFilter !== 'ALL') {
-      result = result.filter((c: any) => {
-        if (statusFilter === 'COMPLETE') return c.completionPercentage === 100;
-        if (statusFilter === 'IN_PROGRESS') return c.completionPercentage > 0 && c.completionPercentage < 100;
-        if (statusFilter === 'OVERDUE') return c.completionPercentage < 100;
-        return true;
-      });
+      result = result.filter((c: any) => c.status === statusFilter);
+    }
+    if (dates?.[0] && dates?.[1]) {
+      result = result.filter(
+        (c: any) => !dayjs(c.createdAt).isBefore(dates[0], 'day') && !dayjs(c.createdAt).isAfter(dates[1], 'day')
+      );
     }
     return result;
-  }, [searchText, statusFilter, customerData]);
+  }, [searchText, statusFilter, dates, customerData]);
 
-  const handleOpenDrawer = (record: any) => {
-    setSelectedCustomer(record);
-    setDrawerVisible(true);
-  };
+  const exportList = () =>
+    saveCsv(
+      'documentation-customers.csv',
+      ['Customer', 'Code', 'Phone', 'Customer since', 'Applications', 'Completion %', 'Status'],
+      filteredData.map((c: any) => [
+        c.name,
+        c.customerCode,
+        c.phone,
+        dayjs(c.createdAt).format('YYYY-MM-DD'),
+        c.schemes.join(', '),
+        c.completionPercentage,
+        STATUS_LABELS[c.status],
+      ])
+    );
+
+  usePageHeader(
+    {
+      breadcrumbs: ['Documentation', 'Checklists'],
+      title: 'Customer Checklists',
+      primaryAction: (
+        <Button
+          variant="secondary"
+          size="compact"
+          icon={<Download size={14} strokeWidth={1.5} />}
+          onClick={exportList}
+          disabled={!filteredData.length}
+        >
+          Export CSV
+        </Button>
+      ),
+    },
+    [filteredData]
+  );
 
   const columns = [
     {
-      title: 'Customer Name',
+      title: 'Customer',
       dataIndex: 'name',
       key: 'name',
       sorter: (a: any, b: any) => a.name.localeCompare(b.name),
       render: (text: string, record: any) => (
         <div>
-          <div 
-            className="font-semibold text-blue-600 cursor-pointer hover:underline" 
-            onClick={() => navigate(`/customer/${record.customerId}`)}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              navigate(`/customer/${record.id}`);
+            }}
+            className="bg-transparent border-0 p-0 font-medium text-[#0071E3] hover:underline cursor-pointer text-left"
           >
             {text}
-          </div>
-          <div className="text-xs text-apple-textMuted">{record.customerCode}</div>
+          </button>
+          <div className="text-[11.5px] text-[#6E6E73] font-mono tabular-nums">{record.customerCode}</div>
         </div>
       ),
     },
     {
-      title: 'Assigned Date',
-      dataIndex: 'assignedDate',
-      key: 'assignedDate',
-      sorter: (a: any, b: any) => new Date(a.assignedDate).valueOf() - new Date(b.assignedDate).valueOf(),
+      title: 'Customer Since',
+      dataIndex: 'createdAt',
+      key: 'createdAt',
+      sorter: (a: any, b: any) => dayjs(a.createdAt).valueOf() - dayjs(b.createdAt).valueOf(),
+      render: (date: string) => <span className="tabular-nums text-[#6E6E73]">{dayjs(date).format('D MMM YYYY')}</span>,
     },
     {
       title: 'Applicable Schemes',
       key: 'schemes',
       dataIndex: 'schemes',
       render: (schemes: string[] | undefined) => (
-        <Space size={[0, 4]} wrap>
-          {(schemes ?? []).map(s => <Tag key={s} color="blue">{s}</Tag>)}
-        </Space>
+        <div className="flex flex-wrap gap-1">
+          {(schemes ?? []).map((s) => (
+            <StatusBadge key={s} status="INFO" dot={false} label={s} />
+          ))}
+        </div>
       ),
     },
     {
-      title: 'Completion %',
+      title: 'Completion',
       dataIndex: 'completionPercentage',
       key: 'completionPercentage',
       sorter: (a: any, b: any) => a.completionPercentage - b.completionPercentage,
       render: (val: number) => (
-        <div className="w-32">
-          <Progress percent={val} size="small" status={val === 100 ? 'success' : val < 30 ? 'exception' : 'active'} />
+        <div className="w-28">
+          <Progress
+            percent={val}
+            size="small"
+            strokeColor={val === 100 ? '#22C55E' : '#0071E3'}
+            format={(p) => <span className="tabular-nums text-[12px]">{p}%</span>}
+          />
         </div>
       ),
     },
@@ -122,96 +170,72 @@ const MyCustomers: React.FC = () => {
       title: 'Status',
       key: 'status',
       dataIndex: 'status',
-      render: (status: string) => {
-        let color = 'default';
-        if (status === 'COMPLETE') color = 'success';
-        if (status === 'IN_PROGRESS') color = 'processing';
-        if (status === 'OVERDUE') color = 'error';
-        return <Tag color={color}>{status}</Tag>;
-      },
-      filters: [
-        { text: 'Complete', value: 'COMPLETE' },
-        { text: 'In Progress', value: 'IN_PROGRESS' },
-        { text: 'Overdue', value: 'OVERDUE' },
-      ],
-      onFilter: (value: any, record: any) => record.status === value,
+      render: (status: string) => <StatusBadge status={status} label={STATUS_LABELS[status]} />,
     },
     {
       title: 'Action',
       key: 'action',
+      align: 'right' as const,
       render: (_: any, record: any) => (
-        <Space>
-          <Button 
-            size="small" 
-            icon={<Eye size={14} />}
-            onClick={() => navigate(`/customer/${record.customerId}`)}
+        <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+          <Button
+            variant="ghost"
+            size="compact"
+            icon={<Eye size={13} strokeWidth={1.5} />}
+            onClick={() => navigate(`/customer/${record.id}`)}
           >
-            View
+            Record
           </Button>
-          <Button 
-            size="small" 
-            type="primary" 
-            ghost 
-            onClick={() => handleOpenDrawer(record)}
+          <Button
+            variant="primary"
+            size="compact"
+            icon={<FileCheck size={13} strokeWidth={1.5} />}
+            onClick={() => setSelectedCustomer(record)}
           >
-            Update
+            Checklist
           </Button>
-        </Space>
+        </div>
       ),
     },
   ];
 
   return (
-    <div className="p-6 bg-transparent min-h-[calc(100vh-4rem)]">
-      <div className="flex justify-between items-center mb-6">
-        <h1 className="text-2xl font-bold text-apple-textLight dark:text-apple-textDark dark:text-white tracking-tight">My Customers</h1>
-        <Button icon={<Download size={16} />} type="default">Export List</Button>
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] m-0">
+          Customer Checklists
+        </h1>
+        <p className="text-[13.5px] text-[#6E6E73] mt-0.5 mb-0">
+          Manage scheme applications, KYC uploads, and net metering approvals
+        </p>
       </div>
 
-      {isLoading && customerData.length === 0 ? (
-        <div className="p-10 flex justify-center"><Spin size="large" /></div>
-      ) : null}
-
-      <div className="apple-card">
-        <div className="flex items-center text-apple-textMuted dark:text-apple-gray font-medium mr-2">
-           <Filter size={18} className="mr-2" /> Filters
-        </div>
-        
-        <Input 
-          prefix={<Search size={16} className="text-apple-gray" />} 
-          placeholder="Search by name or code..." 
-          className="w-64"
-          value={searchText}
-          onChange={e => setSearchText(e.target.value)}
-        />
-        
-        <Select defaultValue="ALL" className="w-40" onChange={setStatusFilter}>
-          <Option value="ALL">All Statuses</Option>
-          <Option value="IN_PROGRESS">In Progress</Option>
-          <Option value="COMPLETE">Complete</Option>
-          <Option value="OVERDUE">Overdue</Option>
-        </Select>
-
-        <RangePicker className="w-64" />
-      </div>
-
-      <div className="apple-card">
-        <Table 
-          columns={columns} 
-          dataSource={filteredData} 
-          rowKey="id"
-          pagination={{ pageSize: 10 }}
-        />
-      </div>
-
-      <ChecklistDrawer 
-        visible={drawerVisible} 
-        onClose={() => setDrawerVisible(false)} 
-        customer={selectedCustomer}
-        onUpdate={(updatedData) => {
-          setDrawerVisible(false);
+      <DataTable
+        columns={columns}
+        dataSource={filteredData}
+        rowKey="id"
+        loading={isLoading}
+        onRowClick={(record) => setSelectedCustomer(record)}
+        pagination={{ pageSize: 12 }}
+        emptyTitle={isError ? 'Failed to load customers' : 'No customers found'}
+        emptyDescription="Customers assigned for documentation will appear here."
+        toolbar={{
+          searchValue: searchText,
+          onSearchChange: setSearchText,
+          searchPlaceholder: 'Search customer or code...',
+          activeTab: statusFilter,
+          onTabChange: setStatusFilter,
+          tabs: [
+            { key: 'ALL', label: 'All', count: customerData.length },
+            { key: 'NOT_STARTED', label: 'Not Started', count: customerData.filter((c: any) => c.status === 'NOT_STARTED').length },
+            { key: 'IN_PROGRESS', label: 'In Progress', count: customerData.filter((c: any) => c.status === 'IN_PROGRESS').length },
+            { key: 'COMPLETE', label: 'Complete', count: customerData.filter((c: any) => c.status === 'COMPLETE').length },
+          ],
+          filters: <RangePicker onChange={setDates} />,
         }}
       />
+
+      <ChecklistDrawer customer={selectedCustomer} onClose={() => setSelectedCustomer(null)} />
     </div>
   );
 };

@@ -141,78 +141,114 @@ export async function calculateSolarAccessBackend(
   lngDeg: number,
   pxPerMeter: number,
 ): Promise<SolarAccessResult> {
-  // TODO: Replace with actual API call to the Python pvlib backend.
-  // const response = await fetch('/api/solar-access', {
-  //   method: 'POST',
-  //   headers: { 'Content-Type': 'application/json' },
-  //   body: JSON.stringify({ modules, obstructions, lat: latDeg, lng: lngDeg, pxPerMeter })
-  // });
-  // return response.json();
-
-  // Simulate API delay
-  await new Promise(resolve => setTimeout(resolve, 800));
-
-  const result: SolarAccessResult = {};
-  const hours = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
-  const sampleDays = [15, 46, 75, 106, 136, 167, 197, 228, 259, 289, 320, 350]; // ~15th of each month
-
-  for (const mod of modules) {
-    let unshadedGHI = 0;
-    let totalGHI = 0;
-
-    for (let mi = 0; mi < 12; mi++) {
-      const doy = sampleDays[mi];
-      const monthGHI = MONTHLY_GHI[mi];
-      const ghibPerHour = monthGHI / hours.length;
-
-      for (const hour of hours) {
-        const sun = calcSunPosition(doy, hour, latDeg);
-        if (sun.elevation <= 0) continue;
-
-        totalGHI += ghibPerHour;
-
-        let shaded = false;
-
-        for (const obs of obstructions) {
-          if (isPointShaded({ x: mod.x, y: mod.y }, obs, sun, pxPerMeter)) {
-            shaded = true;
-            break;
+  try {
+    const token = localStorage.getItem('token');
+    const response = await fetch('/api/solar-engine/shading-report', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+      },
+      body: JSON.stringify({
+        panels: modules.map((m, i) => ({
+          id: i,
+          cx: m.x / pxPerMeter,
+          cy: 0,
+          cz: m.y / pxPerMeter,
+          widthM: 1.1,
+          heightM: 2.2,
+          tiltDeg: 15,
+          azimuthDeg: 180,
+          stringId: 0
+        })),
+        roofTiltDeg: 0,
+        roofAzimuthDeg: 180,
+        obstructions: obstructions.map(o => {
+          let basePolygon: Point2D[] = [];
+          if (o.type === 'cylinder' || o.type === 'tree') {
+            const r = (o.radius || o.crownRadius || 2) * pxPerMeter;
+            const cx = o.center?.x || 0;
+            const cy = o.center?.y || 0;
+            basePolygon = [
+              { x: (cx - r)/pxPerMeter, y: (cy - r)/pxPerMeter },
+              { x: (cx + r)/pxPerMeter, y: (cy - r)/pxPerMeter },
+              { x: (cx + r)/pxPerMeter, y: (cy + r)/pxPerMeter },
+              { x: (cx - r)/pxPerMeter, y: (cy + r)/pxPerMeter }
+            ];
+          } else if (o.vertices && o.vertices.length >= 3) {
+            basePolygon = o.vertices.map(v => ({ x: v.x/pxPerMeter, y: v.y/pxPerMeter }));
+          } else {
+             const cx = o.center?.x || 0;
+             const cy = o.center?.y || 0;
+             basePolygon = [ { x: cx/pxPerMeter, y: cy/pxPerMeter } ];
           }
-        }
+          return {
+            basePolygon,
+            heightM: obstructionHeightM(o)
+          };
+        }),
+        lat: latDeg,
+        lng: lngDeg
+      })
+    });
 
-        if (!shaded) {
-          unshadedGHI += ghibPerHour;
-        }
-      }
+    if (!response.ok) {
+      console.warn('Shading API failed, returning 100% access. Status:', response.status);
+      const res: SolarAccessResult = {};
+      modules.forEach(m => res[m.id] = 100);
+      return res;
     }
 
-    result[mod.id] = totalGHI > 0 ? Math.round((unshadedGHI / totalGHI) * 100) : 100;
-  }
+    const data = await response.json();
+    if (!data.success || !data.data) {
+      const res: SolarAccessResult = {};
+      modules.forEach(m => res[m.id] = 100);
+      return res;
+    }
 
-  return result;
+    // Map backend array back to module IDs
+    const result: SolarAccessResult = {};
+    const report = data.data.report; // Assuming standard backend wrapper
+    if (report && report.panelShading) {
+      report.panelShading.forEach((ps: any, i: number) => {
+        // We preserved index order in the mapping above
+        if (modules[ps.panelId]) {
+          // Annual loss 0% means 100% access
+          result[modules[ps.panelId].id] = 100 - (ps.annualLossPercent || 0);
+        }
+      });
+    } else {
+       modules.forEach(m => result[m.id] = 100);
+    }
+    return result;
+  } catch (err) {
+    console.error('Failed to run backend shading report', err);
+    const result: SolarAccessResult = {};
+    modules.forEach(m => result[m.id] = 100);
+    return result;
+  }
 }
 
-/** Get solar access color for a given percentage */
+/** Get solar access color for a given percentage (0 to 100) using 0.7-1.0 gradient scale */
 export function solarAccessColor(percent: number): string {
-  if (percent < 50) return '#dc2626';   // deep red
-  if (percent < 65) return '#ea580c';   // orange
-  if (percent < 75) return '#eab308';   // yellow
-  if (percent < 85) return '#84cc16';   // yellow-green
-  if (percent < 95) return '#22c55e';   // light green
-  return '#16a34a';                      // dark green
+  let t = (percent - 70) / (100 - 70);
+  if (t < 0) t = 0;
+  if (t > 1) t = 1;
+  
+  // Legend: 0.70(Red), 0.76(Orange), 0.82(Yellow), 0.88(Light Green), 0.94(Dark Green), 1.0(Green)
+  return rgbStopGradient(t, [
+    [239, 68, 68],   // 0.70 Red (#ef4444)
+    [249, 115, 22],  // 0.76 Orange (#f97316)
+    [250, 204, 21],  // 0.82 Yellow (#facc15)
+    [132, 204, 22],  // 0.88 Light Green (#84cc16)
+    [34, 197, 94],   // 0.94 Dark Green (#22c55e)
+    [21, 128, 61],   // 1.00 Green (#15803d)
+  ]);
 }
 
 /** Get irradiance-map color for a 0-100 solar access percentage. */
 export function irradianceAccessColor(percent: number): string {
-  const t = percent / 100;
-  return rgbStopGradient(t, [
-    [127, 29, 29],   // very low - dark red
-    [220, 38, 38],   // low - red
-    [249, 115, 22],  // orange
-    [234, 179, 8],   // yellow
-    [132, 204, 22],  // yellow-green
-    [34, 197, 94],   // green
-  ]);
+  return solarAccessColor(percent);
 }
 
 /** Get irradiance-map color for a normalized 0-1 flux/access value. */

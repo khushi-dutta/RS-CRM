@@ -1,12 +1,12 @@
 import { Router } from 'express';
-import { createSiteSurvey, getSiteSurvey, updateSiteSurvey } from '../controllers/site-survey.controller';
+import { getSiteSurvey, saveSiteSurvey } from '../controllers/site-survey.controller';
 import { authenticate, authorize } from '../middlewares/auth';
 import { UserRole } from '@slar-crm/shared';
 
 const router = Router();
 
-router.post('/', authenticate, authorize(UserRole.INSTALLATION, UserRole.ADMIN), createSiteSurvey);
-router.get('/:customerId', authenticate, getSiteSurvey);
-router.put('/:id', authenticate, authorize(UserRole.INSTALLATION, UserRole.ADMIN), updateSiteSurvey);
+// Sending a survey again corrects it, as long as the parts have not been dispatched
+router.post('/', authenticate, authorize(UserRole.INSTALLATION, UserRole.ADMIN), saveSiteSurvey);
+router.get('/:customerId', authenticate, authorize(UserRole.INSTALLATION, UserRole.ADMIN, UserRole.PROJECT_HEAD), getSiteSurvey);
 
 export default router;

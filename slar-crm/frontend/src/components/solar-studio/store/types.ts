@@ -14,19 +14,33 @@ export type ToolType =
   | 'obstruction_cylinder' | 'obstruction_polygon' | 'obstruction_rectangle'
   | 'obstruction_safety_line' | 'obstruction_property_line'
   | 'obstruction_handrail' | 'obstruction_walkway' | 'obstruction_tree'
+  | 'obstruction_tank' | 'obstruction_dish' | 'obstruction_chimney'
+  | 'obstruction_elevated' | 'obstruction_building' | 'obstruction_solar_wh'
+  | 'obstruction_ladder' | 'obstruction_windmill' | 'obstruction_other'
   | 'module_add' | 'module_delete' | 'module_toggle'
   | 'component_inverter'
   | 'dimension'
+  | 'elevation_marker'
   | 'lasso'
   | 'text_block'
   | 'irradiance_map' | 'solar_access'
-  | 'add_table';
+  | 'add_table'
+  | 'wire_size';
 
 export type ViewMode = '2d' | '3d' | 'sld';
-export type TemplateType = 'tilted_mount' | 'roof_mount' | 'ew_tracking';
+export type TemplateType = 'tilted_mount' | 'roof_mount' | 'ew_tracking' | 'ground_mount';
 export type StructureType = 'default' | 'pergola' | 'tata_power' | 'relay_rack' | 'textile_2500';
 export type Orientation = 'portrait' | 'landscape';
 export type TreeModelType = 'spruce' | 'pine' | 'apple' | 'oak' | 'palm' | 'conifer';
+
+// ─── Elevation Markers ───────────────────────────────────────────────────────
+
+export interface DesignElevationMarker {
+  id: string;
+  x: number;
+  y: number;
+  elevationM: number;
+}
 
 // ─── Mounting Structure System ────────────────────────────────────────────────
 
@@ -144,7 +158,10 @@ export interface DesignRoof {
 export type ObstructionType =
   | 'cylinder' | 'polygon' | 'rectangle'
   | 'safety_line' | 'property_line'
-  | 'handrail' | 'walkway' | 'tree';
+  | 'handrail' | 'walkway' | 'tree'
+  | 'tank' | 'dish' | 'chimney'
+  | 'elevated' | 'building' | 'solar_wh'
+  | 'ladder' | 'windmill' | 'other';
 
 export interface DesignObstruction {
   id: string;
@@ -187,6 +204,7 @@ export interface ModuleSpec {
   efficiency: number;
   tempCoeffVoc: number;
   weightKg: number;
+  category?: 'residential' | 'commercial' | 'utility';
 }
 
 export interface DesignSubArray {
@@ -223,6 +241,7 @@ export interface InverterSpec {
   maxString: number;
   efficiency: number;
   phase: string;
+  category?: 'residential' | 'commercial' | 'utility';
 }
 
 export interface DesignString {
@@ -256,9 +275,16 @@ export interface DesignTextBlock {
   id: string;
   x: number;
   y: number;
+  width?: number;
+  height?: number;
   text: string;
   fontSize: number;
   color: string;
+  font?: string;
+  isBold?: boolean;
+  isItalic?: boolean;
+  shapeWidth?: number;
+  shapeColor?: string;
 }
 
 // ─── Layer Settings ──────────────────────────────────────────────────────────
@@ -314,6 +340,7 @@ export interface DesignData {
   dimensions: DesignDimension[];
   textBlocks: DesignTextBlock[];
   solarAccess: SolarAccessResult;
+  elevationMarkers: DesignElevationMarker[];
 }
 
 // ─── Clipboard ───────────────────────────────────────────────────────────────

@@ -32,7 +32,10 @@ router.post('/:id/call-log', authorize(...CALLERS), [
   validate,
 ], addCallLog);
 router.post('/:id/convert', authorize(UserRole.ADMIN, UserRole.CALLING_STAFF, UserRole.DEALER_ADMIN), [
-  body('assignedSalesperson').notEmpty(), body('zoneId').notEmpty(), validate,
+  body('assignedSalesperson').isString().notEmpty().withMessage('Choose a salesperson'),
+  body('zoneId').isString().notEmpty().withMessage('Choose a zone'),
+  body('notes').optional({ nullable: true }).isString(),
+  validate,
 ], convertToLead);
 
 export default router;

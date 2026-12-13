@@ -361,7 +361,7 @@ export default function LocationSelector({ onClose, onLocationSelect }: Location
       }}>
         <div style={{ color: '#94a3b8', fontSize: 13, flex: 1, marginRight: 16, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {selectedLocation ? (
-            <><span style={{ color: '#f59e0b', fontWeight: 600 }}>📍 </span>{selectedLocation.address}</>
+            <><span style={{ color: '#f59e0b', fontWeight: 600 }}> </span>{selectedLocation.address}</>
           ) : (
             <span style={{ color: '#475569' }}>No location selected yet</span>
           )}

@@ -1,6 +1,16 @@
 import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../lib/clients';
 import { AuthenticatedRequest } from '../middlewares/auth';
+import { HttpError, findSalesperson } from '../utils/access';
+import { nextCode, withUniqueRetry } from '../utils/codes';
+
+const findRawLeadForUser = async (req: AuthenticatedRequest) => {
+  const where: any = { id: req.params.id };
+  if (req.user?.dealerId) where.dealerId = req.user.dealerId;
+  const rawLead = await prisma.rawLead.findFirst({ where });
+  if (!rawLead) throw new HttpError(404, 'NOT_FOUND', 'Raw lead not found');
+  return rawLead;
+};
 
 // GET /api/raw-leads
 export const listRawLeads = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
@@ -103,7 +113,12 @@ export const getRawLead = async (req: AuthenticatedRequest, res: Response, next:
     if (req.user?.dealerId) where.dealerId = req.user.dealerId;
     const rawLead = await prisma.rawLead.findFirst({ where, include: { assignee: { select: { name: true } } } });
     if (!rawLead) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Not found' } });
-    res.json({ success: true, data: rawLead });
+    const callLogs = await prisma.callLog.findMany({
+      where: { entityType: 'RAW_LEAD', entityId: rawLead.id },
+      orderBy: { createdAt: 'desc' },
+      include: { caller: { select: { name: true } } },
+    });
+    res.json({ success: true, data: { ...rawLead, callLogs } });
   } catch (err) { next(err); }
 };
 
@@ -115,6 +130,9 @@ export const updateRawLead = async (req: AuthenticatedRequest, res: Response, ne
     const existing = await prisma.rawLead.findFirst({ where });
     if (!existing) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Not found' } });
     const { status, followUpAt, assignedTo } = req.body;
+    if (status && status !== existing.status && (status === 'CONVERTED' || existing.status === 'CONVERTED')) {
+      throw new HttpError(409, 'USE_CONVERT', 'Conversion is done with "Convert to Lead" and cannot be undone here');
+    }
     const updated = await prisma.rawLead.update({
       where: { id: req.params.id },
       data: {
@@ -131,6 +149,7 @@ export const updateRawLead = async (req: AuthenticatedRequest, res: Response, ne
 export const addCallLog = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
     const { callType, disposition, notes, followUpAt, duration } = req.body;
+    const rawLead = await findRawLeadForUser(req);
     const log = await prisma.callLog.create({
       data: {
         entityType: 'RAW_LEAD',
@@ -151,7 +170,7 @@ export const addCallLog = async (req: AuthenticatedRequest, res: Response, next:
       WRONG_NUMBER: 'WRONG_NUMBER',
       INTERESTED: 'INTERESTED',
     };
-    if (statusMap[disposition]) {
+    if (statusMap[disposition] && rawLead.status !== 'CONVERTED') {
       await prisma.rawLead.update({
         where: { id: req.params.id },
         data: {
@@ -167,88 +186,69 @@ export const addCallLog = async (req: AuthenticatedRequest, res: Response, next:
 // POST /api/raw-leads/:id/convert
 export const convertToLead = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
-    const rawLead = await prisma.rawLead.findFirst({ where: { id: req.params.id } });
-    if (!rawLead) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Raw lead not found' } });
-    if (rawLead.status === 'CONVERTED') {
-      return res.status(400).json({ success: false, error: { code: 'ALREADY_CONVERTED', message: 'This lead is already converted' } });
+    const rawLead = await findRawLeadForUser(req);
+    const { assignedSalesperson, zoneId, notes } = req.body;
+
+    const existingLead = await prisma.lead.findFirst({ where: { rawLeadId: rawLead.id }, select: { leadCode: true } });
+    if (rawLead.status === 'CONVERTED' || existingLead) {
+      throw new HttpError(400, 'ALREADY_CONVERTED', 'This lead is already converted');
     }
 
-    const { assignedSalesperson, zoneId } = req.body;
+    const salesperson = await findSalesperson(assignedSalesperson, rawLead.dealerId);
+    const zone = await prisma.zone.findUnique({ where: { id: zoneId } });
+    if (!zone) throw new HttpError(400, 'INVALID_ZONE', 'Choose a valid zone');
 
-    const salespersonId = (typeof assignedSalesperson === 'string' && assignedSalesperson.trim().length > 0)
-      ? assignedSalesperson
-      : req.user?.id;
-
-    if (!salespersonId) {
-      return res.status(400).json({
-        success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'assignedSalesperson is required' },
-      });
-    }
-
-    const salesperson = await prisma.user.findFirst({
-      where: {
-        id: salespersonId,
-        isActive: true,
-        ...(rawLead.dealerId ? { dealerId: rawLead.dealerId } : {}),
-      },
-    });
-
-    if (!salesperson) {
-      return res.status(400).json({
-        success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Invalid assignedSalesperson' },
-      });
-    }
-
-    let resolvedZoneId = typeof zoneId === 'string' && zoneId.trim().length > 0 ? zoneId : null;
-
-    if (resolvedZoneId) {
-      const zoneExists = await prisma.zone.findUnique({ where: { id: resolvedZoneId } });
-      if (!zoneExists) {
-        return res.status(400).json({
-          success: false,
-          error: { code: 'VALIDATION_ERROR', message: 'Invalid zoneId' },
+    const prefix = `LEAD-${new Date().getFullYear()}-`;
+    const lead = await withUniqueRetry((attempt) =>
+      prisma.$transaction(async (tx) => {
+        // Claiming the raw lead first makes a double click or a second caller lose cleanly.
+        const claimed = await tx.rawLead.updateMany({
+          where: { id: rawLead.id, status: { not: 'CONVERTED' } },
+          data: { status: 'CONVERTED' },
         });
-      }
-    } else {
-      const fallbackZone = await prisma.zone.findFirst({
-        where: rawLead.city ? { city: rawLead.city } : undefined,
-        orderBy: { name: 'asc' },
-      });
+        if (claimed.count === 0) throw new HttpError(400, 'ALREADY_CONVERTED', 'This lead is already converted');
 
-      if (!fallbackZone) {
-        return res.status(400).json({
-          success: false,
-          error: { code: 'VALIDATION_ERROR', message: 'zoneId is required when no matching zone exists for this lead' },
+        const last = await tx.lead.findFirst({
+          where: { leadCode: { startsWith: prefix } },
+          orderBy: { createdAt: 'desc' },
+          select: { leadCode: true },
         });
-      }
-
-      resolvedZoneId = fallbackZone.id;
-    }
-
-    // Generate leadCode: LEAD-YYYY-NNNN
-    const year = new Date().getFullYear();
-    const count = await prisma.lead.count();
-    const leadCode = `LEAD-${year}-${String(count + 1).padStart(4, '0')}`;
-
-    const lead = await prisma.lead.create({
-      data: {
-        leadCode,
-        rawLeadId: rawLead.id,
-        name: rawLead.name,
-        phone: rawLead.phone,
-        email: rawLead.email,
-        address: rawLead.address,
-        city: rawLead.city,
-        pincode: rawLead.pincode,
-        assignedSalesperson: salesperson.id,
-        zoneId: resolvedZoneId,
-        dealerId: rawLead.dealerId,
-      },
-    });
-
-    await prisma.rawLead.update({ where: { id: rawLead.id }, data: { status: 'CONVERTED' } });
+        const created = await tx.lead.create({
+          data: {
+            leadCode: nextCode(prefix, last?.leadCode, attempt),
+            rawLeadId: rawLead.id,
+            name: rawLead.name,
+            phone: rawLead.phone,
+            email: rawLead.email,
+            address: rawLead.address,
+            city: rawLead.city,
+            pincode: rawLead.pincode,
+            assignedSalesperson: salesperson.id,
+            assignedCallingStaff: req.user!.role === 'CALLING_STAFF' ? req.user!.id : null,
+            zoneId: zone.id,
+            dealerId: rawLead.dealerId,
+          },
+        });
+        if (notes) {
+          await tx.callLog.create({
+            data: {
+              entityType: 'RAW_LEAD', entityId: rawLead.id, calledBy: req.user!.id,
+              callType: 'OUTBOUND', disposition: 'INTERESTED', notes,
+            },
+          });
+        }
+        await tx.timelineEvent.create({
+          data: {
+            leadId: created.id,
+            rawLeadId: rawLead.id,
+            eventType: 'LEAD_CREATED',
+            description: `Converted from raw lead and assigned to ${salesperson.name}${notes ? `. Call notes: ${notes}` : ''}`,
+            performedBy: req.user!.id,
+          },
+        });
+        return created;
+      }),
+    );
 
     res.status(201).json({ success: true, data: lead });
   } catch (err) { next(err); }

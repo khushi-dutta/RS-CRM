@@ -1,183 +1,278 @@
-import React, { useState, useEffect } from 'react';
-import { Row, Col, Progress, Statistic, Table, Tag } from 'antd';
-import { AlertTriangle, Clock, TrendingUp, Users } from 'lucide-react';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, FunnelChart, Cell, Funnel, LabelList } from 'recharts';
-import { DashboardCard } from '../../components/DashboardCard';
-import { useQuery } from '@tanstack/react-query';
-import backendApi from '../../lib/axios';
-import { io } from 'socket.io-client';
+import React from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { Progress } from 'antd';
+import { AlertTriangle, Clock, TrendingUp, Users, Layers } from 'lucide-react';
+import { BarChart, Bar, XAxis, YAxis, Tooltip as RechartsTooltip, ResponsiveContainer, LabelList, Legend } from 'recharts';
+import { useThemeStore } from '../../store/themeStore';
+import { LoadError, STAGES, days, rupees, shortRupees, useBoard, useEscalations, useReports, useTeam } from './shared';
+import { Card, KpiCard, KpiStrip } from '../../components/ui/Card';
+import { DataTable } from '../../components/ui/DataTable';
+import { Button } from '../../components/ui/Button';
+import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
-const mockTeamData = [
-  { name: 'Rahul W.', assigned: 25, completed: 18 },
-  { name: 'Amit S.', assigned: 20, completed: 12 },
-  { name: 'Vikram S.', assigned: 15, completed: 14 },
-  { name: 'Priya P.', assigned: 10, completed: 9 },
-  { name: 'Arjun M.', assigned: 30, completed: 10 },
-];
-
-const mockFunnelData = [
-  { value: 4500000, name: 'Pipeline Value', fill: '#3b82f6' },
-  { value: 2850000, name: 'Invoiced Value', fill: '#f59e0b' },
-  { value: 1450000, name: 'Collected (Realized)', fill: '#10b981' },
-];
-
-const initialStageHealth = [
-  { stage: 'Documentation', count: 42, overdue: 5, sla: 92 },
-  { stage: 'Site Survey', count: 18, overdue: 1, sla: 98 },
-  { stage: 'Procurement', count: 30, overdue: 12, sla: 76 },
-  { stage: 'Dispatch', count: 15, overdue: 0, sla: 100 },
-  { stage: 'Installation', count: 25, overdue: 4, sla: 85 },
-];
+const TEAM_LIMIT = 8;
 
 const Dashboard: React.FC = () => {
-  const [liveStageHealth, setLiveStageHealth] = useState(initialStageHealth);
+  const navigate = useNavigate();
+  const board = useBoard();
+  const escalations = useEscalations();
+  const team = useTeam();
+  const reports = useReports();
+  const { isDarkMode } = useThemeStore();
 
-  useEffect(() => {
-    // In a real app this connects to the authenticated socket properly
-    const socket = io('http://localhost:3000', { autoConnect: false });
-    // socket.connect();
-    socket.on('CUSTOMER_STAGE_CHANGED', (data: any) => {
-      // simulate real-time pipeline health push updates
-      setLiveStageHealth(prev => prev.map(s => {
-        if (s.stage.toLowerCase() === data.stage?.toLowerCase()) {
-          return { ...s, count: s.count + 1 };
-        }
-        if (s.stage.toLowerCase() === data.oldStage?.toLowerCase()) {
-          return { ...s, count: Math.max(0, s.count - 1) };
-        }
-        return s;
-      }));
-    });
-    return () => {
-      socket.off('CUSTOMER_STAGE_CHANGED');
-    };
-  }, []);
-
-  // Poll for latest stats (30 seconds)
-  const { data: statsData, isLoading: statsLoading } = useQuery({
-    queryKey: ['project-head-stats'],
-    queryFn: async () => {
-      // Mocking API call for dashboard specific metrics
-      // const res = await backendApi.get('/api/dashboard/project-head');
-      // return res.data.data;
-      return { escalations: 8, warnings: 15 };
-    },
-    refetchInterval: 30000
+  usePageHeader({
+    breadcrumbs: ['Operations', 'Overview'],
+    title: 'Operations Overview',
+    primaryAction: (
+      <Button
+        variant="primary"
+        size="compact"
+        icon={<Layers size={14} strokeWidth={1.75} />}
+        onClick={() => navigate('/project-head/kanban')}
+      >
+        Open Pipeline
+      </Button>
+    ),
   });
 
-  const slaColumns = [
-    { title: 'Stage', dataIndex: 'stage', key: 'stage', render: (text: string) => <span className="font-semibold">{text}</span> },
-    { title: 'Active', dataIndex: 'count', key: 'count' },
-    { title: 'SLA Compliance (%)', dataIndex: 'sla', key: 'sla', render: (val: number) => (
-      <div className="flex items-center gap-2">
-        <Progress percent={val} size="small" status={val > 90 ? 'success' : val > 80 ? 'normal' : 'exception'} />
-      </div>
-    )}
+  const colors = isDarkMode
+    ? { open: '#0071E3', done: '#22C55E', text: '#A1A1A6', surface: '#1C1C1E' }
+    : { open: '#0071E3', done: '#22C55E', text: '#6E6E73', surface: '#FFFFFF' };
+  const tooltip = {
+    contentStyle: { background: colors.surface, border: '1px solid rgba(0,0,0,0.07)', borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,0.08)' },
+    itemStyle: { color: colors.text },
+    cursor: { fill: 'rgba(0,0,0,0.04)' },
+  };
+
+  const countOf = (severity: string) => escalations.data?.filter((e) => e.severity === severity).length ?? 0;
+
+  const stages = STAGES.filter((s) => s.key !== 'COMPLETED').map(({ key, label }) => {
+    const waiting = (board.data ?? []).filter((c) => c.stage === key);
+    const count = waiting.length;
+    const critical = waiting.filter((c) => c.delayFlag === 'RED').length;
+    return {
+      key,
+      label,
+      count,
+      critical,
+      warning: waiting.filter((c) => c.delayFlag === 'AMBER').length,
+      onTime: count ? Math.round(((count - critical) / count) * 100) : null,
+      average: count ? Math.round((waiting.reduce((sum, c) => sum + c.daysInStage, 0) / count) * 10) / 10 : null,
+    };
+  });
+
+  const activePipelineCount = stages.reduce((sum, s) => sum + s.count, 0);
+
+  const busiest = [...(team.data ?? [])]
+    .filter((p) => p.activeCount || p.completedCount)
+    .sort((a, b) => b.activeCount - a.activeCount || b.completedCount - a.completedCount)
+    .slice(0, TEAM_LIMIT);
+
+  const revenue = reports.data?.revenue;
+  const money = [
+    { name: 'Open proposals', value: revenue?.proposed ?? 0 },
+    { name: 'Invoiced', value: revenue?.invoiced ?? 0 },
+    { name: 'Collected', value: revenue?.collected ?? 0 },
   ];
+
+  const stageColumns = [
+    {
+      title: 'Stage',
+      dataIndex: 'label',
+      key: 'label',
+      render: (text: string) => <span className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">{text}</span>,
+    },
+    {
+      title: 'Customers',
+      dataIndex: 'count',
+      key: 'count',
+      align: 'right' as const,
+      render: (v: number) => <span className="tabular-nums font-medium">{v}</span>,
+    },
+    {
+      title: 'Average Wait',
+      dataIndex: 'average',
+      key: 'average',
+      render: (v: number | null) => <span className="tabular-nums text-[#6E6E73]">{v === null ? '—' : days(v)}</span>,
+    },
+    {
+      title: '3–4 Days',
+      dataIndex: 'warning',
+      key: 'warning',
+      align: 'right' as const,
+      render: (v: number) => <span className={`tabular-nums ${v > 0 ? 'text-[#B45309] font-medium' : 'text-[#6E6E73]'}`}>{v}</span>,
+    },
+    {
+      title: 'Over 4 Days',
+      dataIndex: 'critical',
+      key: 'critical',
+      align: 'right' as const,
+      render: (v: number) => <span className={`tabular-nums ${v > 0 ? 'text-[#B91C1C] font-semibold' : 'text-[#6E6E73]'}`}>{v}</span>,
+    },
+    {
+      title: 'Within SLA (≤ 4d)',
+      dataIndex: 'onTime',
+      key: 'onTime',
+      width: 180,
+      render: (v: number | null) =>
+        v === null ? (
+          '—'
+        ) : (
+          <Progress
+            percent={v}
+            size="small"
+            strokeColor={v > 90 ? '#22C55E' : v > 75 ? '#0071E3' : '#EF4444'}
+            format={(p) => <span className="tabular-nums text-[12px]">{p}%</span>}
+          />
+        ),
+    },
+  ];
+
+  const queries = [board, escalations, team, reports];
+  const failed = queries.find((q) => q.isError && !q.data);
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center mb-6">
-        <h1 className="text-2xl font-bold mb-0">Operations Command Center</h1>
+      <div>
+        <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] m-0">
+          Operations Command Center
+        </h1>
+        <p className="text-[13.5px] text-[#6E6E73] mt-0.5 mb-0">
+          Fulfilment SLA adherence, team workload, and stage bottlenecks
+        </p>
       </div>
 
-      {/* INBOX */}
-      <Row gutter={[16, 16]}>
-        <Col xs={24} md={12}>
-          <DashboardCard loading={statsLoading} className="border-l-4 border-l-red-500 bg-red-50/10 dark:bg-red-900/10">
-            <Statistic 
-              title={<span className="text-red-600 dark:text-red-400 font-bold flex items-center"><AlertTriangle size={16} className="mr-2"/> CRITICAL ESCALATIONS (&gt;4 Days)</span>}
-              value={statsData?.escalations || 0} 
-              valueStyle={{ color: '#b91c1c', fontWeight: 'bold' }}
+      {failed ? (
+        <LoadError error={failed.error} onRetry={() => queries.filter((q) => q.isError).forEach((q) => q.refetch())} />
+      ) : (
+        <>
+          <KpiStrip cols={4}>
+            <KpiCard
+              label="Critical Escalations"
+              value={countOf('CRITICAL')}
+              loading={escalations.isLoading}
+              trend="Over 4 days delayed"
+              trendVariant={countOf('CRITICAL') > 0 ? 'danger' : 'success'}
+              icon={<AlertTriangle size={16} strokeWidth={1.5} />}
+              onClick={() => navigate('/project-head/escalations?severity=CRITICAL')}
             />
-          </DashboardCard>
-        </Col>
-        <Col xs={24} md={12}>
-          <DashboardCard loading={statsLoading} className="border-l-4 border-l-amber-500 bg-amber-50/10 dark:bg-amber-900/10">
-            <Statistic 
-              title={<span className="text-amber-600 dark:text-amber-400 font-bold flex items-center"><Clock size={16} className="mr-2"/> SLA WARNINGS (2-4 Days)</span>}
-              value={statsData?.warnings || 0} 
-              valueStyle={{ color: '#d97706', fontWeight: 'bold' }}
+            <KpiCard
+              label="SLA Warnings"
+              value={countOf('WARNING')}
+              loading={escalations.isLoading}
+              trend="2–4 days in stage"
+              trendVariant={countOf('WARNING') > 0 ? 'warning' : 'neutral'}
+              icon={<Clock size={16} strokeWidth={1.5} />}
+              onClick={() => navigate('/project-head/escalations?severity=WARNING')}
             />
-          </DashboardCard>
-        </Col>
-      </Row>
+            <KpiCard
+              label="Active Customers"
+              value={activePipelineCount}
+              loading={board.isLoading}
+              hint="Across fulfilment stages"
+              icon={<Users size={16} strokeWidth={1.5} />}
+              onClick={() => navigate('/project-head/kanban')}
+            />
+            <KpiCard
+              label="Collected Revenue"
+              value={shortRupees(revenue?.collected ?? 0)}
+              loading={reports.isLoading}
+              hint={`Invoiced: ${shortRupees(revenue?.invoiced ?? 0)}`}
+              icon={<TrendingUp size={16} strokeWidth={1.5} />}
+            />
+          </KpiStrip>
 
-      <Row gutter={[24, 24]}>
-        {/* STAGE HEALTH */}
-        <Col xs={24} lg={8}>
-          <DashboardCard title="Real-time Pipeline Health" className="h-full">
-            <div className="space-y-6">
-              {liveStageHealth.map((s, idx) => (
-                <div key={idx}>
-                  <div className="flex justify-between text-sm mb-1 font-medium">
-                    <span>{s.stage} <span className="text-xs font-mono opacity-50">({s.count})</span></span>
-                    {s.overdue > 0 ? (
-                      <span className="text-red-500 font-bold">{s.overdue} Delayed</span>
-                    ) : (
-                      <span className="text-emerald-500 font-bold">On Track</span>
-                    )}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <Card
+              title="Pipeline Health"
+              className="h-full"
+              extra={<Link to="/project-head/kanban" className="text-[13px] font-medium text-[#0071E3]">Open pipeline</Link>}
+              loading={board.isLoading}
+              empty={!stages.some((s) => s.count)}
+              emptyTitle="No customers in progress"
+            >
+              <div className="space-y-4">
+                {stages.map((s) => (
+                  <div key={s.key}>
+                    <div className="flex justify-between text-[13px] mb-1 font-medium tabular-nums">
+                      <span className="text-[#1D1D1F] dark:text-[#F5F5F7]">
+                        {s.label} <span className="text-[#86868B]">({s.count})</span>
+                      </span>
+                      {s.critical > 0 ? (
+                        <span className="text-[#B91C1C] font-semibold">{s.critical} delayed</span>
+                      ) : s.warning > 0 ? (
+                        <span className="text-[#B45309] font-medium">{s.warning} warning</span>
+                      ) : (
+                        s.count > 0 && <span className="text-[#157F3D] font-medium">On track</span>
+                      )}
+                    </div>
+                    <Progress
+                      percent={s.count ? 100 : 0}
+                      success={{ percent: s.onTime ?? 0, strokeColor: '#22C55E' }}
+                      strokeColor="#EF4444"
+                      showInfo={false}
+                      size="small"
+                    />
                   </div>
-                  <Progress 
-                    percent={100} 
-                    success={{ percent: ((s.count - s.overdue) / s.count) * 100, strokeColor: '#10b981' }} 
-                    strokeColor="#ef4444" 
-                    showInfo={false} 
-                    size="small"
-                  />
-                </div>
-              ))}
-            </div>
-          </DashboardCard>
-        </Col>
+                ))}
+              </div>
+            </Card>
 
-        {/* TEAM WORKLOAD */}
-        <Col xs={24} lg={8}>
-          <DashboardCard title={<span className="flex items-center"><Users size={18} className="mr-2"/> Team Workload</span>} className="h-full" bodyStyle={{ height: 320 }}>
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={mockTeamData} margin={{ top: 20, right: 0, left: -20, bottom: 5 }} layout="vertical">
-                <CartesianGrid strokeDasharray="3 3" horizontal={false} opacity={0.3} />
-                <XAxis type="number" hide />
-                <YAxis dataKey="name" type="category" axisLine={false} tickLine={false} width={70} />
-                <RechartsTooltip />
-                <Bar dataKey="assigned" name="Assigned" fill="#cbd5e1" radius={[0, 4, 4, 0]} barSize={12} />
-                <Bar dataKey="completed" name="Completed" fill="#3b82f6" radius={[0, 4, 4, 0]} barSize={12} />
-              </BarChart>
-            </ResponsiveContainer>
-          </DashboardCard>
-        </Col>
+            <Card
+              title="Team Workload"
+              className="h-full"
+              extra={<Link to="/project-head/team" className="text-[13px] font-medium text-[#0071E3]">See team</Link>}
+              loading={team.isLoading}
+              empty={!busiest.length}
+              emptyTitle="No active assignments"
+            >
+              <ResponsiveContainer width="100%" height={Math.max(180, 50 + busiest.length * 34)}>
+                <BarChart data={busiest} margin={{ top: 0, right: 28, left: 0, bottom: 0 }} layout="vertical" barGap={2}>
+                  <XAxis type="number" hide allowDecimals={false} />
+                  <YAxis dataKey="name" type="category" axisLine={false} tickLine={false} width={100} tick={{ fill: colors.text, fontSize: 12 }} />
+                  <RechartsTooltip {...tooltip} />
+                  <Legend formatter={(value) => <span style={{ color: colors.text, fontSize: 12 }}>{value}</span>} />
+                  <Bar dataKey="activeCount" name="Open" fill={colors.open} radius={[0, 4, 4, 0]} barSize={10}>
+                    <LabelList dataKey="activeCount" position="right" fill={colors.text} fontSize={11} />
+                  </Bar>
+                  <Bar dataKey="completedCount" name="Completed" fill={colors.done} radius={[0, 4, 4, 0]} barSize={10}>
+                    <LabelList dataKey="completedCount" position="right" fill={colors.text} fontSize={11} />
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </Card>
 
-        {/* REVENUE PIPELINE */}
-        <Col xs={24} lg={8}>
-          <DashboardCard title={<span className="flex items-center"><TrendingUp size={18} className="mr-2"/> Revenue Pipeline</span>} className="h-full" bodyStyle={{ height: 320 }}>
-            <ResponsiveContainer width="100%" height="100%">
-              <FunnelChart>
-                <RechartsTooltip formatter={(value: any) => [`₹${value.toLocaleString()}`, 'Amount']} />
-                <Funnel dataKey="value" data={mockFunnelData} isAnimationActive>
-                  <LabelList position="right" fill="#888" stroke="none" dataKey="name" fontSize={12} fontWeight={600} />
-                  {mockFunnelData.map((entry, index) => (
-                    <Cell key={`cell-${index}`} fill={entry.fill} />
-                  ))}
-                </Funnel>
-              </FunnelChart>
-            </ResponsiveContainer>
-          </DashboardCard>
-        </Col>
-      </Row>
+            <Card
+              title="Revenue Pipeline"
+              className="h-full"
+              loading={reports.isLoading}
+              empty={!money.some((m) => m.value)}
+              emptyTitle="No proposals or invoices yet"
+            >
+              <ResponsiveContainer width="100%" height={200}>
+                <BarChart data={money} margin={{ top: 0, right: 64, left: 0, bottom: 0 }} layout="vertical">
+                  <XAxis type="number" hide />
+                  <YAxis dataKey="name" type="category" axisLine={false} tickLine={false} width={105} tick={{ fill: colors.text, fontSize: 12 }} />
+                  <RechartsTooltip {...tooltip} formatter={(value: any) => [rupees(value), 'Amount']} />
+                  <Bar dataKey="value" fill={colors.open} radius={[0, 4, 4, 0]} barSize={18}>
+                    <LabelList dataKey="value" position="right" fill={colors.text} fontSize={12} formatter={(v: any) => shortRupees(v)} />
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </Card>
+          </div>
 
-      <Row gutter={[24, 24]}>
-        <Col xs={24}>
-          <DashboardCard title="SLA Compliance Rate">
-            <Table 
-              dataSource={liveStageHealth} 
-              columns={slaColumns} 
-              rowKey="stage" 
-              pagination={false} 
-              size="middle"
+          <Card title="Waiting Time by Stage" noPadding>
+            <DataTable
+              dataSource={stages}
+              columns={stageColumns}
+              rowKey="key"
+              loading={board.isLoading}
+              pagination={false}
             />
-          </DashboardCard>
-        </Col>
-      </Row>
+          </Card>
+        </>
+      )}
     </div>
   );
 };

@@ -8,7 +8,8 @@ import { authLimiter } from '../middlewares/rateLimiter';
 const router = Router();
 
 router.post('/login', authLimiter, [
-  body('email').isEmail().normalizeEmail(),
+  // Not normalizeEmail: it strips the dots from Gmail addresses, so those accounts were never found
+  body('email').isString().trim().toLowerCase().isEmail(),
   body('password').notEmpty().isString(),
   validate
 ], login);

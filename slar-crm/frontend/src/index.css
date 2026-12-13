@@ -1,23 +1,71 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --bg-canvas: #F5F5F7;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #F9FAFB;
+  --bg-muted: #F2F2F7;
+  --bg-sidebar: #FBFBFD;
+  --ink-primary: #1D1D1F;
+  --ink-secondary: #6E6E73;
+  --ink-tertiary: #86868B;
+  --border-hairline: rgba(0, 0, 0, 0.07);
+  --border-control: rgba(0, 0, 0, 0.12);
+  --accent-primary: #0071E3;
+  --accent-hover: #0077ED;
+  --accent-active: #0062C4;
+  --accent-soft: rgba(0, 113, 227, 0.08);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.03), 0 0 0 1px rgba(0, 0, 0, 0.05);
+  --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.08), 0 0 0 1px rgba(0, 0, 0, 0.06);
+  --shadow-drawer: 0 20px 48px rgba(0, 0, 0, 0.14);
+}
+
+.dark {
+  --bg-canvas: #0B0B0D;
+  --bg-surface: #1C1C1E;
+  --bg-subtle: #242426;
+  --bg-muted: #2C2C2E;
+  --bg-sidebar: #141416;
+  --ink-primary: #F5F5F7;
+  --ink-secondary: #A1A1A6;
+  --ink-tertiary: #8E8E93;
+  --border-hairline: rgba(255, 255, 255, 0.09);
+  --border-control: rgba(255, 255, 255, 0.14);
+}
+
 @layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
   html {
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    font-size: 14px; /* Crisp base size */
+    font-size: 14px;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
   }
 
   body {
-    @apply m-0 p-0 font-sans text-apple-textLight bg-apple-gray dark:bg-black dark:text-apple-textDark;
-    letter-spacing: -0.015em;
+    margin: 0;
+    padding: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
+    color: var(--ink-primary);
+    background-color: var(--bg-canvas);
+    font-size: 13.5px;
+    line-height: 1.45;
   }
-  
+
   h1, h2, h3, h4, h5, h6 {
-    @apply font-display tracking-tight font-semibold;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
+    letter-spacing: -0.02em;
+    font-weight: 600;
+    color: var(--ink-primary);
   }
 
   /* Minimalist scrollbar */
@@ -26,42 +74,498 @@
     height: 6px;
   }
   ::-webkit-scrollbar-track {
-    background: transparent; 
+    background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    background-color: rgba(0, 0, 0, 0.2); 
-    border-radius: 10px;
-    border: 2px solid transparent;
-    background-clip: padding-box;
+    background-color: rgba(0, 0, 0, 0.16);
+    border-radius: 9999px;
   }
   .dark ::-webkit-scrollbar-thumb {
     background-color: rgba(255, 255, 255, 0.2);
   }
   ::-webkit-scrollbar-thumb:hover {
-    background-color: rgba(0, 0, 0, 0.4); 
-  }
-  .dark ::-webkit-scrollbar-thumb:hover {
-    background-color: rgba(255, 255, 255, 0.4);
+    background-color: rgba(0, 0, 0, 0.3);
   }
 }
 
 @layer components {
-  .apple-card {
-    @apply bg-white dark:bg-apple-cardDark rounded-apple shadow-apple hover:shadow-apple-hover transition-shadow duration-300 border border-transparent dark:border-apple-borderDark/20;
+  /* Whisper-quiet elevated card */
+  .apple-card,
+  .saas-card {
+    background-color: var(--bg-surface);
+    border-radius: 12px;
+    box-shadow: var(--shadow-card);
+    border: none;
+    transition: box-shadow 180ms ease;
   }
-  
+
+  .dark .apple-card,
+  .dark .saas-card {
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  }
+
   .glass-panel {
-    @apply bg-white/70 dark:bg-[#141414]/70 backdrop-blur-xl backdrop-saturate-150 saturate-150;
+    background-color: rgba(255, 255, 255, 0.82);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+  .dark .glass-panel {
+    background-color: rgba(28, 28, 30, 0.82);
+  }
+
+  /* Standardized 5-variant Button Hierarchy */
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-[8px] text-[13px] font-medium text-white border-0 cursor-pointer transition-colors duration-150 select-none;
+    background-color: #0071E3;
+  }
+  .btn-primary:hover:not(:disabled) {
+    background-color: #0077ED;
+  }
+  .btn-primary:active:not(:disabled) {
+    background-color: #0062C4;
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-[8px] text-[13px] font-medium cursor-pointer transition-colors duration-150 select-none;
+    background-color: var(--bg-surface);
+    color: var(--ink-primary);
+    border: 1px solid var(--border-control);
+  }
+  .btn-secondary:hover:not(:disabled) {
+    background-color: #F5F5F7;
+  }
+  .dark .btn-secondary:hover:not(:disabled) {
+    background-color: #2C2C2E;
+  }
+
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-[8px] text-[13px] font-medium border-0 bg-transparent cursor-pointer transition-colors duration-150 select-none;
+    color: var(--ink-secondary);
+  }
+  .btn-ghost:hover:not(:disabled) {
+    background-color: var(--bg-muted);
+    color: var(--ink-primary);
+  }
+
+  .btn-destructive {
+    @apply inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-[8px] text-[13px] font-medium border-0 cursor-pointer transition-colors duration-150 select-none;
+    background-color: #FEECEC;
+    color: #B91C1C;
+  }
+  .btn-destructive:hover:not(:disabled) {
+    background-color: #FDD8D8;
+  }
+
+  .btn-destructive-solid {
+    @apply inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-[8px] text-[13px] font-medium text-white border-0 cursor-pointer transition-colors duration-150 select-none;
+    background-color: #DC2626;
+  }
+  .btn-destructive-solid:hover:not(:disabled) {
+    background-color: #B91C1C;
+  }
+
+  .btn-primary:disabled,
+  .btn-secondary:disabled,
+  .btn-ghost:disabled,
+  .btn-destructive:disabled,
+  .btn-destructive-solid:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .btn-compact {
+    @apply h-8 px-3 text-[12.5px];
   }
 }
 
 @layer utilities {
-  /* Fix globally invisible text-apple-gray (which defaults to #f5f5f7) */
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
   .text-apple-gray {
-    color: #52525b !important;
+    color: #6E6E73 !important;
   }
   .dark .text-apple-gray {
-    color: #9ca3af !important;
+    color: #A1A1A6 !important;
   }
 }
 
+/* =========================================================================
+   Global Ant Design Enterprise SaaS Normalization
+   Enforces consistent radii, hairline dividers, tabular-nums, and buttons.
+   ========================================================================= */
+
+.ant-card {
+  border-radius: 12px !important;
+  box-shadow: var(--shadow-card) !important;
+  border: none !important;
+  background-color: var(--bg-surface) !important;
+}
+
+.ant-card .ant-card-head {
+  border-bottom: 1px solid var(--border-hairline) !important;
+  padding: 14px 20px !important;
+  min-height: 48px !important;
+}
+
+.ant-card .ant-card-head-title {
+  font-size: 15px !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.01em !important;
+  color: var(--ink-primary) !important;
+}
+
+.ant-card .ant-card-body {
+  padding: 20px !important;
+}
+
+/* Tables: 38px sticky #F9FAFB header, 44px rows, horizontal hairlines only, tabular-nums */
+.ant-table-wrapper .ant-table {
+  font-size: 13.5px !important;
+  color: var(--ink-primary) !important;
+  background: var(--bg-surface) !important;
+  border-radius: 12px !important;
+}
+
+.ant-table-wrapper .ant-table-thead > tr > th,
+.ant-table-wrapper .ant-table-thead > tr > td {
+  height: 38px !important;
+  padding: 8px 16px !important;
+  background-color: var(--bg-subtle) !important;
+  color: var(--ink-secondary) !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.04em !important;
+  text-transform: uppercase !important;
+  border-bottom: 1px solid var(--border-hairline) !important;
+  border-inline-end: none !important;
+}
+
+.ant-table-wrapper .ant-table-thead > tr > th::before {
+  display: none !important;
+}
+
+.ant-table-wrapper .ant-table-tbody > tr > td {
+  height: 44px !important;
+  padding: 10px 16px !important;
+  font-size: 13.5px !important;
+  line-height: 1.45 !important;
+  border-bottom: 1px solid var(--border-hairline) !important;
+  border-inline-end: none !important;
+  font-variant-numeric: tabular-nums;
+}
+
+.ant-table-wrapper .ant-table-tbody > tr:hover > td {
+  background-color: #F5F5F7 !important;
+}
+
+.dark .ant-table-wrapper .ant-table-tbody > tr:hover > td {
+  background-color: rgba(255, 255, 255, 0.04) !important;
+}
+
+.ant-table-wrapper .ant-table-bordered .ant-table-container {
+  border: 1px solid var(--border-hairline) !important;
+  border-radius: 12px !important;
+}
+
+/* Tabular figures on all Ant Statistics & numeric displays */
+.ant-statistic-content-value,
+.ant-statistic-content-prefix,
+.ant-statistic-content-suffix {
+  font-variant-numeric: tabular-nums !important;
+}
+
+/* Unified Buttons inside Ant Design */
+.ant-btn {
+  border-radius: 8px !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  box-shadow: none !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.ant-btn:not(.ant-btn-sm):not(.ant-btn-lg):not(.ant-btn-circle):not(.ant-btn-icon-only) {
+  height: 36px !important;
+  padding-inline: 14px !important;
+}
+
+.ant-btn-sm {
+  height: 32px !important;
+  padding-inline: 10px !important;
+  font-size: 12.5px !important;
+}
+
+.ant-btn-primary:not(.ant-btn-dangerous) {
+  background-color: #0071E3 !important;
+  border-color: #0071E3 !important;
+  color: #FFFFFF !important;
+}
+
+.ant-btn-primary:not(.ant-btn-dangerous):hover:not(:disabled) {
+  background-color: #0077ED !important;
+  border-color: #0077ED !important;
+}
+
+.ant-btn-primary:not(.ant-btn-dangerous):active:not(:disabled) {
+  background-color: #0062C4 !important;
+  border-color: #0062C4 !important;
+}
+
+.ant-btn-default:not(.ant-btn-dangerous) {
+  background-color: var(--bg-surface) !important;
+  border: 1px solid var(--border-control) !important;
+  color: var(--ink-primary) !important;
+}
+
+.ant-btn-default:not(.ant-btn-dangerous):hover:not(:disabled) {
+  background-color: #F5F5F7 !important;
+  border-color: rgba(0, 0, 0, 0.18) !important;
+  color: var(--ink-primary) !important;
+}
+
+.dark .ant-btn-default:not(.ant-btn-dangerous):hover:not(:disabled) {
+  background-color: #2C2C2E !important;
+}
+
+.ant-btn-text {
+  color: var(--ink-secondary) !important;
+}
+
+.ant-btn-text:hover:not(:disabled) {
+  background-color: var(--bg-muted) !important;
+  color: var(--ink-primary) !important;
+}
+
+.ant-btn:disabled {
+  opacity: 0.45 !important;
+  cursor: not-allowed !important;
+}
+
+/* Inputs, Selects, Pickers: 8px radius, 36px height, crisp focus ring */
+.ant-input,
+.ant-input-affix-wrapper,
+.ant-input-number,
+.ant-picker,
+.ant-select:not(.ant-select-customize-input) .ant-select-selector {
+  border-radius: 8px !important;
+  border-color: var(--border-control) !important;
+}
+
+.ant-input:not(textarea):not(.ant-input-sm),
+.ant-input-affix-wrapper:not(.ant-input-affix-wrapper-sm),
+.ant-input-number:not(.ant-input-number-sm),
+.ant-picker:not(.ant-picker-small),
+.ant-select:not(.ant-select-sm) .ant-select-selector {
+  min-height: 36px !important;
+}
+
+.ant-input:focus,
+.ant-input-focused,
+.ant-input-affix-wrapper-focused,
+.ant-input-number-focused,
+.ant-picker-focused,
+.ant-select-focused .ant-select-selector {
+  border-color: #0071E3 !important;
+  box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.15) !important;
+}
+
+/* Modals & Drawers */
+.ant-modal .ant-modal-content {
+  border-radius: 12px !important;
+  box-shadow: var(--shadow-drawer) !important;
+  padding: 20px 24px !important;
+}
+
+.ant-modal .ant-modal-header {
+  border-bottom: 1px solid var(--border-hairline) !important;
+  padding-bottom: 14px !important;
+  margin-bottom: 16px !important;
+}
+
+.ant-modal .ant-modal-title {
+  font-size: 16px !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.01em !important;
+  color: var(--ink-primary) !important;
+}
+
+.ant-modal .ant-modal-footer {
+  border-top: 1px solid var(--border-hairline) !important;
+  padding-top: 14px !important;
+  margin-top: 20px !important;
+}
+
+.ant-drawer .ant-drawer-content {
+  box-shadow: var(--shadow-drawer) !important;
+  background-color: var(--bg-surface) !important;
+}
+
+.ant-drawer .ant-drawer-header {
+  border-bottom: 1px solid var(--border-hairline) !important;
+  padding: 16px 24px !important;
+}
+
+.ant-drawer .ant-drawer-title {
+  font-size: 16px !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.01em !important;
+  color: var(--ink-primary) !important;
+}
+
+.ant-drawer .ant-drawer-footer {
+  border-top: 1px solid var(--border-hairline) !important;
+  padding: 12px 24px !important;
+}
+
+/* Soft semantic AntD Tags */
+.ant-tag {
+  border-radius: 9999px !important;
+  border: none !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  padding: 2px 10px !important;
+  line-height: 1.4 !important;
+}
+
+.ant-tag-success,
+.ant-tag-green {
+  background-color: #E8F8EE !important;
+  color: #157F3D !important;
+}
+
+.ant-tag-warning,
+.ant-tag-orange,
+.ant-tag-gold {
+  background-color: #FEF6E7 !important;
+  color: #B45309 !important;
+}
+
+.ant-tag-error,
+.ant-tag-red,
+.ant-tag-volcano {
+  background-color: #FEECEC !important;
+  color: #B91C1C !important;
+}
+
+.ant-tag-processing,
+.ant-tag-blue,
+.ant-tag-geekblue,
+.ant-tag-cyan,
+.ant-tag-purple,
+.ant-tag-magenta {
+  background-color: #EAF3FF !important;
+  color: #0062C4 !important;
+}
+
+.ant-tag-default {
+  background-color: #F2F2F7 !important;
+  color: #4B5563 !important;
+}
+
+/* Popover / Select Dropdown shadow */
+.ant-select-dropdown,
+.ant-dropdown .ant-dropdown-menu,
+.ant-popover .ant-popover-inner {
+  border-radius: 10px !important;
+  box-shadow: var(--shadow-popover) !important;
+}
+
+/* Form vertical spacing discipline */
+.ant-form-vertical .ant-form-item {
+  margin-bottom: 14px !important;
+}
+
+.ant-form-item-label > label {
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  color: var(--ink-secondary) !important;
+  letter-spacing: 0.01em !important;
+}
+
+.ant-form-item-explain-error {
+  font-size: 12px !important;
+  color: #DC2626 !important;
+  margin-top: 4px !important;
+}
+
+/* Shimmer skeleton animation */
+@keyframes saas-shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(90deg, #F2F2F7 25%, #E8E8ED 50%, #F2F2F7 75%);
+  background-size: 200% 100%;
+  animation: saas-shimmer 1.5s infinite linear;
+}
+.dark .skeleton-shimmer {
+  background: linear-gradient(90deg, #2C2C2E 25%, #3A3A3C 50%, #2C2C2E 75%);
+  background-size: 200% 100%;
+}
+
+/* =========================================================================
+   Mobile & Tablet Responsiveness (< 640px / < 1024px)
+   ========================================================================= */
+.ant-table-wrapper .ant-table-pagination {
+  flex-wrap: wrap !important;
+  row-gap: 8px !important;
+}
+
+.ant-picker-range {
+  max-width: 100% !important;
+}
+
+@media (max-width: 640px) {
+  .ant-drawer-content-wrapper {
+    max-width: 100vw !important;
+  }
+
+  .ant-modal {
+    max-width: calc(100vw - 24px) !important;
+    margin: 12px auto !important;
+  }
+
+  .ant-modal .ant-modal-content {
+    padding: 16px !important;
+  }
+
+  .ant-card .ant-card-head {
+    padding: 12px 16px !important;
+  }
+
+  .ant-card .ant-card-body {
+    padding: 16px !important;
+  }
+
+  .ant-table-wrapper .ant-table-thead > tr > th,
+  .ant-table-wrapper .ant-table-thead > tr > td,
+  .ant-table-wrapper .ant-table-tbody > tr > td {
+    padding: 8px 12px !important;
+  }
+
+  .ant-table-wrapper .ant-table-pagination {
+    padding-inline: 12px !important;
+    justify-content: center !important;
+  }
+
+  .ant-picker-range {
+    width: 100% !important;
+  }
+
+  .ant-picker-dropdown {
+    max-width: calc(100vw - 16px) !important;
+  }
+
+  .ant-picker-panels {
+    flex-direction: column !important;
+  }
+
+  .ant-descriptions-item-label,
+  .ant-descriptions-item-content {
+    padding: 8px 10px !important;
+  }
+}

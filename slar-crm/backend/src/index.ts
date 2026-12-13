@@ -49,6 +49,7 @@ import systemSettingRoutes from './routes/system-setting.routes';
 import attendanceRoutes from './routes/attendance.routes';
 import holidayRoutes from './routes/holiday.routes';
 import payrollRoutes from './routes/payroll.routes';
+import solarProjectRoutes from './routes/solar-project.routes';
 
 const logger = winston.createLogger({
   level: 'info',
@@ -62,7 +63,9 @@ export const io = initSocket(httpServer);
 
 // Initialize Voice Socket for AI Voice Test Interface
 import { initVoiceSocket } from './lib/voice-socket';
-initVoiceSocket(io);
+// AI voice calling is "coming soon": off unless AI_VOICE_ENABLED=true.
+const aiVoiceEnabled = process.env.AI_VOICE_ENABLED === 'true';
+if (aiVoiceEnabled) initVoiceSocket(io);
 
 // Security: Helmet for security headers
 app.use(helmet({
@@ -119,8 +122,9 @@ app.use('/api/zones', zoneRoutes);
 app.use('/api/leads', leadRoutes);
 app.use('/api/visits', visitRoutes);
 app.use('/api/solar-engine', solarEngineRoutes);
-app.use('/api/proposals', proposalRoutes);
+// The customer's proposal link and chatbot are public, so they must come before proposalRoutes, which requires a login.
 app.use('/api/proposals', proposalChatbotRoutes);
+app.use('/api/proposals', proposalRoutes);
 app.use('/api/admin/solar-config', solarConfigRoutes);
 app.use('/api/invoices', invoiceRoutes);
 app.use('/api/payments', paymentRoutes);
@@ -143,13 +147,20 @@ app.use('/api/notifications', notificationRoutes);
 app.use('/api/team', teamHierarchyRoutes);
 app.use('/api/performance', performanceRoutes);
 app.use('/api/escalations', escalationRoutes);
-app.use('/api/ai-voice-campaigns', aiVoiceCampaignRoutes);
+if (aiVoiceEnabled) {
+  app.use('/api/ai-voice-campaigns', aiVoiceCampaignRoutes);
+} else {
+  app.use('/api/ai-voice-campaigns', (_req, res) => {
+    res.status(503).json({ success: false, error: { code: 'COMING_SOON', message: 'AI voice calling is coming soon.' } });
+  });
+}
 app.use('/api/google-maps', googleMapsRoutes);
 app.use('/api/travel-logs', travelLogRoutes);
 app.use('/api/system-settings', systemSettingRoutes);
 app.use('/api/attendance', attendanceRoutes);
 app.use('/api/holidays', holidayRoutes);
 app.use('/api/payroll', payrollRoutes);
+app.use('/api/solar-projects', solarProjectRoutes);
 
 app.use(errorHandler);
 

@@ -1,186 +1,189 @@
-import React, { useState, useEffect } from 'react';
-import { Row, Col, Statistic, List, Badge, Table, Alert, Progress } from 'antd';
-import { Package, AlertTriangle, XCircle, Truck, PackagePlus } from 'lucide-react';
+import React, { useMemo } from 'react';
+import { Alert } from 'antd';
+import { Package, AlertTriangle, XCircle, Truck } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
+import { useNavigate } from 'react-router-dom';
 import backendApi from '../../lib/axios';
-import { DashboardCard } from '../../components/DashboardCard';
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip as RechartsTooltip, Legend } from 'recharts';
-import { io } from 'socket.io-client';
+import { Card, KpiCard, KpiStrip } from '../../components/ui/Card';
+import { DataTable } from '../../components/ui/DataTable';
+import { Button } from '../../components/ui/Button';
+import { StatusBadge } from '../../components/ui/Badge';
+import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
-// Mock data
-const mockStats = {
-  inStock: 145,
-  lowStock: 12,
-  outOfStock: 3,
-  pendingDispatch: 8,
-  todayDispatch: 5
-};
+const COLORS = ['#22C55E', '#F59E0B', '#EF4444'];
 
-const topNeededItems = [
-  { id: 1, item: 'Growatt MIN 5000', shortage: 15, neededFor: 4 },
-  { id: 2, item: 'Solar Cable 4sqmm (Roll)', shortage: 8, neededFor: 8 },
-  { id: 3, item: 'MC4 Branch Connectors', shortage: 45, neededFor: 9 },
-  { id: 4, item: 'ACDB Box Single Phase', shortage: 12, neededFor: 6 },
-  { id: 5, item: 'Earth Pit Cover', shortage: 20, neededFor: 10 },
-  { id: 6, item: 'Lightning Arrester', shortage: 5, neededFor: 5 },
-  { id: 7, item: 'Galvanized Structure (Set)', shortage: 3, neededFor: 3 },
-  { id: 8, item: 'Trina Solar 540W', shortage: 120, neededFor: 8 },
-  { id: 9, item: 'DCDB Box', shortage: 6, neededFor: 6 },
-  { id: 10, item: 'Earthing Chemical Strip', shortage: 40, neededFor: 20 },
+const READINESS = [
+  { status: 'READY_TO_DISPATCH', name: 'Fully Ready' },
+  { status: 'PARTIAL', name: 'Partial Stock' },
+  { status: 'BLOCKED', name: 'Waiting Restock' },
 ];
 
-const COLORS = ['#10b981', '#f59e0b', '#ef4444'];
+function shortages(pipeline: any[]) {
+  const parts = new Map<string, any>();
+  for (const { items } of pipeline) {
+    for (const item of items) {
+      const part = parts.get(item.sku) || {
+        sku: item.sku,
+        item: item.itemName,
+        unit: item.unit,
+        available: item.availableQty,
+        needed: 0,
+        neededFor: 0,
+      };
+      part.needed += item.quantity;
+      part.neededFor += 1;
+      parts.set(item.sku, part);
+    }
+  }
+  return [...parts.values()]
+    .map((part) => ({ ...part, shortage: part.needed - part.available }))
+    .filter((part) => part.shortage > 0)
+    .sort((x, y) => y.neededFor - x.neededFor || y.shortage - x.shortage)
+    .slice(0, 10);
+}
 
 const Dashboard: React.FC = () => {
-  const [liveAlerts, setLiveAlerts] = useState<any[]>([]);
+  const navigate = useNavigate();
 
-  useEffect(() => {
-    // Connect to Socket for live stock alerts
-    const socket = io('http://localhost:3000', { autoConnect: false });
-    // socket.connect();
-    socket.on('LOW_STOCK_ALERT', (data: any) => {
-      setLiveAlerts(prev => [data, ...prev].slice(0, 5)); // Keep last 5
-    });
-    return () => {
-      socket.off('LOW_STOCK_ALERT');
-    };
-  }, []);
-
-  const { data: statsData, isLoading: statsLoading } = useQuery({
-    queryKey: ['warehouse-stats'],
-    queryFn: async () => {
-      // return backendApi.get('/api/warehouse/stats').then(res => res.data.data);
-      return mockStats;
-    },
-    refetchInterval: 30000
+  usePageHeader({
+    breadcrumbs: ['Warehouse', 'Overview'],
+    title: 'Warehouse Overview',
+    primaryAction: (
+      <Button
+        variant="primary"
+        size="compact"
+        icon={<Truck size={14} strokeWidth={1.75} />}
+        onClick={() => navigate('/warehouse/pipeline')}
+      >
+        Dispatch Pipeline
+      </Button>
+    ),
   });
 
-  const { data: neededItemsData, isLoading: itemsLoading } = useQuery({
-    queryKey: ['warehouse-needed-items'],
-    queryFn: async () => {
-      return topNeededItems;
-    },
-    refetchInterval: 30000
+  const stockQuery = useQuery<any[]>({
+    queryKey: ['warehouse-stock'],
+    queryFn: async () => (await backendApi.get('/warehouse/stock')).data.data,
+    refetchInterval: 30000,
+  });
+  const pipelineQuery = useQuery<any[]>({
+    queryKey: ['warehouse-pipeline'],
+    queryFn: async () => (await backendApi.get('/warehouse/pipeline')).data.data,
+    refetchInterval: 30000,
   });
 
-  const { data: readinessData, isLoading: readinessLoading } = useQuery({
-    queryKey: ['warehouse-dispatch-readiness'],
-    queryFn: async () => {
-      return [
-        { name: 'Fully Ready', value: 45 },
-        { name: 'Partial Stock', value: 30 },
-        { name: 'Waiting Restock', value: 25 },
-      ];
-    },
-    refetchInterval: 30000
-  });
+  const stock = stockQuery.data || [];
+  const stats = {
+    inStock: stock.filter((i) => !i.isOutOfStock).length,
+    lowStock: stock.filter((i) => i.isLowStock && !i.isOutOfStock).length,
+    outOfStock: stock.filter((i) => i.isOutOfStock).length,
+    readyOrders: (pipelineQuery.data || []).filter((p) => p.pipelineStatus === 'READY_TO_DISPATCH').length,
+  };
+  const pipeline = pipelineQuery.data || [];
+  const neededItems = useMemo(() => shortages(pipelineQuery.data || []), [pipelineQuery.data]);
+  const readiness = READINESS.map(({ status, name }) => ({
+    name,
+    value: pipeline.filter((p) => p.pipelineStatus === status).length,
+  }));
 
-  const stats = statsData || mockStats;
+  const shortageColumns = [
+    {
+      title: 'Rank',
+      width: 64,
+      render: (_: any, __: any, idx: number) => <span className="font-semibold text-[#86868B] tabular-nums">#{idx + 1}</span>,
+    },
+    {
+      title: 'Item Name',
+      dataIndex: 'item',
+      key: 'item',
+      render: (text: string, part: any) => (
+        <div>
+          <div className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">{text}</div>
+          <div className="text-[11.5px] text-[#6E6E73] font-mono tabular-nums">{part.sku}</div>
+        </div>
+      ),
+    },
+    {
+      title: 'Shortage Qty',
+      dataIndex: 'shortage',
+      key: 'shortage',
+      render: (val: number, part: any) => (
+        <span className="text-[#B91C1C] font-semibold tabular-nums">
+          {val} {part.unit}
+        </span>
+      ),
+    },
+    {
+      title: 'Orders Affected',
+      dataIndex: 'neededFor',
+      key: 'neededFor',
+      align: 'right' as const,
+      render: (val: number) => <StatusBadge status="INFO" dot={false} label={`${val} customers`} />,
+    },
+  ];
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-bold mb-6">Warehouse Dashboard</h1>
+      <div>
+        <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] m-0">
+          Warehouse Dashboard
+        </h1>
+        <p className="text-[13.5px] text-[#6E6E73] mt-0.5 mb-0">
+          Inventory health, material shortages, and installation dispatch readiness
+        </p>
+      </div>
 
-      {liveAlerts.length > 0 && (
-        <div className="flex flex-col gap-2 mb-4">
-          {liveAlerts.map((alert, idx) => (
-            <Alert 
-              key={idx}
-              message={`Low Stock Alert: ${alert.itemName} is running low (${alert.currentQty} remaining). Triggered by: ${alert.trigger}`}
-              type="warning"
-              showIcon
-              closable
-              onClose={() => setLiveAlerts(prev => prev.filter((_, i) => i !== idx))}
-            />
-          ))}
-        </div>
+      {(stockQuery.isError || pipelineQuery.isError) && (
+        <Alert message="Some figures could not be loaded. Please refresh the page." type="error" showIcon />
       )}
 
-      {/* STOCK HEALTH SUMMARY */}
-      <Row gutter={[16, 16]}>
-        <Col xs={24} sm={8}>
-          <DashboardCard loading={statsLoading} className="border-l-4 border-l-green-500">
-            <Statistic 
-              title={<span className="text-apple-textMuted font-medium flex items-center"><Package size={16} className="mr-2"/> Items In Stock</span>}
-              value={stats.inStock} 
-              valueStyle={{ fontWeight: 'bold', color: '#10b981' }}
-            />
-          </DashboardCard>
-        </Col>
-        <Col xs={24} sm={8}>
-          <DashboardCard loading={statsLoading} className="border-l-4 border-l-amber-500">
-            <Statistic 
-              title={<span className="text-apple-textMuted font-medium flex items-center"><AlertTriangle size={16} className="mr-2"/> Low Stock Items</span>}
-              value={stats.lowStock} 
-              valueStyle={{ fontWeight: 'bold', color: '#f59e0b' }}
-            />
-          </DashboardCard>
-        </Col>
-        <Col xs={24} sm={8}>
-          <DashboardCard loading={statsLoading} className="border-l-4 border-l-red-500 bg-red-50/10 dark:bg-red-900/10">
-            <Statistic 
-              title={<span className="text-apple-textMuted font-medium flex items-center"><XCircle size={16} className="mr-2"/> Out of Stock Items</span>}
-              value={stats.outOfStock} 
-              valueStyle={{ fontWeight: 'bold', color: '#ef4444' }}
-            />
-          </DashboardCard>
-        </Col>
-      </Row>
+      <KpiStrip cols={4}>
+        <KpiCard label="Items In Stock" value={stats.inStock} loading={stockQuery.isLoading} trend="Available SKUs" trendVariant="success" icon={<Package size={16} strokeWidth={1.5} />} />
+        <KpiCard label="Low Stock Items" value={stats.lowStock} loading={stockQuery.isLoading} trend={stats.lowStock > 0 ? 'Reorder soon' : 'Healthy'} trendVariant={stats.lowStock > 0 ? 'warning' : 'neutral'} icon={<AlertTriangle size={16} strokeWidth={1.5} />} />
+        <KpiCard label="Out of Stock" value={stats.outOfStock} loading={stockQuery.isLoading} trend={stats.outOfStock > 0 ? 'Blocking dispatch' : 'None'} trendVariant={stats.outOfStock > 0 ? 'danger' : 'neutral'} icon={<XCircle size={16} strokeWidth={1.5} />} />
+        <KpiCard label="Ready to Dispatch" value={stats.readyOrders} loading={pipelineQuery.isLoading} trend="Full BOM ready" trendVariant="info" icon={<Truck size={16} strokeWidth={1.5} />} onClick={() => navigate('/warehouse/pipeline')} />
+      </KpiStrip>
 
-      <Row gutter={[24, 24]}>
-        {/* PIPELINE DISPATCH READINESS */}
-        <Col xs={24} lg={10}>
-          <DashboardCard title="Pipeline Dispatch Readiness" loading={readinessLoading} className="h-full">
-            <div className="h-64 mt-4">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={readinessData || []}
-                    cx="50%"
-                    cy="45%"
-                    innerRadius={60}
-                    outerRadius={80}
-                    paddingAngle={5}
-                    dataKey="value"
-                  >
-                    {(readinessData || []).map((entry: any, index: number) => (
-                      <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                    ))}
-                  </Pie>
-                  <RechartsTooltip formatter={(value: any) => [`${value}%`, 'Customers']} />
-                  <Legend verticalAlign="bottom" height={36}/>
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
-            <div className="text-center text-sm text-gray-500 mt-2">
-              % of pending customers by stock availability
-            </div>
-          </DashboardCard>
-        </Col>
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <Card
+          title="Dispatch Readiness"
+          subtitle="Customers waiting by stock status"
+          loading={pipelineQuery.isLoading}
+          empty={!pipeline.length}
+          emptyTitle="No customers waiting for parts"
+        >
+          <div className="h-64">
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                <Pie data={readiness} cx="50%" cy="46%" innerRadius={58} outerRadius={80} paddingAngle={4} dataKey="value">
+                  {readiness.map((_, index) => (
+                    <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                  ))}
+                </Pie>
+                <RechartsTooltip formatter={(value: any, name: any) => [value, name]} />
+                <Legend verticalAlign="bottom" height={32} />
+              </PieChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
 
-        {/* MOST NEEDED ITEMS */}
-        <Col xs={24} lg={14}>
-          <DashboardCard 
-            title={<span className="text-red-500 flex items-center"><AlertTriangle size={18} className="mr-2"/> Top 10 Most-Needed Out-Of-Stock Items</span>} 
-            loading={itemsLoading}
-            className="h-full"
-            empty={neededItemsData?.length === 0}
-          >
-            <Table
-              dataSource={neededItemsData || []}
-              rowKey="id"
-              pagination={false}
-              size="small"
-              columns={[
-                { title: 'Rank', render: (_: any, __: any, idx: number) => <span className="font-bold text-gray-400">#{idx + 1}</span>, width: 60 },
-                { title: 'Item Name', dataIndex: 'item', key: 'item', render: (text: string) => <span className="font-medium">{text}</span> },
-                { title: 'Shortage Qty', dataIndex: 'shortage', key: 'shortage', render: (val: number) => <span className="text-red-500 font-bold">{val}</span> },
-                { title: 'Needed For Customers', dataIndex: 'neededFor', key: 'neededFor', render: (val: number) => <Badge count={val} color="blue" /> },
-              ]}
-            />
-          </DashboardCard>
-        </Col>
-      </Row>
+        <Card
+          title="Most-Needed Shortages"
+          subtitle="Parts blocking active BOMs"
+          loading={pipelineQuery.isLoading}
+          className="lg:col-span-2 min-w-0"
+          noPadding
+        >
+          <DataTable
+            dataSource={neededItems}
+            columns={shortageColumns}
+            rowKey="sku"
+            pagination={false}
+            emptyTitle="No part shortages"
+            emptyDescription="All required BOM components are currently in stock."
+          />
+        </Card>
+      </div>
     </div>
   );
 };

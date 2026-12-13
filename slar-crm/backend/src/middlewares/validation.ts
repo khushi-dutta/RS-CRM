@@ -1,5 +1,6 @@
 import { body, param, query, validationResult } from 'express-validator';
 import { Request, Response, NextFunction } from 'express';
+import { DocumentType, PaymentMilestone, PaymentMode } from '@prisma/client';
 
 /**
  * Middleware to check validation results
@@ -25,9 +26,11 @@ export const validate = (req: Request, res: Response, next: NextFunction) => {
 export const validatePayment = [
   body('customerId').isUUID().withMessage('Invalid customer ID'),
   body('amount').isFloat({ min: 0.01 }).withMessage('Amount must be greater than 0'),
-  body('mode').isIn(['CASH', 'CHEQUE', 'ONLINE', 'UPI', 'CARD']).withMessage('Invalid payment mode'),
-  body('milestone').optional().isString().trim().isLength({ max: 100 }),
-  body('transactionId').optional().isString().trim().isLength({ max: 100 }),
+  body('invoiceId').isUUID().withMessage('Invalid invoice ID'),
+  body('mode').isIn(Object.values(PaymentMode)).withMessage('Invalid payment mode'),
+  body('milestone').isIn(Object.values(PaymentMilestone)).withMessage('Invalid payment stage'),
+  body('paymentDate').optional().isISO8601().withMessage('Invalid payment date'),
+  body('transactionRef').optional().isString().trim().isLength({ max: 100 }),
   body('notes').optional().isString().trim().isLength({ max: 500 }),
   validate
 ];
@@ -38,7 +41,7 @@ export const validatePayment = [
 export const validateDocumentUpload = [
   body('customerId').isUUID().withMessage('Invalid customer ID'),
   body('leadId').optional().isUUID().withMessage('Invalid lead ID'),
-  body('type').optional().isIn(['AADHAAR', 'PAN', 'ELECTRICITY_BILL', 'PROPERTY_PAPERS', 'OTHER']),
+  body('type').optional().isIn(Object.values(DocumentType)).withMessage('Invalid document type'),
   validate
 ];
 

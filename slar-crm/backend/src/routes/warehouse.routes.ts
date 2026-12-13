@@ -4,6 +4,7 @@ import {
   createStockItem, 
   updateStockItem, 
   createTransaction,
+  getTransactions,
   getPipeline,
   dispatchCustomer,
   getAlerts 
@@ -21,6 +22,7 @@ router.get('/stock', ...warehouseAuth, getStock);
 router.post('/stock', ...warehouseAuth, createStockItem);
 router.put('/stock/:id', ...warehouseAuth, updateStockItem);
 router.post('/stock/:id/transaction', ...warehouseAuth, createTransaction);
+router.get('/transactions', ...warehouseAuth, getTransactions);
 
 // PIPELINE ENDPOINTS
 router.get('/pipeline', ...warehouseAuth, getPipeline);

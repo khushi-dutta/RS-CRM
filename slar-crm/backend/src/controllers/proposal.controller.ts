@@ -1,54 +1,98 @@
 import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../lib/clients';
-import { ProposalStatus } from '@prisma/client';
+import { Prisma, ProposalStatus } from '@prisma/client';
+import { HttpError, assertNotCustomer, findLeadForUser, findProposalForUser, leadScope } from '../utils/access';
+import { ensurePublicLink } from '../services/proposal-link.service';
+
+const num = (...values: any[]) => {
+  const value = values.find((v) => v !== undefined);
+  return value === undefined ? undefined : value === null || value === '' ? null : Number(value);
+};
+
+/** Maps the designer's field names to columns. Fields that were not sent stay undefined. */
+function readProposalFields(f: any) {
+  return {
+    systemSizeKw: num(f.systemSizeKw, f.systemKw),
+    panelBrand: f.panelBrand,
+    panelModel: f.panelModel,
+    panelCount: num(f.panelCount),
+    panelWattage: num(f.panelWattage),
+    inverterBrand: f.inverterBrand,
+    inverterModel: f.inverterModel,
+    inverterCapacity: num(f.inverterCapacity, f.inverterKw),
+    structureType: f.structureType,
+    roofType: f.roofType,
+    isDCR: f.isDCR === undefined ? undefined : Boolean(f.isDCR),
+    totalCost: num(f.totalCost, f.systemCost),
+    netCost: num(f.netCost),
+    subsidyAmount: num(f.subsidyAmount, f.totalSubsidy),
+    subsidyScheme: f.subsidyScheme,
+    annualGeneration: num(f.annualGeneration, f.annualKwh),
+    co2Savings: num(f.co2Savings, f.co2Tonnes),
+    loanApplicable: f.loanApplicable ?? f.loanEnabled,
+    loanAmount: num(f.loanAmount),
+    loanTenure: num(f.loanTenure),
+    emi: num(f.emi),
+    model3dUrl: f.model3dUrl,
+  };
+}
+
+/** The invoice is built from these figures, so a proposal that cannot be invoiced is refused here. */
+function validateProposal(d: any) {
+  const bad = (message: string) => new HttpError(400, 'VALIDATION_ERROR', message);
+  for (const [key, label] of [['systemSizeKw', 'System size'], ['panelCount', 'Panel count'], ['panelWattage', 'Panel wattage'], ['totalCost', 'Total cost']]) {
+    if (!(Number.isFinite(d[key]) && d[key] > 0)) throw bad(`${label} must be more than zero`);
+  }
+  if (!(Number.isFinite(d.netCost) && d.netCost >= 0 && d.netCost <= d.totalCost)) {
+    throw bad('Net cost must be between zero and the total cost');
+  }
+  if (Math.abs(d.totalCost - (d.subsidyAmount || 0) - d.netCost) > 1) {
+    throw bad('Net cost must equal the total cost minus the subsidy');
+  }
+}
+
+const proposalDefaults = {
+  panelBrand: '', panelModel: '', inverterBrand: '', inverterModel: '', inverterCapacity: 0,
+  structureType: 'GI', roofType: 'RCC', isDCR: false, loanApplicable: false, subsidyAmount: null,
+};
+
+const withoutUndefined = (o: Record<string, any>) =>
+  Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
+
+async function nextVersion(tx: Prisma.TransactionClient, leadId: string) {
+  const last = await tx.solarProposal.findFirst({
+    where: { leadId },
+    orderBy: { versionNumber: 'desc' },
+    select: { versionNumber: true },
+  });
+  return (last?.versionNumber ?? 0) + 1;
+}
 
 export const createProposal = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { leadId, customerId, ...fields } = req.body;
-    const createdBy = (req as any).user.id;
+    const user = (req as any).user;
+    const { leadId } = req.body;
+    if (!leadId) throw new HttpError(400, 'VALIDATION_ERROR', 'leadId required');
 
-    if (!leadId) return res.status(400).json({ success: false, error: { message: 'leadId required' } });
+    await findLeadForUser(user, leadId);
+    await assertNotCustomer(leadId);
+    const fields: any = { ...proposalDefaults, ...withoutUndefined(readProposalFields(req.body)) };
+    validateProposal(fields);
 
-    const proposalCount = await prisma.solarProposal.count({ where: { leadId } });
-
-    const proposal = await prisma.solarProposal.create({
-      data: {
-        leadId,
-        customerId: customerId || undefined,
-        createdBy,
-        status: ProposalStatus.DRAFT,
-        systemSizeKw: Number(fields.systemSizeKw ?? fields.systemKw ?? 0),
-        panelBrand: fields.panelBrand ?? '',
-        panelModel: fields.panelModel ?? '',
-        panelCount: Number(fields.panelCount ?? 0),
-        panelWattage: Number(fields.panelWattage ?? 0),
-        inverterBrand: fields.inverterBrand ?? '',
-        inverterModel: fields.inverterModel ?? '',
-        inverterCapacity: Number(fields.inverterCapacity ?? fields.inverterKw ?? 0),
-        structureType: fields.structureType ?? 'GI',
-        roofType: fields.roofType ?? 'RCC',
-        isDCR: Boolean(fields.isDCR ?? false),
-        totalCost: Number(fields.totalCost ?? fields.systemCost ?? 0),
-        netCost: Number(fields.netCost ?? 0),
-        subsidyAmount: fields.totalSubsidy ? Number(fields.totalSubsidy) : null,
-        subsidyScheme: fields.subsidyScheme ?? null,
-        annualGeneration: fields.annualKwh ? Number(fields.annualKwh) : null,
-        co2Savings: fields.co2Tonnes ? Number(fields.co2Tonnes) : null,
-        loanApplicable: Boolean(fields.loanEnabled ?? false),
-        loanAmount: fields.loanAmount ? Number(fields.loanAmount) : null,
-        loanTenure: fields.loanTenure ? Number(fields.loanTenure) : null,
-        emi: fields.emi ? Number(fields.emi) : null,
-        model3dUrl: fields.model3dUrl ?? null,
-      },
-    });
-
-    await prisma.timelineEvent.create({
-      data: {
-        leadId,
-        eventType: 'PROPOSAL_CREATED',
-        description: `Proposal #${proposalCount + 1} created`,
-        performedBy: createdBy,
-      },
+    const proposal = await prisma.$transaction(async (tx) => {
+      const versionNumber = await nextVersion(tx, leadId);
+      const created = await tx.solarProposal.create({
+        data: { ...fields, leadId, createdBy: user.id, status: ProposalStatus.DRAFT, versionNumber },
+      });
+      await tx.timelineEvent.create({
+        data: {
+          leadId,
+          eventType: 'PROPOSAL_CREATED',
+          description: `Proposal v${versionNumber} created`,
+          performedBy: user.id,
+        },
+      });
+      return created;
     });
 
     res.status(201).json({ success: true, data: proposal });
@@ -60,6 +104,7 @@ export const createProposal = async (req: Request, res: Response, next: NextFunc
 export const getProposalsByLead = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { leadId } = req.params;
+    await findLeadForUser((req as any).user, leadId);
     const proposals = await prisma.solarProposal.findMany({
       where: { leadId },
       orderBy: { createdAt: 'desc' },
@@ -73,8 +118,8 @@ export const getProposalsByLead = async (req: Request, res: Response, next: Next
 
 export const getProposal = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const proposal = await prisma.solarProposal.findUnique({
-      where: { id: req.params.id },
+    const proposal = await prisma.solarProposal.findFirst({
+      where: { id: req.params.id, lead: leadScope((req as any).user) },
       include: {
         creator: { select: { id: true, name: true } },
         lead: { select: { id: true, name: true, phone: true, address: true, city: true } },
@@ -87,36 +132,41 @@ export const getProposal = async (req: Request, res: Response, next: NextFunctio
   }
 };
 
+// A revision replaces its parent, so only the newest version can be sent, accepted or closed.
 export const reviseProposal = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { id: parentId } = req.params;
-    const createdBy = (req as any).user.id;
-
-    const parent = await prisma.solarProposal.findUnique({ where: { id: parentId } });
-    if (!parent) return res.status(404).json({ success: false, error: { message: 'Proposal not found' } });
+    const user = (req as any).user;
+    const parent = await findProposalForUser(user, req.params.id);
+    await assertNotCustomer(parent.leadId);
     if (parent.status === ProposalStatus.ACCEPTED) {
-      return res.status(409).json({ success: false, error: { message: 'Accepted proposals are locked.' } });
+      throw new HttpError(409, 'LOCKED', 'Accepted proposals are locked');
     }
 
-    const { id: _id, createdAt: _ca, sentAt: _sa, ...copyFields } = parent as any;
+    const {
+      id: _id, createdAt: _c, sentAt: _s, acceptedAt: _a, publicToken: _t, publicTokenExpiresAt: _e,
+      viewCount: _v, lastViewedAt: _l, status: _st, versionNumber: _n, parentProposalId: _p, createdBy: _b, ...copied
+    } = parent;
+    const fields: any = { ...copied, ...withoutUndefined(readProposalFields(req.body)) };
+    validateProposal(fields);
 
-    const revision = await prisma.solarProposal.create({
-      data: {
-        ...copyFields,
-        createdBy,
-        status: ProposalStatus.DRAFT,
-        sentAt: null,
-        ...req.body,
-      },
-    });
-
-    await prisma.timelineEvent.create({
-      data: {
-        leadId: parent.leadId,
-        eventType: 'PROPOSAL_REVISED',
-        description: 'Proposal revised',
-        performedBy: createdBy,
-      },
+    const revision = await prisma.$transaction(async (tx) => {
+      const versionNumber = await nextVersion(tx, parent.leadId);
+      await tx.solarProposal.update({ where: { id: parent.id }, data: { status: ProposalStatus.SUPERSEDED, isActive: false } });
+      const created = await tx.solarProposal.create({
+        data: {
+          ...fields, isActive: true, createdBy: user.id, status: ProposalStatus.DRAFT,
+          versionNumber, parentProposalId: parent.id,
+        },
+      });
+      await tx.timelineEvent.create({
+        data: {
+          leadId: parent.leadId,
+          eventType: 'PROPOSAL_REVISED',
+          description: `Proposal v${versionNumber} replaces v${parent.versionNumber}`,
+          performedBy: user.id,
+        },
+      });
+      return created;
     });
 
     res.status(201).json({ success: true, data: revision });
@@ -125,74 +175,76 @@ export const reviseProposal = async (req: Request, res: Response, next: NextFunc
   }
 };
 
+// Accepting records the customer's choice. The lead is won, and the customer created, only by closing the deal.
 export const acceptProposal = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { id } = req.params;
-    const actorId = (req as any).user.id;
-
-    const proposal = await prisma.solarProposal.findUnique({ where: { id } });
-    if (!proposal) return res.status(404).json({ success: false, error: { message: 'Proposal not found' } });
+    const user = (req as any).user;
+    const proposal = await findProposalForUser(user, req.params.id);
+    await assertNotCustomer(proposal.leadId);
     if (proposal.status === ProposalStatus.ACCEPTED) {
-      return res.status(409).json({ success: false, error: { message: 'Already accepted' } });
+      throw new HttpError(409, 'ALREADY_ACCEPTED', 'This proposal is already accepted');
+    }
+    if (proposal.status === ProposalStatus.SUPERSEDED) {
+      throw new HttpError(409, 'SUPERSEDED', 'A newer version of this proposal exists');
     }
 
-    await prisma.$transaction([
-      prisma.solarProposal.updateMany({
-        where: { leadId: proposal.leadId, id: { not: id }, status: { not: ProposalStatus.ACCEPTED } },
+    const accepted = await prisma.$transaction(async (tx) => {
+      await tx.solarProposal.updateMany({
+        where: { leadId: proposal.leadId, id: { not: proposal.id }, status: { not: ProposalStatus.SUPERSEDED } },
         data: { status: ProposalStatus.REJECTED },
-      }),
-      prisma.solarProposal.update({
-        where: { id },
-        data: { status: ProposalStatus.ACCEPTED },
-      }),
-      prisma.lead.update({
-        where: { id: proposal.leadId },
-        data: { status: 'WON' as any },
-      }),
-    ]);
-
-    await prisma.timelineEvent.create({
-      data: {
-        leadId: proposal.leadId,
-        eventType: 'PROPOSAL_ACCEPTED',
-        description: 'Proposal accepted and lead marked WON',
-        performedBy: actorId,
-      },
+      });
+      await tx.lead.update({ where: { id: proposal.leadId }, data: { status: 'NEGOTIATION', lostReason: null } });
+      await tx.timelineEvent.create({
+        data: {
+          leadId: proposal.leadId,
+          eventType: 'PROPOSAL_ACCEPTED',
+          description: `Customer accepted proposal v${proposal.versionNumber}. Ready to close the deal`,
+          performedBy: user.id,
+        },
+      });
+      return tx.solarProposal.update({
+        where: { id: proposal.id },
+        data: { status: ProposalStatus.ACCEPTED, acceptedAt: new Date() },
+      });
     });
 
-    const accepted = await prisma.solarProposal.findUnique({ where: { id } });
     res.json({ success: true, data: accepted });
   } catch (err) {
     next(err);
   }
 };
 
+// Marks the proposal as sent and returns the customer link. The salesperson shares that link themselves.
 export const sendProposal = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { id } = req.params;
-    const proposal = await prisma.solarProposal.findUnique({ where: { id }, include: { lead: true } });
-    if (!proposal) return res.status(404).json({ success: false, error: { message: 'Proposal not found' } });
-    if (proposal.status === ProposalStatus.ACCEPTED) {
-      return res.status(409).json({ success: false, error: { message: 'Accepted proposals cannot be modified' } });
+    const user = (req as any).user;
+    const proposal = await findProposalForUser(user, req.params.id);
+    const lead = await findLeadForUser(user, proposal.leadId);
+    await assertNotCustomer(lead.id);
+    if (proposal.status !== ProposalStatus.DRAFT && proposal.status !== ProposalStatus.SENT) {
+      throw new HttpError(409, 'NOT_SENDABLE', `A proposal that is ${proposal.status.toLowerCase()} cannot be sent`);
     }
 
-    await prisma.solarProposal.update({
-      where: { id },
-      data: { status: ProposalStatus.SENT, sentAt: new Date() },
+    const link = await ensurePublicLink(proposal);
+    await prisma.$transaction(async (tx) => {
+      await tx.solarProposal.update({
+        where: { id: proposal.id },
+        data: { status: ProposalStatus.SENT, sentAt: new Date() },
+      });
+      if (lead.status !== 'NEGOTIATION') {
+        await tx.lead.update({ where: { id: lead.id }, data: { status: 'PROPOSAL_SENT', lostReason: null } });
+      }
+      await tx.timelineEvent.create({
+        data: {
+          leadId: lead.id,
+          eventType: 'PROPOSAL_SENT',
+          description: `Proposal v${proposal.versionNumber} sent to customer`,
+          performedBy: user.id,
+        },
+      });
     });
 
-    await prisma.lead.update({ where: { id: proposal.leadId }, data: { status: 'PROPOSAL_SENT' as any } });
-
-    await prisma.timelineEvent.create({
-      data: {
-        leadId: proposal.leadId,
-        eventType: 'PROPOSAL_SENT',
-        description: 'Proposal sent to customer',
-        performedBy: (req as any).user.id,
-      },
-    });
-
-    res.json({ success: true, message: 'Proposal marked as sent.' });
+    res.json({ success: true, message: 'Proposal marked as sent.', data: link });
   } catch (err) {
     next(err);
   }
@@ -206,7 +258,7 @@ export const compareProposals = async (req: Request, res: Response, next: NextFu
     }
 
     const proposals = await prisma.solarProposal.findMany({
-      where: { id: { in: proposalIds } },
+      where: { id: { in: proposalIds }, lead: leadScope((req as any).user) },
       include: { creator: { select: { name: true } } },
     });
 

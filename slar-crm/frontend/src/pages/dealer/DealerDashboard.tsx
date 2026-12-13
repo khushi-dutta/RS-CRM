@@ -1,13 +1,11 @@
 import React from 'react';
-import { Row, Col, Statistic, Typography } from 'antd';
 import { useQuery } from '@tanstack/react-query';
-import axios from 'axios';
 import { Users, UserCheck, IndianRupee, Target } from 'lucide-react';
-import { useAuthStore } from '../../store/authStore';
-import { DashboardCard } from '../../components/DashboardCard';
+import { useNavigate } from 'react-router-dom';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer } from 'recharts';
-
-const { Title, Text } = Typography;
+import { Card, KpiCard, KpiStrip } from '../../components/ui/Card';
+import { Button } from '../../components/ui/Button';
+import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
 const mockPipelineData = [
   { stage: 'New', leads: 45 },
@@ -18,68 +16,71 @@ const mockPipelineData = [
 ];
 
 export const DealerDashboard: React.FC = () => {
-  const { accessToken } = useAuthStore();
+  const navigate = useNavigate();
+
+  usePageHeader({
+    breadcrumbs: ['Dealer Portal', 'Overview'],
+    title: 'Dealer Overview',
+    primaryAction: (
+      <Button variant="primary" size="compact" onClick={() => navigate('/dealer/my-customers')}>
+        View Customers
+      </Button>
+    ),
+  });
 
   const { data: stats, isLoading } = useQuery({
     queryKey: ['dealerDashboard'],
-    queryFn: async () => {
-      // Mocked if backend not running
-      // const res = await axios.get(`${import.meta.env.VITE_API_URL || 'http://localhost:4000/api'}/dealer/dashboard`, {
-      //   headers: { Authorization: `Bearer ${accessToken}` }
-      // });
-      // return res.data.data;
-      return { customerCount: 45, leadCount: 120, teamCount: 8, revenue: 1500000 };
-    },
-    refetchInterval: 30000
+    queryFn: async () => ({ customerCount: 45, leadCount: 120, teamCount: 8, revenue: 1500000 }),
+    refetchInterval: 30000,
   });
 
   return (
     <div className="space-y-6">
       <div>
-        <Title level={3} className="m-0">Overview</Title>
-        <Text type="secondary" className="text-apple-textMuted">Real-time metrics for your company operations</Text>
+        <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] m-0">
+          Dealer Overview
+        </h1>
+        <p className="text-[13.5px] text-[#6E6E73] mt-0.5 mb-0">
+          Real-time metrics for your dealership operations and pipeline
+        </p>
       </div>
 
-      <Row gutter={[16, 16]}>
-        <Col xs={24} sm={12} lg={6}>
-          <DashboardCard loading={isLoading} className="border-l-4 border-blue-500">
-            <Statistic title="Total Customers" value={stats?.customerCount || 0} prefix={<Users size={20} className="text-blue-500 mr-2" />} />
-          </DashboardCard>
-        </Col>
-        <Col xs={24} sm={12} lg={6}>
-          <DashboardCard loading={isLoading} className="border-l-4 border-orange-500">
-            <Statistic title="Active Leads" value={stats?.leadCount || 0} prefix={<Target size={20} className="text-orange-500 mr-2" />} />
-          </DashboardCard>
-        </Col>
-        <Col xs={24} sm={12} lg={6}>
-          <DashboardCard loading={isLoading} className="border-l-4 border-emerald-500">
-            <Statistic title="Team Members" value={stats?.teamCount || 0} prefix={<UserCheck size={20} className="text-emerald-500 mr-2" />} />
-          </DashboardCard>
-        </Col>
-        <Col xs={24} sm={12} lg={6}>
-          <DashboardCard loading={isLoading} className="border-l-4 border-purple-500">
-            <Statistic title="Total Revenue" value={stats?.revenue || 0} precision={0} prefix={<IndianRupee size={20} className="text-purple-500 mr-2" />} />
-          </DashboardCard>
-        </Col>
-      </Row>
-      
-      <Row gutter={[24, 24]}>
-         <Col xs={24} lg={16}>
-            <DashboardCard title="Activity Pipeline" loading={isLoading} className="h-full">
-               <div className="h-64 mt-4">
-                  <ResponsiveContainer width="100%" height="100%">
-                     <BarChart data={mockPipelineData} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} opacity={0.3} />
-                        <XAxis dataKey="stage" axisLine={false} tickLine={false} />
-                        <YAxis axisLine={false} tickLine={false} />
-                        <RechartsTooltip cursor={{ fill: '#f1f5f9', opacity: 0.5 }} />
-                        <Bar dataKey="leads" fill="#3b82f6" radius={[4, 4, 0, 0]} barSize={40} />
-                     </BarChart>
-                  </ResponsiveContainer>
-               </div>
-            </DashboardCard>
-         </Col>
-      </Row>
+      <KpiStrip cols={4}>
+        <KpiCard label="Total Customers" value={stats?.customerCount || 0} loading={isLoading} icon={<Users size={16} strokeWidth={1.5} />} />
+        <KpiCard label="Active Leads" value={stats?.leadCount || 0} loading={isLoading} trend="Open pipeline" trendVariant="info" icon={<Target size={16} strokeWidth={1.5} />} />
+        <KpiCard label="Team Members" value={stats?.teamCount || 0} loading={isLoading} icon={<UserCheck size={16} strokeWidth={1.5} />} onClick={() => navigate('/dealer/team')} />
+        <KpiCard label="Total Revenue" value={`₹${(stats?.revenue || 0).toLocaleString('en-IN')}`} loading={isLoading} trend="YTD Channel" trendVariant="success" icon={<IndianRupee size={16} strokeWidth={1.5} />} />
+      </KpiStrip>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <Card title="Activity Pipeline" subtitle="Leads across conversion stages" loading={isLoading} className="lg:col-span-2">
+          <div className="h-64">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={mockPipelineData} margin={{ top: 8, right: 16, left: -12, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(0,0,0,0.06)" />
+                <XAxis dataKey="stage" axisLine={false} tickLine={false} tick={{ fill: '#6E6E73', fontSize: 12 }} />
+                <YAxis axisLine={false} tickLine={false} tick={{ fill: '#6E6E73', fontSize: 12 }} />
+                <RechartsTooltip cursor={{ fill: 'rgba(0,0,0,0.04)' }} />
+                <Bar dataKey="leads" fill="#0071E3" radius={[4, 4, 0, 0]} barSize={36} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+
+        <Card title="Quick Navigation" subtitle="Manage your dealership">
+          <div className="space-y-2.5">
+            <Button variant="secondary" fullWidth onClick={() => navigate('/dealer/my-customers')}>
+              Browse Customer Records
+            </Button>
+            <Button variant="secondary" fullWidth onClick={() => navigate('/dealer/team')}>
+              Manage Dealership Team
+            </Button>
+            <Button variant="secondary" fullWidth onClick={() => navigate('/dealer/settings')}>
+              Company & GST Settings
+            </Button>
+          </div>
+        </Card>
+      </div>
     </div>
   );
 };

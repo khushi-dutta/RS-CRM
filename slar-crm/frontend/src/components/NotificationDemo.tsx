@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Button, Space, message, Popconfirm } from 'antd';
+import { message, Popconfirm } from 'antd';
 import { Bell, Plus, Trash2, RefreshCw } from 'lucide-react';
 import { api } from '../lib/api';
+import { Button } from './ui/Button';
 
 interface NotificationDemoProps {
   onRefresh?: () => void;
@@ -15,7 +16,7 @@ export const NotificationDemo: React.FC<NotificationDemoProps> = ({ onRefresh })
     try {
       setLoading(true);
       await api.post('/notifications/demo');
-      message.success('Demo notifications created successfully!');
+      message.success('Sample notifications generated');
       if (onRefresh) onRefresh();
     } catch (error) {
       console.error('Error creating demo notifications:', error);
@@ -29,7 +30,7 @@ export const NotificationDemo: React.FC<NotificationDemoProps> = ({ onRefresh })
     try {
       setClearLoading(true);
       await api.delete('/notifications/clear');
-      message.success('All notifications cleared!');
+      message.success('All notifications cleared');
       if (onRefresh) onRefresh();
     } catch (error) {
       console.error('Error clearing notifications:', error);
@@ -44,9 +45,9 @@ export const NotificationDemo: React.FC<NotificationDemoProps> = ({ onRefresh })
       await api.post('/notifications/test', {
         type: 'TEST',
         title: 'Test Notification',
-        message: `Test notification created at ${new Date().toLocaleTimeString()}`
+        message: `Test notification created at ${new Date().toLocaleTimeString()}`,
       });
-      message.success('Test notification created!');
+      message.success('Test notification created');
       if (onRefresh) onRefresh();
     } catch (error) {
       console.error('Error creating test notification:', error);
@@ -55,51 +56,51 @@ export const NotificationDemo: React.FC<NotificationDemoProps> = ({ onRefresh })
   };
 
   return (
-    <div className="notification-demo-section bg-gradient-to-r from-blue-500 to-purple-600 text-white rounded-lg p-4 mb-0">
-      <div className="flex items-center gap-2 mb-3">
-        <Bell size={16} className="text-white" />
-        <span className="font-medium text-white">Notification Demo</span>
+    <div className="bg-[#F9FAFB] dark:bg-white/5 border-b border-[rgba(0,0,0,0.07)] dark:border-white/10 px-5 py-3.5">
+      <div className="flex items-center justify-between gap-2 mb-2.5">
+        <div className="flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-[0.04em] text-[#6E6E73]">
+          <Bell size={13} strokeWidth={1.75} />
+          <span>Notification Sandbox</span>
+        </div>
       </div>
-      
-      <Space wrap>
+
+      <div className="flex flex-wrap items-center gap-2">
         <Button
-          type="primary"
-          icon={<Plus size={16} />}
+          variant="secondary"
+          size="compact"
+          icon={<Plus size={14} strokeWidth={1.5} />}
           loading={loading}
           onClick={createDemoNotifications}
-          className="bg-white/20 hover:bg-white/30 border-white/30 text-white backdrop-blur-sm"
         >
-          Create Demo Notifications
+          Sample Alerts
         </Button>
-        
+
         <Button
-          icon={<RefreshCw size={16} />}
+          variant="secondary"
+          size="compact"
+          icon={<RefreshCw size={14} strokeWidth={1.5} />}
           onClick={createTestNotification}
-          className="bg-white/10 hover:bg-white/20 border-white/20 text-white backdrop-blur-sm"
         >
-          Add Test Notification
+          Send Test
         </Button>
-        
+
         <Popconfirm
           title="Clear all notifications?"
           description="This will permanently delete all your notifications."
           onConfirm={clearNotifications}
-          okText="Yes, Clear All"
+          okText="Clear All"
           cancelText="Cancel"
           okButtonProps={{ danger: true }}
         >
           <Button
-            icon={<Trash2 size={16} />}
+            variant="destructive"
+            size="compact"
+            icon={<Trash2 size={14} strokeWidth={1.5} />}
             loading={clearLoading}
-            className="bg-red-500/20 hover:bg-red-500/30 border-red-400/30 text-white backdrop-blur-sm"
           >
             Clear All
           </Button>
         </Popconfirm>
-      </Space>
-      
-      <div className="mt-3 text-sm text-white/80">
-        Use these buttons to test the notification system with realistic demo data.
       </div>
     </div>
   );

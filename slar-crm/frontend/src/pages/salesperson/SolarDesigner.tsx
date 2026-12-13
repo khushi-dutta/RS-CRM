@@ -1,6 +1,6 @@
-import { useState, useCallback, useEffect, useMemo, lazy, Suspense } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Steps, Card, Button, InputNumber, Select, Slider, Form, Divider,
   Typography, Tag, Switch, Table, Modal, Input,
@@ -25,14 +25,28 @@ import {
 } from '../../components/solar-designer/PanelLayoutEngine';
 import type { RoofSection } from '../../components/solar-designer/RoofMapper';
 import { api } from '../../lib/api';
+import { generateSLDConfiguration, SLDConfiguration } from '../../utils/sld-calculator';
+import SLDViewer from '../../components/solar-designer/SLDViewer';
+import { useShareProposal } from '../../components/proposal/useShareProposal';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
 
 function FlyTo({ lat, lng }: { lat: number; lng: number }) {
   const map = useMap();
+
+  // The popup opens with an empty map area, so the map has to measure itself again once it is visible
   useEffect(() => {
-    map.flyTo([lat, lng], 19, { animate: true, duration: 1.5 });
+    const observer = new ResizeObserver(() => map.invalidateSize());
+    observer.observe(map.getContainer());
+    return () => observer.disconnect();
+  }, [map]);
+
+  useEffect(() => {
+    if (map.getCenter().distanceTo([lat, lng]) < 1) return; // already there, e.g. the user just dragged the map
+    // flyTo throws while the map has no size
+    if (map.getSize().x === 0) map.setView([lat, lng], 19);
+    else map.flyTo([lat, lng], 19, { animate: true, duration: 1.5 });
   }, [lat, lng, map]);
   return null;
 }
@@ -187,9 +201,7 @@ export default function SolarDesigner() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const leadId = searchParams.get('leadId');
-  const customerId = searchParams.get('customerId');
   const [step, setStep] = useState(0);
-  const [sendModalOpen, setSendModalOpen] = useState(false);
 
   const { data: leadData } = useQuery({
     queryKey: ['lead-for-proposal', leadId],
@@ -217,6 +229,8 @@ export default function SolarDesigner() {
   const [searchAddress, setSearchAddress] = useState(address);
   const [isSearching, setIsSearching] = useState(false);
   const [locationConfirmed, setLocationConfirmed] = useState(false);
+  const [sldModalOpen, setSldModalOpen] = useState(false);
+  const [sldConfig, setSldConfig] = useState<SLDConfiguration | null>(null);
 
   useEffect(() => {
     if (leadData) {
@@ -350,15 +364,40 @@ export default function SolarDesigner() {
     return Math.ceil(raw * 2) / 2;
   }, [state.monthlyBill, state.tariff]);
 
+  // Generate SLD configuration
+  const handleGenerateSLD = useCallback(() => {
+    const sldCfg = generateSLDConfiguration(
+      state.systemKw,
+      state.panelCount,
+      {
+        wattage: selectedPanel.wattage,
+        voc: selectedPanel.voc,
+        vmpp: selectedPanel.vmpp,
+        isc: selectedPanel.isc,
+        impp: selectedPanel.impp,
+        tempCoeffVoc: selectedPanel.tempCoeffVoc
+      },
+      {
+        capacityKw: selectedInverter.capacityKw,
+        maxInputVoltage: selectedInverter.maxInputVoltage,
+        mpptCount: selectedInverter.mpptCount,
+        phase: selectedInverter.phase as 'Single' | 'Three'
+      }
+    );
+    setSldConfig(sldCfg);
+    setSldModalOpen(true);
+  }, [state.systemKw, state.panelCount, selectedPanel, selectedInverter]);
+
   // ─── Step Renderers ───────────────────────────────────────────────────────
 
   const Step1 = (
     <Card bordered={false} className="shadow-sm">
       <div className="mb-4">
-        <Alert message='📡 Draw the roof outline on the satellite map below. Click "Draw Roof" then trace corners — double-click to close the polygon. Add obstructions (water tanks, AC units) using the Obstruction button.' type="info" showIcon className="mb-4" />
+        <Alert message='Draw the roof outline on the satellite map below. Click "Draw Roof" then trace corners — double-click to close the polygon. Add obstructions (water tanks, AC units) using the Obstruction button.' type="info" showIcon className="mb-4" />
         <Text type="secondary" className="text-xs">Auto-detect using satellite imagery coming soon — for now, trace manually for highest accuracy.</Text>
       </div>
       <RoofMapper
+        key={locationConfirmed ? 'confirmed' : 'pending'} // the map only reads its position when it is created
         lat={state.lat}
         lng={state.lng}
         address={state.address}
@@ -472,6 +511,18 @@ export default function SolarDesigner() {
               Auto-Layout {state.panelCount} Panels on Roof
             </Button>
 
+            {/* View SLD Button */}
+            <Button 
+              block 
+              size="large" 
+              icon={<FileTextOutlined />} 
+              onClick={handleGenerateSLD}
+              disabled={state.panelCount === 0}
+              type="primary"
+            >
+              View Single Line Diagram (SLD)
+            </Button>
+
             {/* Quick stats */}
             <div className="grid grid-cols-3 gap-2 mt-2">
               <div className="bg-blue-50 rounded-lg p-2 text-center">
@@ -496,7 +547,7 @@ export default function SolarDesigner() {
         <Card bordered={false} className="shadow-sm"
           title={
             <div className="flex justify-between items-center">
-              <span>🏠 3D Roof Preview</span>
+              <span>3D Roof Preview</span>
               <div className="flex gap-2 items-center">
                 <Text className="text-xs text-apple-gray">Shading Analysis</Text>
                 <Switch size="small" checked={state.showShading} onChange={v => set({ showShading: v })} />
@@ -553,6 +604,7 @@ export default function SolarDesigner() {
               pagination={false}
               dataSource={state.costLines}
               rowKey="key"
+              scroll={{ x: 'max-content' }}
               columns={[
                 { title: 'Item', dataIndex: 'label', key: 'label', ellipsis: true },
                 { title: 'Qty', dataIndex: 'qty', key: 'qty', width: 60, render: (v) => typeof v === 'number' && !Number.isInteger(v) ? v.toFixed(1) : v },
@@ -582,7 +634,7 @@ export default function SolarDesigner() {
                 </Select>
               </div>
               {subsidySlabRows.length > 0 && (
-                <Table size="small" pagination={false} dataSource={subsidySlabRows} rowKey="slab"
+                <Table size="small" pagination={false} dataSource={subsidySlabRows} rowKey="slab" scroll={{ x: 'max-content' }}
                   columns={[
                     { title: 'Slab', dataIndex: 'slab', key: 'slab' },
                     { title: 'kW', dataIndex: 'kw', key: 'kw', width: 60, render: v => v.toFixed(1) },
@@ -645,7 +697,7 @@ export default function SolarDesigner() {
 
         {/* Savings Projection */}
         <Col xs={24} xl={11}>
-          <Card bordered={false} className="shadow-sm" title="📈 25-Year Savings Projection">
+          <Card bordered={false} className="shadow-sm" title="25-Year Savings Projection">
             <div className="flex justify-between items-center mb-2">
               <Text className="text-xs">Tariff escalation</Text>
               <div className="flex items-center gap-2">
@@ -686,8 +738,8 @@ export default function SolarDesigner() {
               ))}
             </Row>
 
-            <div className="mt-3 text-xs text-apple-gray text-center">
-              🌳 {state.treesEquivalent.toLocaleString()} trees equivalent over 25 years
+            <div className="mt-3 text-xs text-apple-gray text-center tabular-nums">
+              {state.treesEquivalent.toLocaleString()} trees equivalent over 25 years
             </div>
           </Card>
         </Col>
@@ -702,19 +754,92 @@ export default function SolarDesigner() {
     </div>
   );
 
+  // ─── Saving the proposal ───────────────────────────────────────────────────
+
+  const queryClient = useQueryClient();
+  const { share, shareModal } = useShareProposal(leadData);
+  const saved = useRef<{ id: string; content: string } | null>(null);
+  const [savedVersion, setSavedVersion] = useState<number | null>(null);
+
+  /** Returns the id of a saved proposal that matches the screen. Changed figures become a new version. */
+  const saveProposal = async (): Promise<string> => {
+    const totalCost = Math.round(state.systemCost);
+    const netCost = Math.round(state.netCost);
+    const proposal = {
+      systemSizeKw: Number(state.systemKw.toFixed(2)),
+      panelBrand: selectedPanel.brand,
+      panelModel: selectedPanel.model,
+      panelCount: state.panelCount,
+      panelWattage: selectedPanel.wattage,
+      isDCR: selectedPanel.isDCR,
+      inverterBrand: selectedInverter.brand,
+      inverterModel: selectedInverter.model,
+      inverterCapacity: selectedInverter.capacityKw,
+      totalCost,
+      subsidyAmount: totalCost - netCost,
+      subsidyScheme: state.subsidyScheme,
+      netCost,
+      annualGeneration: state.annualKwh,
+      co2Savings: state.co2Tonnes,
+      loanApplicable: state.loanEnabled,
+      loanAmount: state.loanEnabled ? state.loanAmount || state.netCost : null,
+      loanTenure: state.loanEnabled ? state.loanTenure : null,
+      emi: state.loanEnabled ? state.emi : null,
+    };
+    const content = JSON.stringify(proposal);
+    if (saved.current?.content === content) return saved.current.id;
+
+    const { data } = saved.current
+      ? await api.post(`/proposals/${saved.current.id}/revise`, proposal)
+      : await api.post('/proposals', { leadId, ...proposal });
+    saved.current = { id: data.data.id, content };
+    setSavedVersion(data.data.versionNumber);
+    return data.data.id;
+  };
+
+  const proposalAction = useMutation({
+    mutationFn: async (action: 'save' | 'link' | 'send' | 'accept') => {
+      const id = await saveProposal();
+      if (action === 'link') await share(id, { markSent: false });
+      if (action === 'send') await share(id, { markSent: true });
+      if (action === 'accept') await api.post(`/proposals/${id}/accept`);
+    },
+    onSuccess: (_, action) => {
+      ['lead', 'sales-leads', 'proposals'].forEach((key) => queryClient.invalidateQueries({ queryKey: [key] }));
+      if (action === 'save') message.success('Proposal saved');
+      if (action === 'accept') navigate(`/salesperson/leads/${leadId}?closeDeal=1`);
+    },
+    onError: (err: any) => message.error(err.response?.data?.error?.message || 'The proposal was not saved. Please try again.'),
+  });
+  const actionProps = (action: 'save' | 'link' | 'send' | 'accept') => ({
+    disabled: !leadId || (proposalAction.isPending && proposalAction.variables !== action),
+    loading: proposalAction.isPending && proposalAction.variables === action,
+    onClick: () => proposalAction.mutate(action),
+  });
+
   // ─── Step 4: Preview & Send ────────────────────────────────────────────────
 
   const Step4 = (
     <div className="space-y-4">
-      <Alert
-        message="Proposal Ready"
-        description={`${state.panelCount}-panel ${fmtKw(state.systemKw)} system for ${leadData?.name || 'Customer'} — generating preview...`}
-        type="success"
-        showIcon
-      />
+      {leadId ? (
+        <Alert
+          message={savedVersion ? `Saved as proposal v${savedVersion}` : 'Not saved yet'}
+          description={`${state.panelCount}-panel ${fmtKw(state.systemKw)} system for ${leadData?.name || 'Customer'}`}
+          type={savedVersion ? 'success' : 'info'}
+          showIcon
+        />
+      ) : (
+        <Alert
+          message="This design is not linked to a lead"
+          description="Open a lead and choose Create Proposal, so the proposal can be saved and sent."
+          type="warning"
+          showIcon
+          action={<Button onClick={() => navigate('/salesperson/leads')}>Go to Leads</Button>}
+        />
+      )}
 
       {/* Summary preview card */}
-      <Card bordered={false} className="shadow-sm bg-gradient-to-br from-slate-900 to-blue-950 text-white">
+      <Card bordered={false} className="!bg-[#1D1D1F] text-white">
         <div className="flex justify-between items-start">
           <div>
             <div className="text-apple-gray text-sm">Solar Installation Proposal</div>
@@ -745,8 +870,14 @@ export default function SolarDesigner() {
       {/* Action buttons */}
       <Row gutter={[12, 12]}>
         <Col xs={24} sm={6}>
-          <Button block size="large" icon={<SaveOutlined />} onClick={() => message.success('Draft saved!')}>
+          <Button block size="large" icon={<SaveOutlined />} {...actionProps('save')}>
             Save Draft
+          </Button>
+        </Col>
+        <Col xs={24} sm={6}>
+          <Button block size="large" icon={<FileTextOutlined />} type="default"
+            onClick={handleGenerateSLD}>
+            View SLD
           </Button>
         </Col>
         <Col xs={24} sm={6}>
@@ -756,48 +887,19 @@ export default function SolarDesigner() {
           </Button>
         </Col>
         <Col xs={24} sm={6}>
-          <Button block size="large" icon={<LinkOutlined />} type="default"
-            onClick={async () => {
-              try {
-                // This would use the actual proposal ID from saved proposal
-                const proposalId = 'temp-proposal-id'; // Replace with actual saved proposal ID
-                const response = await api.post(`/proposals/${proposalId}/generate-link`);
-                const link = response.data.data.publicUrl;
-                
-                // Copy to clipboard
-                navigator.clipboard.writeText(link);
-                message.success('Link copied to clipboard!');
-                
-                // Show modal with link
-                Modal.info({
-                  title: 'Shareable Proposal Link',
-                  content: (
-                    <div>
-                      <p>Share this link with your customer:</p>
-                      <Input value={link} readOnly />
-                      <p className="text-xs text-gray-500 mt-2">
-                        Link expires in 30 days. Customer can view proposal and chat with AI assistant.
-                      </p>
-                    </div>
-                  ),
-                });
-              } catch (error) {
-                message.error('Failed to generate link. Please save the proposal first.');
-              }
-            }}>
+          <Button block size="large" icon={<LinkOutlined />} type="default" {...actionProps('link')}>
             Generate Link
           </Button>
         </Col>
         <Col xs={24} sm={6}>
-          <Button block size="large" icon={<SendOutlined />} type="primary"
-            onClick={() => setSendModalOpen(true)}>
+          <Button block size="large" icon={<SendOutlined />} type="primary" {...actionProps('send')}>
             Send to Customer
           </Button>
         </Col>
       </Row>
 
-      <Button icon={<CheckCircleOutlined />} type="primary" className="!bg-emerald-600 !border-emerald-600 !w-full" size="large"
-        onClick={() => message.success('Proposal accepted! Moving to deal-close flow.')}>
+      <Button icon={<CheckCircleOutlined />} type="primary" className={`!w-full ${leadId ? '!bg-emerald-600 !border-emerald-600' : ''}`} size="large"
+        {...actionProps('accept')}>
         Mark as Accepted
       </Button>
 
@@ -827,7 +929,7 @@ export default function SolarDesigner() {
             Solar Proposal Designer
           </Title>
           <Text type="secondary">
-            {leadData?.name ? `For: ${leadData.name} · ${address}` : 'Loading lead details...'}
+            {leadData?.name ? `For: ${leadData.name} · ${address}` : leadId ? 'Loading lead details...' : 'Not linked to a lead'}
           </Text>
         </div>
         <div className="flex gap-2">
@@ -841,14 +943,17 @@ export default function SolarDesigner() {
 
       {steps[step].content}
 
-      {/* Send Modal */}
-      <Modal title="Send Proposal" open={sendModalOpen} onCancel={() => setSendModalOpen(false)} onOk={() => {
-        message.success('Proposal sent successfully!');
-        setSendModalOpen(false);
-      }}>
-        <p>This will send an email with the proposal PDF attached to <strong>{leadData?.email || 'the customer'}</strong>.</p>
-        <p>Do you want to proceed?</p>
-      </Modal>
+      {shareModal}
+
+      {/* SLD Viewer Modal */}
+      {sldConfig && (
+        <SLDViewer
+          visible={sldModalOpen}
+          onClose={() => setSldModalOpen(false)}
+          config={sldConfig}
+          projectName={`${leadData?.name || 'Customer'} - ${address || 'Solar Project'}`}
+        />
+      )}
 
       {/* Location Modal Popup */}
       <Modal

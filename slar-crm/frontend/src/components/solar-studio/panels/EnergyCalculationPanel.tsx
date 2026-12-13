@@ -3,7 +3,7 @@
 // =============================================================================
 
 import { Info } from 'lucide-react';
-import { useDesignStore } from '../store/designStore';
+import { useDesignStore, MODULE_DATABASE, INVERTER_DATABASE } from '../store/designStore';
 
 export default function EnergyCalculationPanel() {
   const store = useDesignStore();
@@ -15,24 +15,58 @@ export default function EnergyCalculationPanel() {
   const optimizerCount = 0; // TODO: Add optimizer tracking
 
   const handleCalculate = async () => {
-    // TODO: Implement full energy calculation
-    // For now, show placeholder
-    const systemKWp = moduleCount * 0.44; // Assuming 440W modules
-    const annualGenMWh = systemKWp * 1.35; // Rough estimate
-    const specGen = 1350;
-    const pr = 0.82;
-    const energyOffset = 85;
-
-    store.setEnergyResults({
-      calculated: true,
-      lastCalculatedAt: new Date(),
-      annualGenerationMWh: annualGenMWh,
-      specGenKwhPerKwp: specGen,
-      performanceRatio: pr,
-      energyOffsetPct: energyOffset,
-      systemKWp: systemKWp,
-      monthlyBreakdown: Array(12).fill(annualGenMWh * 1000 / 12),
+    if (moduleCount === 0) return;
+    
+    let totalWattage = 0;
+    let mainPanelSpec = MODULE_DATABASE.find(m => m.id === store.projectConfig?.defaultModuleId) || MODULE_DATABASE[0]; // fallback
+    
+    subArrays.forEach(sa => {
+       const spec = MODULE_DATABASE.find(m => m.id === sa.moduleSpecId);
+       if (spec) {
+         mainPanelSpec = spec;
+         totalWattage += sa.modules.length * spec.wattage;
+       }
     });
+    
+    const systemKWp = totalWattage / 1000;
+    const mainInverterSpec = inverters.length > 0 
+      ? INVERTER_DATABASE.find(i => i.id === inverters[0].inverterSpecId) 
+      : null;
+
+    try {
+      const response = await fetch((import.meta.env.VITE_API_URL || 'http://localhost:4000/api') + '/solar-engine/calculate', {
+        method: 'POST',
+        headers: { 
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${localStorage.getItem('token') || ''}`
+        },
+        body: JSON.stringify({
+          systemKw: systemKWp,
+          tariffPerUnit: 8.0, // default assumption
+          panelSpec: mainPanelSpec,
+          inverterSpec: mainInverterSpec,
+        })
+      });
+      
+      const res = await response.json();
+      if (res.success && res.data && res.data.generation) {
+        const gen = res.data.generation;
+        store.setEnergyResults({
+          calculated: true,
+          lastCalculatedAt: new Date(),
+          annualGenerationMWh: gen.annualKwh / 1000,
+          specGenKwhPerKwp: gen.specGen,
+          performanceRatio: gen.performanceRatio,
+          energyOffsetPct: 85, // Stub until load profiles are added
+          systemKWp: systemKWp,
+          monthlyBreakdown: gen.monthlyBreakdown.map((m: any) => m.kwh / 1000),
+        });
+      } else {
+        console.error('Backend calculation error:', res.error);
+      }
+    } catch (err) {
+      console.error('Failed to fetch energy calculation', err);
+    }
   };
 
   const getTimeSinceCalculation = () => {
@@ -186,6 +220,46 @@ export default function EnergyCalculationPanel() {
         }}
       >
         {energyResults.calculated ? 'Recalculate Generation' : 'Calculate Generation'}
+      </button>
+
+      {/* PVsyst Export Button */}
+      <button
+        onClick={() => {
+          const csv = store.exportPVsystLayout();
+          const blob = new Blob([csv], { type: 'text/csv' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = 'pvsyst_layout.csv';
+          a.click();
+          URL.revokeObjectURL(url);
+        }}
+        disabled={moduleCount === 0}
+        style={{
+          width: '100%',
+          padding: '10px 16px',
+          background: 'transparent',
+          border: '1px solid #10b981',
+          borderRadius: 6,
+          color: moduleCount === 0 ? '#64748b' : '#10b981',
+          fontSize: 13,
+          fontWeight: 500,
+          cursor: moduleCount === 0 ? 'not-allowed' : 'pointer',
+          transition: 'all 0.2s',
+          marginTop: 8,
+        }}
+        onMouseEnter={(e) => {
+          if (moduleCount > 0) {
+            e.currentTarget.style.background = '#10b981';
+            e.currentTarget.style.color = 'white';
+          }
+        }}
+        onMouseLeave={(e) => {
+          e.currentTarget.style.background = 'transparent';
+          e.currentTarget.style.color = moduleCount === 0 ? '#64748b' : '#10b981';
+        }}
+      >
+        Export PVsyst CSV
       </button>
 
       {/* Last Updated */}

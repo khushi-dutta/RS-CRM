@@ -81,25 +81,25 @@ function PanelsTab() {
       </div>
 
       <Table dataSource={panels} columns={columns as any} rowKey={(r: any) => `${r.brand}-${r.model}`}
-        loading={isLoading} size="small" pagination={{ pageSize: 15 }} scroll={{ x: 900 }} />
+        loading={isLoading} size="small" pagination={{ pageSize: 15 }} scroll={{ x: 'max-content' }} />
 
       <Modal open={modalOpen} onCancel={() => setModalOpen(false)} title={editing ? 'Edit Panel' : 'Add Panel'}
         onOk={() => form.submit()} okText="Save" width={640}>
         <Form form={form} layout="vertical" onFinish={v => saveMutation.mutate(v)}>
           <Row gutter={12}>
-            <Col span={12}><Form.Item name="brand" label="Brand" rules={[{ required: true }]}><Input /></Form.Item></Col>
-            <Col span={12}><Form.Item name="model" label="Model" rules={[{ required: true }]}><Input /></Form.Item></Col>
-            <Col span={8}><Form.Item name="wattage" label="Wattage (W)" rules={[{ required: true }]}><InputNumber className="w-full" /></Form.Item></Col>
-            <Col span={8}><Form.Item name="voc" label="Voc (V)"><InputNumber className="w-full" step={0.1} /></Form.Item></Col>
-            <Col span={8}><Form.Item name="vmpp" label="Vmpp (V)"><InputNumber className="w-full" step={0.1} /></Form.Item></Col>
-            <Col span={8}><Form.Item name="isc" label="Isc (A)"><InputNumber className="w-full" step={0.01} /></Form.Item></Col>
-            <Col span={8}><Form.Item name="impp" label="Impp (A)"><InputNumber className="w-full" step={0.01} /></Form.Item></Col>
-            <Col span={8}><Form.Item name="efficiency" label="Efficiency (e.g. 0.215)"><InputNumber className="w-full" step={0.001} /></Form.Item></Col>
-            <Col span={8}><Form.Item name="length_mm" label="Length (mm)"><InputNumber className="w-full" /></Form.Item></Col>
-            <Col span={8}><Form.Item name="width_mm" label="Width (mm)"><InputNumber className="w-full" /></Form.Item></Col>
-            <Col span={8}><Form.Item name="tempCoeffVoc" label="TempCoeff Voc"><InputNumber className="w-full" step={0.0001} /></Form.Item></Col>
-            <Col span={8}><Form.Item name="isDCR" label="DCR Compliant" valuePropName="checked"><Switch /></Form.Item></Col>
-            <Col span={8}><Form.Item name="warranty_years" label="Warranty (years)"><InputNumber className="w-full" /></Form.Item></Col>
+            <Col xs={24} sm={12}><Form.Item name="brand" label="Brand" rules={[{ required: true }]}><Input /></Form.Item></Col>
+            <Col xs={24} sm={12}><Form.Item name="model" label="Model" rules={[{ required: true }]}><Input /></Form.Item></Col>
+            <Col xs={24} sm={8}><Form.Item name="wattage" label="Wattage (W)" rules={[{ required: true }]}><InputNumber className="w-full" /></Form.Item></Col>
+            <Col xs={12} sm={8}><Form.Item name="voc" label="Voc (V)"><InputNumber className="w-full" step={0.1} /></Form.Item></Col>
+            <Col xs={12} sm={8}><Form.Item name="vmpp" label="Vmpp (V)"><InputNumber className="w-full" step={0.1} /></Form.Item></Col>
+            <Col xs={12} sm={8}><Form.Item name="isc" label="Isc (A)"><InputNumber className="w-full" step={0.01} /></Form.Item></Col>
+            <Col xs={12} sm={8}><Form.Item name="impp" label="Impp (A)"><InputNumber className="w-full" step={0.01} /></Form.Item></Col>
+            <Col xs={24} sm={8}><Form.Item name="efficiency" label="Efficiency (e.g. 0.215)"><InputNumber className="w-full" step={0.001} /></Form.Item></Col>
+            <Col xs={12} sm={8}><Form.Item name="length_mm" label="Length (mm)"><InputNumber className="w-full" /></Form.Item></Col>
+            <Col xs={12} sm={8}><Form.Item name="width_mm" label="Width (mm)"><InputNumber className="w-full" /></Form.Item></Col>
+            <Col xs={24} sm={8}><Form.Item name="tempCoeffVoc" label="TempCoeff Voc"><InputNumber className="w-full" step={0.0001} /></Form.Item></Col>
+            <Col xs={12} sm={8}><Form.Item name="isDCR" label="DCR Compliant" valuePropName="checked"><Switch /></Form.Item></Col>
+            <Col xs={12} sm={8}><Form.Item name="warranty_years" label="Warranty (years)"><InputNumber className="w-full" /></Form.Item></Col>
           </Row>
         </Form>
       </Modal>
@@ -143,18 +143,18 @@ function InvertersTab() {
       <div className="flex justify-end mb-4">
         <Button type="primary" icon={<PlusOutlined />} onClick={() => { form.resetFields(); setModalOpen(true); }}>Add Inverter</Button>
       </div>
-      <Table dataSource={inverters} columns={columns as any} rowKey={(r: any) => `${r.brand}-${r.model}`} loading={isLoading} size="small" />
+      <Table dataSource={inverters} columns={columns as any} rowKey={(r: any) => `${r.brand}-${r.model}`} loading={isLoading} size="small" scroll={{ x: 'max-content' }} />
       <Modal open={modalOpen} onCancel={() => setModalOpen(false)} title="Add / Edit Inverter" onOk={() => form.submit()}>
         <Form form={form} layout="vertical" onFinish={v => saveMutation.mutate(v)}>
           <Row gutter={12}>
-            <Col span={12}><Form.Item name="brand" label="Brand" rules={[{ required: true }]}><Input /></Form.Item></Col>
-            <Col span={12}><Form.Item name="model" label="Model" rules={[{ required: true }]}><Input /></Form.Item></Col>
-            <Col span={8}><Form.Item name="capacityKw" label="Capacity (kW)"><InputNumber className="w-full" /></Form.Item></Col>
-            <Col span={8}><Form.Item name="maxInputVoltage" label="Max Input V"><InputNumber className="w-full" /></Form.Item></Col>
-            <Col span={8}><Form.Item name="mpptCount" label="MPPT Count"><InputNumber className="w-full" min={1} max={6} /></Form.Item></Col>
-            <Col span={8}><Form.Item name="efficiency" label="Efficiency (e.g. 0.980)"><InputNumber className="w-full" step={0.001} /></Form.Item></Col>
-            <Col span={8}><Form.Item name="phase" label="Phase"><Select><Option value="Single">Single Phase</Option><Option value="Three">Three Phase</Option></Select></Form.Item></Col>
-            <Col span={8}><Form.Item name="warranty_years" label="Warranty (years)"><InputNumber className="w-full" /></Form.Item></Col>
+            <Col xs={24} sm={12}><Form.Item name="brand" label="Brand" rules={[{ required: true }]}><Input /></Form.Item></Col>
+            <Col xs={24} sm={12}><Form.Item name="model" label="Model" rules={[{ required: true }]}><Input /></Form.Item></Col>
+            <Col xs={12} sm={8}><Form.Item name="capacityKw" label="Capacity (kW)"><InputNumber className="w-full" /></Form.Item></Col>
+            <Col xs={12} sm={8}><Form.Item name="maxInputVoltage" label="Max Input V"><InputNumber className="w-full" /></Form.Item></Col>
+            <Col xs={12} sm={8}><Form.Item name="mpptCount" label="MPPT Count"><InputNumber className="w-full" min={1} max={6} /></Form.Item></Col>
+            <Col xs={12} sm={8}><Form.Item name="efficiency" label="Efficiency (e.g. 0.980)"><InputNumber className="w-full" step={0.001} /></Form.Item></Col>
+            <Col xs={12} sm={8}><Form.Item name="phase" label="Phase"><Select><Option value="Single">Single Phase</Option><Option value="Three">Three Phase</Option></Select></Form.Item></Col>
+            <Col xs={12} sm={8}><Form.Item name="warranty_years" label="Warranty (years)"><InputNumber className="w-full" /></Form.Item></Col>
           </Row>
         </Form>
       </Modal>
@@ -184,15 +184,15 @@ function PricingTab() {
       <Alert message="These are default rates used when creating new proposals. Salesperson can override per-proposal." type="info" showIcon className="mb-4" />
       <Form form={form} layout="vertical" onFinish={v => saveMutation.mutate(v)} initialValues={data}>
         <Row gutter={[16, 4]}>
-          <Col span={8}><Form.Item name="panelRatePerW" label="Panel Rate (₹/W)"><InputNumber className="w-full" min={0} step={0.5} /></Form.Item></Col>
-          <Col span={8}><Form.Item name="inverterRatePerKw" label="Inverter Rate (₹/kW)"><InputNumber className="w-full" min={0} step={500} /></Form.Item></Col>
-          <Col span={8}><Form.Item name="mountingRatePerKw" label="Mounting Rate (₹/kW)"><InputNumber className="w-full" min={0} step={500} /></Form.Item></Col>
-          <Col span={8}><Form.Item name="cablesRatePerKw" label="Cables Rate (₹/kW)"><InputNumber className="w-full" min={0} step={250} /></Form.Item></Col>
-          <Col span={8}><Form.Item name="installRatePerKw" label="Install Rate (₹/kW)"><InputNumber className="w-full" min={0} step={250} /></Form.Item></Col>
-          <Divider className="col-span-3 !my-2" />
-          <Col span={8}><Form.Item name="gstPanelPct" label="GST on Panels (%)"><InputNumber className="w-full" min={0} max={30} /></Form.Item></Col>
-          <Col span={8}><Form.Item name="gstInverterPct" label="GST on Inverter (%)"><InputNumber className="w-full" min={0} max={30} /></Form.Item></Col>
-          <Col span={8}><Form.Item name="gstInstallPct" label="GST on Install (%)"><InputNumber className="w-full" min={0} max={30} /></Form.Item></Col>
+          <Col xs={24} sm={12} md={8}><Form.Item name="panelRatePerW" label="Panel Rate (₹/W)"><InputNumber className="w-full" min={0} step={0.5} /></Form.Item></Col>
+          <Col xs={24} sm={12} md={8}><Form.Item name="inverterRatePerKw" label="Inverter Rate (₹/kW)"><InputNumber className="w-full" min={0} step={500} /></Form.Item></Col>
+          <Col xs={24} sm={12} md={8}><Form.Item name="mountingRatePerKw" label="Mounting Rate (₹/kW)"><InputNumber className="w-full" min={0} step={500} /></Form.Item></Col>
+          <Col xs={24} sm={12} md={8}><Form.Item name="cablesRatePerKw" label="Cables Rate (₹/kW)"><InputNumber className="w-full" min={0} step={250} /></Form.Item></Col>
+          <Col xs={24} sm={12} md={8}><Form.Item name="installRatePerKw" label="Install Rate (₹/kW)"><InputNumber className="w-full" min={0} step={250} /></Form.Item></Col>
+          <Col span={24}><Divider className="!my-2" /></Col>
+          <Col xs={24} sm={8}><Form.Item name="gstPanelPct" label="GST on Panels (%)"><InputNumber className="w-full" min={0} max={30} /></Form.Item></Col>
+          <Col xs={24} sm={8}><Form.Item name="gstInverterPct" label="GST on Inverter (%)"><InputNumber className="w-full" min={0} max={30} /></Form.Item></Col>
+          <Col xs={24} sm={8}><Form.Item name="gstInstallPct" label="GST on Install (%)"><InputNumber className="w-full" min={0} max={30} /></Form.Item></Col>
         </Row>
         <Button type="primary" icon={<SaveOutlined />} htmlType="submit" loading={saveMutation.isPending}>
           Save Pricing Defaults
@@ -300,8 +300,8 @@ function TemplateTab() {
         });
       }}>
         <Row gutter={[16, 4]}>
-          <Col span={12}><Form.Item name="companyName" label="Company Name"><Input /></Form.Item></Col>
-          <Col span={12}><Form.Item name="tagline" label="Company Tagline"><Input /></Form.Item></Col>
+          <Col xs={24} sm={12}><Form.Item name="companyName" label="Company Name"><Input /></Form.Item></Col>
+          <Col xs={24} sm={12}><Form.Item name="tagline" label="Company Tagline"><Input /></Form.Item></Col>
           <Col span={24}>
             <div className="mb-2">
               <Text strong>Company Logo</Text>
@@ -318,7 +318,7 @@ function TemplateTab() {
         <Divider>Payment Milestones (%)</Divider>
         <Row gutter={12}>
           {['Booking', 'Material Delivery', 'Installation Start', 'Commissioning'].map((label, i) => (
-            <Col key={i} span={6}>
+            <Col key={i} xs={12} sm={6}>
               <Form.Item name={`milestone${i}`} label={label}
                 rules={[{ type: 'number', min: 0, max: 100, message: '0–100' }]}>
                 <InputNumber className="w-full" min={0} max={100} addonAfter="%" />
@@ -348,8 +348,8 @@ function AnalyticsCard() {
   if (!data) return null;
 
   return (
-    <Card bordered={false} className="mb-4 bg-gradient-to-r from-blue-50 to-indigo-50" title={<><CalculatorOutlined className="mr-2 text-blue-600" />Proposal Analytics</>}>
-      <Row gutter={[16, 16]}>
+    <Card title="Proposal Analytics" className="mb-4">
+      <Row gutter={[16, 16]} className="tabular-nums">
         <Col xs={12} sm={8} md={4}><Statistic title="Total Proposals" value={data.total} /></Col>
         <Col xs={12} sm={8} md={4}><Statistic title="This Month" value={data.thisMonth} /></Col>
         <Col xs={12} sm={8} md={4}><Statistic title="Conversion Rate" value={data.conversionRate} suffix="%" /></Col>

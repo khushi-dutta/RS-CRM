@@ -1,3 +1,5 @@
+import { HttpError, findProposalForUser } from '../utils/access';
+import { ensurePublicLink } from '../services/proposal-link.service';
 import { Request, Response, NextFunction } from 'express';
 import { 
   handleChatbotMessage, 
@@ -116,33 +118,12 @@ export async function generatePublicLink(
   next: NextFunction
 ) {
   try {
-    const { id } = req.params;
-    const { expiryDays = 30 } = req.body;
-
-    // Generate unique token
-    const token = generateToken();
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + expiryDays);
-
-    // Update proposal
-    const proposal = await prisma.solarProposal.update({
-      where: { id },
-      data: {
-        publicToken: token,
-        publicTokenExpiresAt: expiresAt,
-      },
-    });
-
-    const publicUrl = `${process.env.FRONTEND_URL}/proposal/view/${token}`;
-
-    res.json({
-      success: true,
-      data: {
-        publicUrl,
-        token,
-        expiresAt,
-      },
-    });
+    const days = Number(req.body.expiryDays ?? 30);
+    if (!Number.isInteger(days) || days < 1 || days > 365) {
+      throw new HttpError(400, 'VALIDATION_ERROR', 'expiryDays must be between 1 and 365');
+    }
+    const proposal = await findProposalForUser((req as any).user, req.params.id);
+    res.json({ success: true, data: await ensurePublicLink(proposal, days) });
   } catch (error) {
     next(error);
   }
@@ -227,7 +208,7 @@ export async function getChatbotAnalytics(
   next: NextFunction
 ) {
   try {
-    const { proposalId } = req.params;
+    const { id: proposalId } = await findProposalForUser((req as any).user, req.params.id);
 
     const conversations = await prisma.chatbotConversation.findMany({
       where: { proposalId },
@@ -253,11 +234,3 @@ export async function getChatbotAnalytics(
   }
 }
 
-// ─── Helper Functions ────────────────────────────────────────────────────────
-
-function generateToken(): string {
-  // Security: Use cryptographically secure random token generation
-  return crypto.randomBytes(32).toString('base64url');
-}
-
-import crypto from 'crypto';

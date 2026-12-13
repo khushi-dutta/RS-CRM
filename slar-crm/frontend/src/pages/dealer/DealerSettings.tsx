@@ -1,15 +1,23 @@
-import React, { useState } from 'react';
-import { Card, Form, Input, Button, message, Skeleton } from 'antd';
+import React from 'react';
+import { Form, Input, message, Skeleton } from 'antd';
 import { useMutation } from '@tanstack/react-query';
 import axios from 'axios';
 import { useAuthStore } from '../../store/authStore';
 import { useDealer } from '../../context/DealerContext';
 import { Building2, Mail, Phone, FileText } from 'lucide-react';
+import { Card } from '../../components/ui/Card';
+import { Button } from '../../components/ui/Button';
+import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
 export const DealerSettings: React.FC = () => {
   const [form] = Form.useForm();
   const { accessToken } = useAuthStore();
   const { settings, loading, refreshSettings } = useDealer();
+
+  usePageHeader({
+    breadcrumbs: ['Dealer Portal', 'Company Profile'],
+    title: 'My Company',
+  });
 
   React.useEffect(() => {
     if (settings) {
@@ -25,7 +33,7 @@ export const DealerSettings: React.FC = () => {
   const updateMutation = useMutation({
     mutationFn: async (values: any) => {
       await axios.put(`${import.meta.env.VITE_API_URL || 'http://localhost:4000/api'}/dealer/settings`, values, {
-        headers: { Authorization: `Bearer ${accessToken}` }
+        headers: { Authorization: `Bearer ${accessToken}` },
       });
     },
     onSuccess: () => {
@@ -34,40 +42,46 @@ export const DealerSettings: React.FC = () => {
     },
     onError: (err: any) => {
       message.error(err.response?.data?.error || 'Failed to update settings');
-    }
+    },
   });
 
   if (loading) return <Skeleton active />;
 
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className="max-w-2xl space-y-5">
       <div>
-        <h1 className="text-2xl font-bold m-0">My Company</h1>
-        <p className="text-apple-textMuted">Manage your business profile and contact details.</p>
+        <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] m-0">
+          My Company
+        </h1>
+        <p className="text-[13.5px] text-[#6E6E73] mt-0.5 mb-0">
+          Manage your dealership profile, billing contact, and tax registration
+        </p>
       </div>
 
-      <Card className="shadow-sm">
-        <Form layout="vertical" form={form} onFinish={updateMutation.mutate}>
-          <Form.Item label="Company / Entity Name" name="companyName" rules={[{ required: true }]}>
-            <Input prefix={<Building2 size={16} className="text-apple-gray mr-2" />} size="large" />
+      <Card>
+        <Form layout="vertical" form={form} requiredMark={false} onFinish={updateMutation.mutate}>
+          <Form.Item label="Company / Entity Name" name="companyName" rules={[{ required: true, message: 'Company name is required' }]}>
+            <Input prefix={<Building2 size={15} strokeWidth={1.5} className="text-[#86868B] mr-1" />} />
           </Form.Item>
-          
-          <div className="grid grid-cols-2 gap-4">
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4">
             <Form.Item label="Contact Email" name="contactEmail">
-              <Input prefix={<Mail size={16} className="text-apple-gray mr-2" />} size="large" />
+              <Input prefix={<Mail size={15} strokeWidth={1.5} className="text-[#86868B] mr-1" />} />
             </Form.Item>
             <Form.Item label="Contact Phone" name="contactPhone">
-              <Input prefix={<Phone size={16} className="text-apple-gray mr-2" />} size="large" />
+              <Input prefix={<Phone size={15} strokeWidth={1.5} className="text-[#86868B] mr-1" />} className="tabular-nums" />
             </Form.Item>
           </div>
 
-          <Form.Item label="GST/Tax Registration Number" name="gstNumber">
-            <Input prefix={<FileText size={16} className="text-apple-gray mr-2" />} size="large" />
+          <Form.Item label="GST / Tax Registration Number" name="gstNumber">
+            <Input prefix={<FileText size={15} strokeWidth={1.5} className="text-[#86868B] mr-1" />} className="font-mono tabular-nums" />
           </Form.Item>
 
-          <Button type="primary" htmlType="submit" size="large" loading={updateMutation.isPending}>
-            Save Changes
-          </Button>
+          <div className="flex justify-end pt-3 border-t border-[rgba(0,0,0,0.07)]">
+            <Button variant="primary" type="submit" loading={updateMutation.isPending}>
+              Save Changes
+            </Button>
+          </div>
         </Form>
       </Card>
     </div>

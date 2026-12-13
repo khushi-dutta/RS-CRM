@@ -1,23 +1,23 @@
 ﻿import { useState } from 'react';
-import { Table, Tag, Button, Input, Typography, Space, DatePicker, Select, message } from 'antd';
-import { PhoneOutlined, EnvironmentOutlined, MailOutlined, CalendarOutlined, PlusOutlined, UploadOutlined, DownloadOutlined, FileTextOutlined, FileDoneOutlined } from '@ant-design/icons';
+import { DatePicker } from 'antd';
+import { useQuery } from '@tanstack/react-query';
+import { Phone, MapPin, Mail, FileText, Sun, ArrowUpRight } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import type { ColumnsType } from 'antd/es/table';
+import { ScheduleVisitModal } from '../../components/ScheduleVisitModal';
+import { api } from '../../lib/api';
+import { DataTable } from '../../components/ui/DataTable';
+import { Button } from '../../components/ui/Button';
+import { StatusBadge } from '../../components/ui/Badge';
+import { SlideOverDrawer } from '../../components/ui/SlideOverDrawer';
+import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
-const { Title } = Typography;
-const { Search } = Input;
 const { RangePicker } = DatePicker;
-
-const STATUS_COLORS: Record<string, string> = {
-  ACTIVE: 'green',
-  INACTIVE: 'red',
-  PENDING: 'orange',
-};
 
 const STATUS_LABELS: Record<string, string> = {
   ACTIVE: 'Active',
-  INACTIVE: 'Inactive',
-  PENDING: 'Pending',
+  INSTALLATION_DONE: 'Installed',
+  COMPLETED: 'Completed',
 };
 
 interface Customer {
@@ -32,52 +32,32 @@ interface Customer {
   createdAt?: string;
 }
 
-const DEMO_CUSTOMERS: Customer[] = [
-  {
-    id: "cus_1",
-    customerCode: "CUS-001",
-    name: "John Doe",
-    phone: "+1 555-0100",
-    email: "john.doe@example.com",
-    city: "New York",
-    address: "123 Solar Way",
-    status: "ACTIVE",
-    createdAt: "2026-03-15T10:00:00Z"
-  },
-  {
-    id: "cus_2",
-    customerCode: "CUS-002",
-    name: "Jane Smith",
-    phone: "+1 555-0101",
-    email: "jane.smith@example.com",
-    city: "Los Angeles",
-    address: "456 Panel Ave",
-    status: "PENDING",
-    createdAt: "2026-04-10T14:30:00Z"
-  },
-  {
-    id: "cus_3",
-    customerCode: "CUS-003",
-    name: "Acme Corp",
-    phone: "+1 555-0102",
-    email: "contact@acmecorp.com",
-    city: "Chicago",
-    address: "789 Enterprise Blvd",
-    status: "ACTIVE",
-    createdAt: "2026-01-20T09:15:00Z"
-  }
-];
-
 export default function CustomerBoard() {
   const navigate = useNavigate();
   const [searchTerm, setSearchTerm] = useState('');
-  const [status, setStatus] = useState<string>();
+  const [status, setStatus] = useState<string>('ALL');
+  const [dateRange, setDateRange] = useState<any>(null);
+  const [visitCustomer, setVisitCustomer] = useState<Customer | null>(null);
+  const [drawerCustomer, setDrawerCustomer] = useState<Customer | null>(null);
 
-  const filteredCustomers = DEMO_CUSTOMERS.filter((c: Customer) =>
-    (c.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    c.phone.includes(searchTerm) ||
-    c.customerCode.toLowerCase().includes(searchTerm.toLowerCase())) &&
-    (!status || c.status === status)
+  usePageHeader({
+    breadcrumbs: ['Sales', 'Customers'],
+    title: 'Customers',
+  });
+
+  const { data: customers, isLoading, isError } = useQuery({
+    queryKey: ['my-customers'],
+    queryFn: async () => (await api.get('/customers')).data.data as Customer[],
+  });
+
+  const filteredCustomers = (customers || []).filter(
+    (c: Customer) =>
+      (!dateRange ||
+        (dateRange[0].startOf('day').isBefore(c.createdAt) && dateRange[1].endOf('day').isAfter(c.createdAt))) &&
+      (c.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        c.phone.includes(searchTerm) ||
+        c.customerCode.toLowerCase().includes(searchTerm.toLowerCase())) &&
+      (status === 'ALL' || c.status === status)
   );
 
   const columns: ColumnsType<Customer> = [
@@ -87,10 +67,17 @@ export default function CustomerBoard() {
       key: 'name',
       render: (name: string, record: Customer) => (
         <div>
-          <div className="font-medium text-blue-600 cursor-pointer hover:underline" onClick={() => navigate('/customer/' + record.id)}>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              navigate('/customer/' + record.id);
+            }}
+            className="bg-transparent border-0 p-0 font-medium text-[#0071E3] hover:underline cursor-pointer text-left"
+          >
             {name}
-          </div>
-          <div className="text-xs text-gray-500 font-mono mt-1">{record.customerCode}</div>
+          </button>
+          <div className="text-[11.5px] text-[#6E6E73] font-mono tabular-nums">{record.customerCode}</div>
         </div>
       ),
     },
@@ -98,20 +85,14 @@ export default function CustomerBoard() {
       title: 'Contact',
       key: 'contact',
       render: (_, record: Customer) => (
-        <div className="flex flex-col gap-2 p-1 -ml-1">
-          <a
-            href={`tel:${record.phone}`}
-            className="flex items-center gap-2 text-sm text-blue-600 hover:text-blue-800 w-fit"
-          >
-            <PhoneOutlined className="text-gray-400" />
+        <div className="flex flex-col gap-0.5 text-[12.5px]" onClick={(e) => e.stopPropagation()}>
+          <a href={`tel:${record.phone}`} className="inline-flex items-center gap-1.5 text-[#1D1D1F] dark:text-[#F5F5F7] hover:text-[#0071E3] tabular-nums w-fit">
+            <Phone size={12} strokeWidth={1.5} className="text-[#86868B]" />
             {record.phone}
           </a>
           {record.email && (
-            <a
-              href={`mailto:${record.email}`}
-              className="flex items-center gap-2 text-xs text-blue-600 hover:text-blue-800 w-fit mt-1"
-            >
-              <MailOutlined className="text-gray-400" />
+            <a href={`mailto:${record.email}`} className="inline-flex items-center gap-1.5 text-[#6E6E73] hover:text-[#0071E3] w-fit">
+              <Mail size={12} strokeWidth={1.5} className="text-[#86868B]" />
               {record.email}
             </a>
           )}
@@ -122,10 +103,7 @@ export default function CustomerBoard() {
       title: 'Address',
       key: 'address',
       render: (_, record: Customer) => (
-        <div className="flex items-start gap-1 text-sm text-gray-600">
-          <EnvironmentOutlined className="text-gray-400 mt-1" />
-          <span className="line-clamp-2">{record.address || record.city || '-'}</span>
-        </div>
+        <span className="text-[#6E6E73] line-clamp-1">{record.address || record.city || '—'}</span>
       ),
     },
     {
@@ -133,86 +111,112 @@ export default function CustomerBoard() {
       dataIndex: 'createdAt',
       key: 'createdAt',
       render: (date?: string) => (
-        <div className="flex items-center gap-1 text-sm text-gray-600">
-          <CalendarOutlined className="text-gray-400" />
-          {date ? new Date(date).toLocaleDateString() : '-'}
-        </div>
-      )
+        <span className="tabular-nums text-[#6E6E73]">
+          {date ? new Date(date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'}
+        </span>
+      ),
     },
     {
       title: 'Status',
       dataIndex: 'status',
       key: 'status',
-      filters: [
-        { text: 'Active', value: 'ACTIVE' },
-        { text: 'Pending', value: 'PENDING' },
-        { text: 'Inactive', value: 'INACTIVE' },
-      ],
-      onFilter: (value, record) => record.status === value,
-      render: (status: string) => (
-        <Tag color={STATUS_COLORS[status] || 'default'}>
-          {STATUS_LABELS[status] || status}
-        </Tag>
-      ),
+      render: (s: string) => <StatusBadge status={s} label={STATUS_LABELS[s] || s} />,
     },
     {
       title: 'Actions',
       key: 'actions',
+      align: 'right',
       render: (_, record: Customer) => (
-        <Space size="small">
-          <Button type="text" size="small" icon={<FileTextOutlined />} className="text-blue-600" title="View Details" onClick={() => navigate('/customer/' + record.id)} />
-          <Button type="text" size="small" icon={<FileDoneOutlined />} className="text-purple-600" title="Solar Studio" onClick={() => navigate('/studio')} />
-          <Button type="text" size="small" icon={<EnvironmentOutlined />} className="text-orange-600" title="Schedule Visit" onClick={() => message.info('Scheduling visit for ' + record.name)} />
-        </Space>
+        <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+          <Button variant="ghost" size="icon" tooltip="Customer Record" icon={<FileText size={14} strokeWidth={1.5} />} onClick={() => navigate('/customer/' + record.id)} />
+          <Button variant="ghost" size="icon" tooltip="Solar Studio" icon={<Sun size={14} strokeWidth={1.5} />} onClick={() => navigate('/studio')} />
+          <Button variant="ghost" size="icon" tooltip="Schedule Visit" icon={<MapPin size={14} strokeWidth={1.5} />} onClick={() => setVisitCustomer(record)} />
+        </div>
       ),
     },
   ];
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-        <Title level={4} className="!mb-0">My Customers</Title>
-        
-        <div className="flex flex-wrap gap-2">
-          <Button type="primary" icon={<PlusOutlined />} onClick={() => message.info('Add Customer logic here')}>
-            Add Customer
-          </Button>
-          <Button icon={<UploadOutlined />} onClick={() => message.info('Upload Customers logic here')}>
-            Upload Excel
-          </Button>
-          <Button icon={<DownloadOutlined />} onClick={() => message.info('Export Customers logic here')}>
-            Export Data
-          </Button>
-        </div>
-      </div>
-      
-      <div className="flex flex-col md:flex-row gap-4 bg-white p-4 rounded-lg shadow-sm">
-        <Search
-          placeholder="Search customers..."
-          allowClear
-          onChange={e => setSearchTerm(e.target.value)}
-          className="max-w-xs"
-        />
-        <RangePicker />
-        <Select allowClear placeholder="Select Status" onChange={(val) => setStatus(val)} className="min-w-[150px]">
-          <Select.Option value="ACTIVE">Active</Select.Option>
-          <Select.Option value="PENDING">Pending</Select.Option>
-          <Select.Option value="INACTIVE">Inactive</Select.Option>
-        </Select>
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] m-0">
+          My Customers
+        </h1>
+        <p className="text-[13.5px] text-[#6E6E73] mt-0.5 mb-0">
+          Converted accounts across active, installed, and completed stages
+        </p>
       </div>
 
-      <Table
+      <DataTable
         columns={columns}
         dataSource={filteredCustomers}
         rowKey="id"
-        pagination={{
-          pageSize: 10,
-          showSizeChanger: true,
-          showTotal: (total) => 'Total ' + total + ' customers',
-          pageSizeOptions: ['10', '20', '50', '100'],
+        loading={isLoading}
+        onRowClick={(record) => setDrawerCustomer(record)}
+        pagination={{ pageSize: 12 }}
+        emptyTitle={isError ? 'Could not load customers' : 'No customers yet'}
+        emptyDescription="Close a deal on an active lead to create a customer record."
+        toolbar={{
+          searchValue: searchTerm,
+          onSearchChange: setSearchTerm,
+          searchPlaceholder: 'Search customer, phone, or code...',
+          activeTab: status,
+          onTabChange: setStatus,
+          tabs: [
+            { key: 'ALL', label: 'All' },
+            { key: 'ACTIVE', label: 'Active' },
+            { key: 'INSTALLATION_DONE', label: 'Installed' },
+            { key: 'COMPLETED', label: 'Completed' },
+          ],
+          filters: <RangePicker onChange={setDateRange} />,
         }}
-        className="bg-white rounded-lg shadow-sm"
       />
+
+      <SlideOverDrawer
+        open={!!drawerCustomer}
+        onClose={() => setDrawerCustomer(null)}
+        title={drawerCustomer?.name || ''}
+        subtitle={
+          drawerCustomer ? (
+            <>
+              <span className="font-mono tabular-nums">{drawerCustomer.customerCode}</span>
+              <StatusBadge status={drawerCustomer.status} label={STATUS_LABELS[drawerCustomer.status] || drawerCustomer.status} />
+            </>
+          ) : null
+        }
+        headerExtra={
+          drawerCustomer ? (
+            <Button
+              variant="primary"
+              size="compact"
+              iconRight={<ArrowUpRight size={13} />}
+              onClick={() => navigate('/customer/' + drawerCustomer.id)}
+            >
+              Open Record
+            </Button>
+          ) : null
+        }
+      >
+        {drawerCustomer && (
+          <div className="space-y-4">
+            <div className="bg-[#F9FAFB] rounded-[10px] p-4 border border-[rgba(0,0,0,0.07)] space-y-2.5 text-[13.5px]">
+              <div className="flex justify-between"><span className="text-[#6E6E73]">Phone</span><span className="tabular-nums font-medium">{drawerCustomer.phone}</span></div>
+              <div className="flex justify-between"><span className="text-[#6E6E73]">Email</span><span>{drawerCustomer.email || '—'}</span></div>
+              <div className="flex justify-between"><span className="text-[#6E6E73]">Address</span><span className="text-right max-w-[240px]">{drawerCustomer.address || drawerCustomer.city || '—'}</span></div>
+            </div>
+            <div className="flex gap-2">
+              <Button variant="secondary" icon={<Sun size={14} />} onClick={() => navigate('/studio')}>
+                Open Solar Studio
+              </Button>
+              <Button variant="secondary" icon={<MapPin size={14} />} onClick={() => setVisitCustomer(drawerCustomer)}>
+                Schedule Visit
+              </Button>
+            </div>
+          </div>
+        )}
+      </SlideOverDrawer>
+
+      <ScheduleVisitModal visible={!!visitCustomer} customer={visitCustomer} onClose={() => setVisitCustomer(null)} />
     </div>
   );
 }

@@ -34,3 +34,20 @@ export async function uploadBase64ToS3(base64DataUrl: string, keyPath: string): 
   
   return uploadBufferToS3(buffer, keyPath, 'image/png');
 }
+
+/**
+ * A one-hour link to a stored file. The bucket is private, so the address saved at upload does not open by itself.
+ * Returns null for files that were never stored.
+ */
+export function signedFileUrl(stored: string): string | null {
+  if (stored.startsWith('local://')) return null;
+  let key = stored;
+  if (stored.startsWith('http')) {
+    const { hostname, pathname } = new URL(stored);
+    const path = decodeURIComponent(pathname.slice(1));
+    if (hostname.startsWith(`${BUCKET_NAME}.`)) key = path;
+    else if (hostname.endsWith('amazonaws.com') && path.startsWith(`${BUCKET_NAME}/`)) key = path.slice(BUCKET_NAME.length + 1);
+    else return stored;
+  }
+  return s3.getSignedUrl('getObject', { Bucket: BUCKET_NAME, Key: key, Expires: 3600 });
+}

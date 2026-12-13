@@ -153,7 +153,7 @@ export const getInvoices = async (req: AuthenticatedRequest, res: Response) => {
     const dealerFilter = req.user!.dealerId ? { dealerId: req.user!.dealerId } : {};
     const invoices = await prisma.invoice.findMany({
       where: { customer: dealerFilter },
-      include: { customer: { select: { name: true, phone: true } } },
+      include: { customer: { select: { id: true, name: true, customerCode: true, phone: true } } },
       orderBy: { createdAt: 'desc' }
     });
     res.json({ success: true, data: invoices });
@@ -203,7 +203,7 @@ export const getPaymentsReport = async (req: AuthenticatedRequest, res: Response
     const dealerFilter = req.user!.dealerId ? { dealerId: req.user!.dealerId } : {};
     const payments = await prisma.payment.findMany({
       where: { customer: dealerFilter },
-      include: { customer: { select: { name: true } } },
+      include: { customer: { select: { id: true, name: true, customerCode: true } } },
       orderBy: { paymentDate: 'desc' }
     });
     res.json({ success: true, data: payments });
@@ -217,7 +217,7 @@ export const exportPayments = async (req: AuthenticatedRequest, res: Response) =
     const dealerFilter = req.user!.dealerId ? { dealerId: req.user!.dealerId } : {};
     const payments = await prisma.payment.findMany({
       where: { customer: dealerFilter },
-      include: { customer: { select: { name: true } } },
+      include: { customer: { select: { id: true, name: true, customerCode: true } } },
       orderBy: { paymentDate: 'desc' }
     });
 

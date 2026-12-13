@@ -1,10 +1,15 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Card, Button, Modal, Form, Input, Select, DatePicker, message, Tag, Space, Statistic, Row, Col, Checkbox } from 'antd';
-import { PlusOutlined, CheckCircleOutlined, ClockCircleOutlined, ExclamationCircleOutlined, SyncOutlined } from '@ant-design/icons';
-import { DataGrid } from '../../components/DataGrid';
+import { Modal, Form, Input, Select, DatePicker, message, Row, Col, Checkbox } from 'antd';
+import { Plus, CheckCircle2, Clock, AlertCircle, ListTodo, Trash2, Edit2 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useAuthStore } from '../../store/authStore';
 import dayjs from 'dayjs';
+import { KpiCard, KpiStrip } from '../../components/ui/Card';
+import { DataTable } from '../../components/ui/DataTable';
+import { Button } from '../../components/ui/Button';
+import { StatusBadge } from '../../components/ui/Badge';
+import { SlideOverDrawer } from '../../components/ui/SlideOverDrawer';
+import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
 const { TextArea } = Input;
 const { RangePicker } = DatePicker;
@@ -21,18 +26,8 @@ interface Task {
   completedAt?: string;
   createdAt: string;
   updatedAt: string;
-  creator: {
-    id: string;
-    name: string;
-    email: string;
-    role: string;
-  };
-  assignee?: {
-    id: string;
-    name: string;
-    email: string;
-    role: string;
-  };
+  creator: { id: string; name: string; email: string; role: string };
+  assignee?: { id: string; name: string; email: string; role: string };
 }
 
 interface TaskStats {
@@ -50,20 +45,6 @@ interface User {
   role: string;
 }
 
-const priorityColors = {
-  LOW: 'default',
-  MEDIUM: 'blue',
-  HIGH: 'orange',
-  URGENT: 'red'
-};
-
-const statusColors = {
-  TODO: 'default',
-  IN_PROGRESS: 'processing',
-  COMPLETED: 'success',
-  CANCELLED: 'error'
-};
-
 export default function TasksPage() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [stats, setStats] = useState<TaskStats | null>(null);
@@ -71,27 +52,49 @@ export default function TasksPage() {
   const [loading, setLoading] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const [drawerTask, setDrawerTask] = useState<Task | null>(null);
   const [form] = Form.useForm();
   const user = useAuthStore((s) => s.user);
 
   const [filters, setFilters] = useState({
-    status: undefined as string | undefined,
+    status: 'ALL',
     priority: undefined as string | undefined,
-    search: undefined as string | undefined,
-    dateRange: undefined as [dayjs.Dayjs, dayjs.Dayjs] | undefined
+    search: '',
+    dateRange: undefined as [dayjs.Dayjs, dayjs.Dayjs] | undefined,
   });
+
+  const handleCreate = () => {
+    setEditingTask(null);
+    form.resetFields();
+    form.setFieldsValue({ priority: 'MEDIUM', status: 'TODO' });
+    setIsModalOpen(true);
+  };
+
+  usePageHeader(
+    {
+      breadcrumbs: ['Workspace', 'Tasks'],
+      title: 'My Tasks',
+      primaryAction: (
+        <Button variant="primary" size="compact" icon={<Plus size={14} strokeWidth={1.75} />} onClick={handleCreate}>
+          New Task
+        </Button>
+      ),
+    },
+    []
+  );
 
   useEffect(() => {
     fetchTasks();
     fetchStats();
     fetchUsers();
-  }, [filters]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filters.status, filters.priority, filters.search, filters.dateRange]);
 
   const fetchTasks = async () => {
     setLoading(true);
     try {
       const params = new URLSearchParams();
-      if (filters.status) params.append('status', filters.status);
+      if (filters.status && filters.status !== 'ALL') params.append('status', filters.status);
       if (filters.priority) params.append('priority', filters.priority);
       if (filters.search) params.append('search', filters.search);
       if (filters.dateRange && filters.dateRange[0] && filters.dateRange[1]) {
@@ -101,7 +104,7 @@ export default function TasksPage() {
 
       const response = await api.get(`/tasks?${params.toString()}`);
       setTasks(response.data.tasks);
-    } catch (error) {
+    } catch {
       message.error('Failed to fetch tasks');
     } finally {
       setLoading(false);
@@ -112,7 +115,7 @@ export default function TasksPage() {
     try {
       const response = await api.get('/tasks/stats');
       setStats(response.data);
-    } catch (error) {
+    } catch {
       console.error('Failed to fetch stats');
     }
   };
@@ -120,27 +123,18 @@ export default function TasksPage() {
   const fetchUsers = async () => {
     try {
       const response = await api.get('/users');
-      // Handle both response formats
       const userData = response.data.success ? response.data.data : response.data;
       setUsers(Array.isArray(userData) ? userData : []);
-    } catch (error) {
-      console.error('Failed to fetch users');
-      setUsers([]); // Set empty array on error
+    } catch {
+      setUsers([]);
     }
-  };
-
-  const handleCreate = () => {
-    setEditingTask(null);
-    form.resetFields();
-    form.setFieldsValue({ priority: 'MEDIUM', status: 'TODO' });
-    setIsModalOpen(true);
   };
 
   const handleEdit = (task: Task) => {
     setEditingTask(task);
     form.setFieldsValue({
       ...task,
-      dueDate: task.dueDate ? dayjs(task.dueDate) : null
+      dueDate: task.dueDate ? dayjs(task.dueDate) : null,
     });
     setIsModalOpen(true);
   };
@@ -149,22 +143,22 @@ export default function TasksPage() {
     try {
       const payload = {
         ...values,
-        dueDate: values.dueDate ? values.dueDate.toISOString() : null
+        dueDate: values.dueDate ? values.dueDate.toISOString() : null,
       };
 
       if (editingTask) {
         await api.put(`/tasks/${editingTask.id}`, payload);
-        message.success('Task updated successfully');
+        message.success('Task updated');
       } else {
         await api.post('/tasks', payload);
-        message.success('Task created successfully');
+        message.success('Task created');
       }
 
       setIsModalOpen(false);
       form.resetFields();
       fetchTasks();
       fetchStats();
-    } catch (error) {
+    } catch {
       message.error('Failed to save task');
     }
   };
@@ -178,13 +172,13 @@ export default function TasksPage() {
       onOk: async () => {
         try {
           await api.delete(`/tasks/${id}`);
-          message.success('Task deleted successfully');
+          message.success('Task deleted');
           fetchTasks();
           fetchStats();
-        } catch (error) {
+        } catch {
           message.error('Failed to delete task');
         }
-      }
+      },
     });
   };
 
@@ -194,7 +188,7 @@ export default function TasksPage() {
       message.success('Status updated');
       fetchTasks();
       fetchStats();
-    } catch (error) {
+    } catch {
       message.error('Failed to update status');
     }
   };
@@ -204,13 +198,10 @@ export default function TasksPage() {
     await handleStatusChange(taskId, newStatus);
   };
 
-  // Sort tasks: incomplete first, then completed
   const sortedTasks = useMemo(() => {
     return [...tasks].sort((a, b) => {
-      // Completed tasks go to bottom
       if (a.status === 'COMPLETED' && b.status !== 'COMPLETED') return 1;
       if (a.status !== 'COMPLETED' && b.status === 'COMPLETED') return -1;
-      // Within same completion status, sort by created date (newest first)
       return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     });
   }, [tasks]);
@@ -219,301 +210,236 @@ export default function TasksPage() {
     {
       title: '',
       key: 'checkbox',
-      width: 50,
-      fixed: 'left' as const,
+      width: 44,
       render: (_: any, record: Task) => (
-        <Checkbox
-          checked={record.status === 'COMPLETED'}
-          onChange={() => handleCheckboxToggle(record.id, record.status)}
-          disabled={loading}
-        />
-      )
+        <div onClick={(e) => e.stopPropagation()}>
+          <Checkbox
+            checked={record.status === 'COMPLETED'}
+            onChange={() => handleCheckboxToggle(record.id, record.status)}
+            disabled={loading}
+          />
+        </div>
+      ),
     },
     {
-      title: 'Title',
+      title: 'Task',
       dataIndex: 'title',
       key: 'title',
-      width: 220,
-      fixed: 'left' as const,
       render: (text: string, record: Task) => (
         <div className={record.status === 'COMPLETED' ? 'opacity-60' : ''}>
-          <div className={`font-semibold text-sm ${record.status === 'COMPLETED' ? 'line-through' : ''}`}>
+          <div className={`font-medium text-[#1D1D1F] dark:text-[#F5F5F7] ${record.status === 'COMPLETED' ? 'line-through' : ''}`}>
             {text}
           </div>
           {record.description && (
-            <div className="text-xs text-gray-500 truncate max-w-[180px]">
-              {record.description}
-            </div>
+            <div className="text-[12px] text-[#6E6E73] truncate max-w-[260px]">{record.description}</div>
           )}
         </div>
-      )
+      ),
     },
     {
       title: 'Priority',
       dataIndex: 'priority',
       key: 'priority',
-      width: 90,
-      filters: [
-        { text: 'Low', value: 'LOW' },
-        { text: 'Medium', value: 'MEDIUM' },
-        { text: 'High', value: 'HIGH' },
-        { text: 'Urgent', value: 'URGENT' }
-      ],
-      render: (priority: string) => (
-        <Tag color={priorityColors[priority as keyof typeof priorityColors]} className="text-xs">
-          {priority}
-        </Tag>
-      )
+      render: (priority: string) => <StatusBadge status={priority} />,
     },
     {
       title: 'Status',
       dataIndex: 'status',
       key: 'status',
-      width: 130,
-      filters: [
-        { text: 'To Do', value: 'TODO' },
-        { text: 'In Progress', value: 'IN_PROGRESS' },
-        { text: 'Completed', value: 'COMPLETED' },
-        { text: 'Cancelled', value: 'CANCELLED' }
-      ],
       render: (status: string, record: Task) => (
-        <Select
-          value={status}
-          onChange={(value) => handleStatusChange(record.id, value)}
-          style={{ width: 120 }}
-          size="small"
-        >
-          <Select.Option value="TODO">To Do</Select.Option>
-          <Select.Option value="IN_PROGRESS">In Progress</Select.Option>
-          <Select.Option value="COMPLETED">Completed</Select.Option>
-          <Select.Option value="CANCELLED">Cancelled</Select.Option>
-        </Select>
-      )
-    },
-    {
-      title: 'Assigned To',
-      dataIndex: 'assignee',
-      key: 'assignee',
-      width: 130,
-      render: (assignee: Task['assignee'], record: Task) => {
-        if (!assignee) {
-          return record.createdBy === user?.id ? (
-            <Tag color="purple" className="text-xs">My Task</Tag>
-          ) : (
-            <Tag className="text-xs">Unassigned</Tag>
-          );
-        }
-        return (
-          <div>
-            <div className="font-medium text-sm">{assignee.name}</div>
-            <div className="text-xs text-gray-500">{assignee.role}</div>
-          </div>
-        );
-      }
-    },
-    {
-      title: 'Created By',
-      dataIndex: 'creator',
-      key: 'creator',
-      width: 130,
-      render: (creator: Task['creator']) => (
-        <div>
-          <div className="font-medium text-sm">{creator.name}</div>
-          <div className="text-xs text-gray-500">{creator.role}</div>
-        </div>
-      )
-    },
-    {
-      title: 'Due Date',
-      dataIndex: 'dueDate',
-      key: 'dueDate',
-      width: 110,
-      sorter: true,
-      render: (date: string) => {
-        if (!date) return <span className="text-gray-400 text-xs">No due date</span>;
-        const dueDate = dayjs(date);
-        const isOverdue = dueDate.isBefore(dayjs()) && dueDate.isValid();
-        return (
-          <span className={`text-xs ${isOverdue ? 'text-red-600 font-semibold' : ''}`}>
-            {dueDate.format('MMM DD, YYYY')}
-          </span>
-        );
-      }
-    },
-    {
-      title: 'Created',
-      dataIndex: 'createdAt',
-      key: 'createdAt',
-      width: 110,
-      sorter: true,
-      render: (date: string) => <span className="text-xs">{dayjs(date).format('MMM DD, YYYY')}</span>
-    },
-    {
-      title: 'Actions',
-      key: 'actions',
-      width: 100,
-      fixed: 'right' as const,
-      render: (_: any, record: Task) => (
-        <Space size="small">
-          <Button type="link" size="small" onClick={() => handleEdit(record)} className="p-0 h-auto">
-            Edit
-          </Button>
-          {record.createdBy === user?.id && (
-            <Button type="link" danger size="small" onClick={() => handleDelete(record.id)} className="p-0 h-auto">
-              Delete
-            </Button>
-          )}
-        </Space>
-      )
-    }
-  ];
-
-  return (
-    <div className="p-4 space-y-4">
-      <div className="flex justify-between items-center">
-        <div>
-          <h1 className="text-xl font-bold m-0">My Tasks</h1>
-          <p className="text-gray-500 mt-0.5 text-sm">Manage your tasks and assignments</p>
-        </div>
-        <Button type="primary" icon={<PlusOutlined />} onClick={handleCreate}>
-          New Task
-        </Button>
-      </div>
-
-      {stats && (
-        <Row gutter={12}>
-          <Col xs={24} sm={12} md={6} lg={4}>
-            <Card size="small" className="text-center">
-              <Statistic
-                title={<span className="text-xs">Total Tasks</span>}
-                value={stats.total}
-                prefix={<SyncOutlined />}
-                valueStyle={{ fontSize: '20px' }}
-              />
-            </Card>
-          </Col>
-          <Col xs={24} sm={12} md={6} lg={4}>
-            <Card size="small" className="text-center">
-              <Statistic
-                title={<span className="text-xs">To Do</span>}
-                value={stats.todo}
-                prefix={<ClockCircleOutlined />}
-                valueStyle={{ color: '#1890ff', fontSize: '20px' }}
-              />
-            </Card>
-          </Col>
-          <Col xs={24} sm={12} md={6} lg={4}>
-            <Card size="small" className="text-center">
-              <Statistic
-                title={<span className="text-xs">In Progress</span>}
-                value={stats.inProgress}
-                prefix={<SyncOutlined spin />}
-                valueStyle={{ color: '#faad14', fontSize: '20px' }}
-              />
-            </Card>
-          </Col>
-          <Col xs={24} sm={12} md={6} lg={4}>
-            <Card size="small" className="text-center">
-              <Statistic
-                title={<span className="text-xs">Completed</span>}
-                value={stats.completed}
-                prefix={<CheckCircleOutlined />}
-                valueStyle={{ color: '#52c41a', fontSize: '20px' }}
-              />
-            </Card>
-          </Col>
-          <Col xs={24} sm={12} md={6} lg={4}>
-            <Card size="small" className="text-center">
-              <Statistic
-                title={<span className="text-xs">Overdue</span>}
-                value={stats.overdue}
-                prefix={<ExclamationCircleOutlined />}
-                valueStyle={{ color: '#ff4d4f', fontSize: '20px' }}
-              />
-            </Card>
-          </Col>
-        </Row>
-      )}
-
-      <Card size="small">
-        <div className="mb-3 flex gap-3 flex-wrap">
+        <div onClick={(e) => e.stopPropagation()}>
           <Select
-            placeholder="Filter by Status"
-            allowClear
-            style={{ width: 180 }}
+            value={status}
+            onChange={(value) => handleStatusChange(record.id, value)}
+            style={{ width: 132 }}
             size="small"
-            onChange={(value) => setFilters({ ...filters, status: value })}
           >
             <Select.Option value="TODO">To Do</Select.Option>
             <Select.Option value="IN_PROGRESS">In Progress</Select.Option>
             <Select.Option value="COMPLETED">Completed</Select.Option>
             <Select.Option value="CANCELLED">Cancelled</Select.Option>
           </Select>
-
-          <Select
-            placeholder="Filter by Priority"
-            allowClear
-            style={{ width: 180 }}
-            size="small"
-            onChange={(value) => setFilters({ ...filters, priority: value })}
-          >
-            <Select.Option value="LOW">Low</Select.Option>
-            <Select.Option value="MEDIUM">Medium</Select.Option>
-            <Select.Option value="HIGH">High</Select.Option>
-            <Select.Option value="URGENT">Urgent</Select.Option>
-          </Select>
-
-          <RangePicker
-            placeholder={['Start Date', 'End Date']}
-            size="small"
-            style={{ width: 250 }}
-            onChange={(dates) => setFilters({ ...filters, dateRange: dates as [dayjs.Dayjs, dayjs.Dayjs] | undefined })}
-            format="MMM DD, YYYY"
-          />
-
-          <Input.Search
-            placeholder="Search tasks..."
-            allowClear
-            style={{ width: 250 }}
-            size="small"
-            onSearch={(value) => setFilters({ ...filters, search: value })}
-          />
         </div>
+      ),
+    },
+    {
+      title: 'Assignee',
+      dataIndex: 'assignee',
+      key: 'assignee',
+      render: (assignee: Task['assignee'], record: Task) => {
+        if (!assignee) {
+          return record.createdBy === user?.id ? (
+            <StatusBadge status="INFO" dot={false} label="Personal" />
+          ) : (
+            <span className="text-[#86868B]">Unassigned</span>
+          );
+        }
+        return (
+          <div>
+            <div className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">{assignee.name}</div>
+            <div className="text-[11.5px] text-[#6E6E73]">{assignee.role.replace(/_/g, ' ')}</div>
+          </div>
+        );
+      },
+    },
+    {
+      title: 'Due Date',
+      dataIndex: 'dueDate',
+      key: 'dueDate',
+      render: (date: string) => {
+        if (!date) return <span className="text-[#86868B]">—</span>;
+        const dueDate = dayjs(date);
+        const isOverdue = dueDate.isBefore(dayjs()) && dueDate.isValid();
+        return (
+          <span className={`tabular-nums ${isOverdue ? 'text-[#B91C1C] font-semibold' : 'text-[#6E6E73]'}`}>
+            {dueDate.format('MMM DD, YYYY')}
+          </span>
+        );
+      },
+    },
+    {
+      title: 'Actions',
+      key: 'actions',
+      align: 'right' as const,
+      render: (_: any, record: Task) => (
+        <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+          <Button variant="ghost" size="icon" aria-label="Edit task" icon={<Edit2 size={14} />} onClick={() => handleEdit(record)} />
+          {record.createdBy === user?.id && (
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Delete task"
+              icon={<Trash2 size={14} className="text-[#B91C1C]" />}
+              onClick={() => handleDelete(record.id)}
+            />
+          )}
+        </div>
+      ),
+    },
+  ];
 
-        <DataGrid
-          columns={columns}
-          dataSource={sortedTasks}
-          loading={loading}
-          rowKey="id"
-          scroll={{ x: 1200 }}
-          size="small"
-          rowClassName={(record) => record.status === 'COMPLETED' ? 'opacity-60 bg-gray-50' : ''}
-        />
-      </Card>
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] m-0">
+          My Tasks
+        </h1>
+        <p className="text-[13.5px] text-[#6E6E73] mt-0.5 mb-0">
+          Manage your assigned tasks, deadlines, and team delegations
+        </p>
+      </div>
+
+      {stats && (
+        <KpiStrip cols={4}>
+          <KpiCard label="Total Tasks" value={stats.total} icon={<ListTodo size={16} strokeWidth={1.5} />} />
+          <KpiCard label="In Progress" value={stats.inProgress} trend={`${stats.todo} to do`} trendVariant="info" icon={<Clock size={16} strokeWidth={1.5} />} />
+          <KpiCard label="Completed" value={stats.completed} trendVariant="success" trend="Done" icon={<CheckCircle2 size={16} strokeWidth={1.5} />} />
+          <KpiCard label="Overdue" value={stats.overdue} trendVariant={stats.overdue > 0 ? 'danger' : 'neutral'} trend={stats.overdue > 0 ? 'Action needed' : 'On schedule'} icon={<AlertCircle size={16} strokeWidth={1.5} />} />
+        </KpiStrip>
+      )}
+
+      <DataTable
+        columns={columns}
+        dataSource={sortedTasks}
+        loading={loading}
+        rowKey="id"
+        onRowClick={(record) => setDrawerTask(record)}
+        emptyTitle="No tasks found"
+        emptyDescription="Create a task or adjust your status and priority filters."
+        emptyActionLabel="New Task"
+        onEmptyAction={handleCreate}
+        toolbar={{
+          searchValue: filters.search,
+          onSearchChange: (val) => setFilters({ ...filters, search: val }),
+          searchPlaceholder: 'Search tasks...',
+          activeTab: filters.status,
+          onTabChange: (val) => setFilters({ ...filters, status: val }),
+          tabs: [
+            { key: 'ALL', label: 'All' },
+            { key: 'TODO', label: 'To Do' },
+            { key: 'IN_PROGRESS', label: 'In Progress' },
+            { key: 'COMPLETED', label: 'Completed' },
+          ],
+          filters: (
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              <Select
+                placeholder="Priority"
+                allowClear
+                className="w-full sm:w-auto min-w-[120px]"
+                value={filters.priority}
+                onChange={(value) => setFilters({ ...filters, priority: value })}
+              >
+                <Select.Option value="LOW">Low</Select.Option>
+                <Select.Option value="MEDIUM">Medium</Select.Option>
+                <Select.Option value="HIGH">High</Select.Option>
+                <Select.Option value="URGENT">Urgent</Select.Option>
+              </Select>
+              <RangePicker
+                placeholder={['Start', 'End']}
+                onChange={(dates) => setFilters({ ...filters, dateRange: dates as [dayjs.Dayjs, dayjs.Dayjs] | undefined })}
+                format="MMM DD, YYYY"
+              />
+            </div>
+          ),
+        }}
+      />
+
+      <SlideOverDrawer
+        open={!!drawerTask}
+        onClose={() => setDrawerTask(null)}
+        title={drawerTask?.title || ''}
+        subtitle={
+          drawerTask ? (
+            <>
+              <StatusBadge status={drawerTask.priority} />
+              <StatusBadge status={drawerTask.status} />
+            </>
+          ) : null
+        }
+        headerExtra={
+          drawerTask ? (
+            <Button variant="secondary" size="compact" onClick={() => { handleEdit(drawerTask); setDrawerTask(null); }}>
+              Edit
+            </Button>
+          ) : null
+        }
+      >
+        {drawerTask && (
+          <div className="space-y-4">
+            {drawerTask.description && (
+              <div className="text-[13.5px] text-[#1D1D1F] dark:text-[#F5F5F7] leading-relaxed">
+                {drawerTask.description}
+              </div>
+            )}
+            <div className="bg-[#F9FAFB] rounded-[10px] p-4 border border-[rgba(0,0,0,0.07)] space-y-2.5 text-[13px]">
+              <div className="flex justify-between"><span className="text-[#6E6E73]">Created By</span><span className="font-medium">{drawerTask.creator?.name}</span></div>
+              <div className="flex justify-between"><span className="text-[#6E6E73]">Assigned To</span><span className="font-medium">{drawerTask.assignee?.name || 'Personal / Unassigned'}</span></div>
+              <div className="flex justify-between"><span className="text-[#6E6E73]">Due Date</span><span className="tabular-nums">{drawerTask.dueDate ? dayjs(drawerTask.dueDate).format('MMM DD, YYYY') : 'No due date'}</span></div>
+              <div className="flex justify-between"><span className="text-[#6E6E73]">Created</span><span className="tabular-nums">{dayjs(drawerTask.createdAt).format('MMM DD, YYYY')}</span></div>
+            </div>
+          </div>
+        )}
+      </SlideOverDrawer>
 
       <Modal
-        title={<span className="text-base">{editingTask ? 'Edit Task' : 'Create New Task'}</span>}
+        title={editingTask ? 'Edit Task' : 'Create New Task'}
         open={isModalOpen}
         onCancel={() => setIsModalOpen(false)}
         footer={null}
-        width={550}
+        width={520}
       >
-        <Form form={form} layout="vertical" onFinish={handleSubmit} size="small">
-          <Form.Item
-            name="title"
-            label={<span className="text-sm font-medium">Task Title</span>}
-            rules={[{ required: true, message: 'Please enter task title' }]}
-          >
+        <Form form={form} layout="vertical" validateTrigger={['onBlur', 'onSubmit']} requiredMark={false} onFinish={handleSubmit}>
+          <Form.Item name="title" label="Task Title" rules={[{ required: true, message: 'Please enter a title' }]}>
             <Input placeholder="Enter task title" />
           </Form.Item>
 
-          <Form.Item name="description" label={<span className="text-sm font-medium">Description</span>}>
-            <TextArea rows={3} placeholder="Enter task description" />
+          <Form.Item name="description" label="Description">
+            <TextArea rows={3} placeholder="Enter task details..." />
           </Form.Item>
 
           <Row gutter={12}>
-            <Col span={12}>
-              <Form.Item name="priority" label={<span className="text-sm font-medium">Priority</span>} rules={[{ required: true }]}>
+            <Col xs={24} sm={12}>
+              <Form.Item name="priority" label="Priority" rules={[{ required: true }]}>
                 <Select>
                   <Select.Option value="LOW">Low</Select.Option>
                   <Select.Option value="MEDIUM">Medium</Select.Option>
@@ -522,8 +448,8 @@ export default function TasksPage() {
                 </Select>
               </Form.Item>
             </Col>
-            <Col span={12}>
-              <Form.Item name="status" label={<span className="text-sm font-medium">Status</span>} rules={[{ required: true }]}>
+            <Col xs={24} sm={12}>
+              <Form.Item name="status" label="Status" rules={[{ required: true }]}>
                 <Select>
                   <Select.Option value="TODO">To Do</Select.Option>
                   <Select.Option value="IN_PROGRESS">In Progress</Select.Option>
@@ -535,19 +461,19 @@ export default function TasksPage() {
           </Row>
 
           <Row gutter={12}>
-            <Col span={12}>
-              <Form.Item name="dueDate" label={<span className="text-sm font-medium">Due Date</span>}>
-                <DatePicker style={{ width: '100%' }} />
+            <Col xs={24} sm={12}>
+              <Form.Item name="dueDate" label="Due Date">
+                <DatePicker className="w-full" />
               </Form.Item>
             </Col>
-            <Col span={12}>
-              <Form.Item name="assignedTo" label={<span className="text-sm font-medium">Assign To</span>}>
+            <Col xs={24} sm={12}>
+              <Form.Item name="assignedTo" label="Assign To">
                 <Select
                   placeholder="Select user (optional)"
                   allowClear
                   showSearch
                   filterOption={(input, option) =>
-                    (String(option?.children || '')).toLowerCase().includes(input.toLowerCase())
+                    String(option?.children || '').toLowerCase().includes(input.toLowerCase())
                   }
                 >
                   {users.map((u) => (
@@ -560,14 +486,10 @@ export default function TasksPage() {
             </Col>
           </Row>
 
-          <Form.Item className="mb-0 mt-4">
-            <Space className="w-full justify-end">
-              <Button onClick={() => setIsModalOpen(false)}>Cancel</Button>
-              <Button type="primary" htmlType="submit">
-                {editingTask ? 'Update Task' : 'Create Task'}
-              </Button>
-            </Space>
-          </Form.Item>
+          <div className="flex justify-end gap-2 mt-4 pt-4 border-t border-[rgba(0,0,0,0.07)]">
+            <Button variant="secondary" onClick={() => setIsModalOpen(false)}>Cancel</Button>
+            <Button variant="primary" type="submit">{editingTask ? 'Update Task' : 'Create Task'}</Button>
+          </div>
         </Form>
       </Modal>
     </div>

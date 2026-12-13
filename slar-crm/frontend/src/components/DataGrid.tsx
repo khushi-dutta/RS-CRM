@@ -1,11 +1,14 @@
-import { Table, TableProps } from 'antd';
+import { TableProps } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
+import { DataTable, TableToolbarProps } from './ui/DataTable';
 
-interface DataGridProps<T> extends TableProps<T> {
+interface DataGridProps<T> extends Omit<TableProps<T>, 'title'> {
   columns: ColumnsType<T>;
   dataSource: T[];
   loading?: boolean;
   rowKey?: string | ((record: T) => string);
+  onRowClick?: (record: T) => void;
+  toolbar?: TableToolbarProps;
 }
 
 export function DataGrid<T extends object>({
@@ -13,23 +16,18 @@ export function DataGrid<T extends object>({
   dataSource,
   loading = false,
   rowKey = 'id',
+  onRowClick,
+  toolbar,
   ...rest
 }: DataGridProps<T>) {
   return (
-    <Table
+    <DataTable
       columns={columns}
       dataSource={dataSource}
       loading={loading}
       rowKey={rowKey}
-      pagination={{
-        showSizeChanger: true,
-        showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} items`,
-        defaultPageSize: 50,
-        pageSizeOptions: ['10', '25', '50', '100']
-      }}
-      scroll={{ x: 'max-content' }}
-      bordered
-      size="middle"
+      onRowClick={onRowClick}
+      toolbar={toolbar}
       {...rest}
     />
   );

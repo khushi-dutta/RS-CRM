@@ -88,13 +88,53 @@ export function pointInPolygon(pt: Point, polygon: Point[]): boolean {
   return inside;
 }
 
+function doLineSegmentsIntersect(p1: Point, q1: Point, p2: Point, q2: Point): boolean {
+  const orientation = (p: Point, q: Point, r: Point) => {
+    const val = (q.y - p.y) * (r.x - q.x) - (q.x - p.x) * (r.y - q.y);
+    if (Math.abs(val) < 1e-6) return 0;
+    return (val > 0) ? 1 : 2;
+  };
+  const onSegment = (p: Point, q: Point, r: Point) => {
+    return q.x <= Math.max(p.x, r.x) && q.x >= Math.min(p.x, r.x) &&
+           q.y <= Math.max(p.y, r.y) && q.y >= Math.min(p.y, r.y);
+  };
+  const o1 = orientation(p1, q1, p2);
+  const o2 = orientation(p1, q1, q2);
+  const o3 = orientation(p2, q2, p1);
+  const o4 = orientation(p2, q2, q1);
+
+  if (o1 !== o2 && o3 !== o4) return true;
+  if (o1 === 0 && onSegment(p1, p2, q1)) return true;
+  if (o2 === 0 && onSegment(p1, q2, q1)) return true;
+  if (o3 === 0 && onSegment(p2, p1, q2)) return true;
+  if (o4 === 0 && onSegment(p2, q1, q2)) return true;
+  return false;
+}
+
+function rectIntersectsPolygonEdges(cx: number, cy: number, hw: number, hh: number, polygon: Point[]): boolean {
+  const corners: Point[] = [
+    { x: cx - hw, y: cy - hh }, { x: cx + hw, y: cy - hh },
+    { x: cx + hw, y: cy + hh }, { x: cx - hw, y: cy + hh },
+  ];
+  for (let i = 0; i < 4; i++) {
+    const p1 = corners[i], q1 = corners[(i + 1) % 4];
+    for (let j = 0; j < polygon.length; j++) {
+      const p2 = polygon[j], q2 = polygon[(j + 1) % polygon.length];
+      if (doLineSegmentsIntersect(p1, q1, p2, q2)) return true;
+    }
+  }
+  return false;
+}
+
 /** Check if a rectangle (defined by center + half-extents) is fully inside polygon and not in obstructions */
 function rectFullyInPolygon(cx: number, cy: number, hw: number, hh: number, polygon: Point[]): boolean {
   const corners: Point[] = [
     { x: cx - hw, y: cy - hh }, { x: cx + hw, y: cy - hh },
     { x: cx + hw, y: cy + hh }, { x: cx - hw, y: cy + hh },
   ];
-  return corners.every(c => pointInPolygon(c, polygon));
+  if (!corners.every(c => pointInPolygon(c, polygon))) return false;
+  if (rectIntersectsPolygonEdges(cx, cy, hw, hh, polygon)) return false;
+  return true;
 }
 
 function rectOverlapsPolygon(cx: number, cy: number, hw: number, hh: number, polygon: Point[]): boolean {
@@ -102,53 +142,24 @@ function rectOverlapsPolygon(cx: number, cy: number, hw: number, hh: number, pol
     { x: cx - hw, y: cy - hh }, { x: cx + hw, y: cy - hh },
     { x: cx + hw, y: cy + hh }, { x: cx - hw, y: cy + hh },
   ];
-  return corners.some(c => pointInPolygon(c, polygon));
+  if (corners.some(c => pointInPolygon(c, polygon))) return true;
+  if (polygon.some(p => p.x >= cx - hw && p.x <= cx + hw && p.y >= cy - hh && p.y <= cy + hh)) return true;
+  if (rectIntersectsPolygonEdges(cx, cy, hw, hh, polygon)) return true;
+  return false;
 }
 
-function insetPolygon(polygon: Point[], offsetM: number): Point[] {
-  if (polygon.length < 3) return polygon;
-  const n = polygon.length;
-
-  let area = 0;
-  for (let i = 0; i < n; i++) {
-    const j = (i + 1) % n;
-    area += polygon[i].x * polygon[j].y - polygon[j].x * polygon[i].y;
-  }
-  const isCCW = area > 0;
-  // Right-hand normal (dy, -dx) points INWARD if clockwise, OUTWARD if CCW.
-  const effectiveOffset = isCCW ? -offsetM : offsetM;
-
-  const result: Point[] = [];
-  for (let i = 0; i < n; i++) {
-    const prev = polygon[(i - 1 + n) % n];
-    const curr = polygon[i];
-    const next = polygon[(i + 1) % n];
-
-    // Edge vectors
-    const e1x = curr.x - prev.x, e1y = curr.y - prev.y;
-    const e2x = next.x - curr.x, e2y = next.y - curr.y;
-    const len1 = Math.hypot(e1x, e1y), len2 = Math.hypot(e2x, e2y);
-    if (len1 === 0 || len2 === 0) { result.push({ ...curr }); continue; }
-
-    // Right-hand normals
-    const n1x = e1y / len1, n1y = -e1x / len1;
-    const n2x = e2y / len2, n2y = -e2x / len2;
-
-    // Bisector
-    const bx = n1x + n2x, by = n1y + n2y;
-    const blen = Math.hypot(bx, by);
-    if (blen < 1e-6) { result.push({ x: curr.x + n1x * effectiveOffset, y: curr.y + n1y * effectiveOffset }); continue; }
-
-    // Scale bisector to get inset amount
-    const dot = n1x * (bx / blen) + n1y * (by / blen);
-    if (Math.abs(dot) < 1e-6) {
-      result.push({ x: curr.x, y: curr.y });
-      continue;
-    }
-    const scale = effectiveOffset / dot;
-    result.push({ x: curr.x + (bx / blen) * scale, y: curr.y + (by / blen) * scale });
-  }
-  return result;
+/**
+ * Instead of polygon inset (which fails for irregular shapes), we check that a
+ * panel with EXPANDED half-extents (hw + setback, hh + setback) fully lies inside
+ * the roof polygon. This is equivalent to requiring setback clearance on all sides.
+ */
+function rectFullyInPolygonWithSetback(
+  cx: number, cy: number, hw: number, hh: number,
+  polygon: Point[], setbackM: number
+): boolean {
+  const ehw = hw + setbackM;
+  const ehh = hh + setbackM;
+  return rectFullyInPolygon(cx, cy, ehw, ehh, polygon);
 }
 
 /** Rotate a point by angle (radians) */
@@ -232,29 +243,41 @@ export function generatePanelLayout(input: LayoutInput): PanelLayoutResult {
 
   const roofAreaSqM = shoelaceAreaM2(roofPolygon);
 
-  // Step 1: Inset polygon for edge setback
-  const insetPoly = insetPolygon(roofPolygon, edgeSetbackM);
-  if (insetPoly.length < 3) {
+  if (roofPolygon.length < 3) {
     return { panels: [], count: 0, coveredAreaSqM: 0, coveredAreaSqFt: 0, layoutEfficiency: 0, roofAreaSqM };
   }
 
-  // Step 2: Rotate coordinate system to align with azimuth (north = 0, south = 180)
+  // Step 1: Rotate coordinate system to align with azimuth (north = 0, south = 180)
   // Panels face azimuth, so we rotate grid to that direction
-  const rotAngle = -(azimuthDeg - 180) * DEG; // rotate so south-facing is "up" in grid
-  const rotatedPoly = insetPoly.map(p => rotatePoint(p, rotAngle));
-  const rotatedObstructions = obstructions.map(obs => obs.map(p => rotatePoint(p, rotAngle)));
+  const rotAngle = -(azimuthDeg - 180) * DEG;
+  const rotatedPoly = roofPolygon.map(p => rotatePoint(p, rotAngle));
+  // Expand obstruction polygons by 0.3 m clearance margin in rotated frame
+  const OBS_CLEARANCE = 0.3;
+  const rotatedObstructions = obstructions.map(obs => {
+    const rObs = obs.map(p => rotatePoint(p, rotAngle));
+    // Compute centroid
+    const cx = rObs.reduce((s, p) => s + p.x, 0) / rObs.length;
+    const cy = rObs.reduce((s, p) => s + p.y, 0) / rObs.length;
+    // Expand each vertex away from centroid by clearance
+    return rObs.map(p => {
+      const dx = p.x - cx, dy = p.y - cy;
+      const len = Math.hypot(dx, dy);
+      if (len < 1e-9) return p;
+      return { x: p.x + (dx / len) * OBS_CLEARANCE, y: p.y + (dy / len) * OBS_CLEARANCE };
+    });
+  });
 
-  // Step 3: Find bounding box of rotated polygon
+  // Step 2: Find bounding box of rotated polygon (shrunk by setback for grid start)
   const xs = rotatedPoly.map(p => p.x);
   const ys = rotatedPoly.map(p => p.y);
   const minX = Math.min(...xs), maxX = Math.max(...xs);
   const minY = Math.min(...ys), maxY = Math.max(...ys);
 
-  // Step 4: Calculate row spacing (with shadow clearance)
+  // Step 3: Calculate row spacing (with shadow clearance)
   const rowSpacing = Math.max(shadowFreeRowSpacingM(panelHeightM, tiltDeg), panelHeightM * rowSpacingMultiplier);
   const colSpacing = panelWidthM + 0.02; // ~2cm gap between columns
 
-  // Step 5: Grid fill
+  // Step 4: Grid fill
   const panels: PanelPosition[] = [];
   let panelId = 0;
   let stringId = 0;
@@ -269,13 +292,13 @@ export function generatePanelLayout(input: LayoutInput): PanelLayoutResult {
     for (let cx = minX + hw; cx + hw <= maxX; cx += colSpacing) {
       const rotatedCenter: Point = { x: cx, y: cy };
 
-      // Check this panel fits inside roof polygon (in rotated frame)
-      if (!rectFullyInPolygon(cx, cy, hw, hh, rotatedPoly)) {
+      // Check panel (+ setback margin) fully fits inside roof polygon
+      if (!rectFullyInPolygonWithSetback(cx, cy, hw, hh, rotatedPoly, edgeSetbackM)) {
         col++;
         continue;
       }
 
-      // Check it doesn't overlap any obstruction
+      // Check it doesn't overlap any obstruction (already expanded by clearance)
       const blocked = rotatedObstructions.some(obs =>
         rectOverlapsPolygon(cx, cy, hw, hh, obs)
       );

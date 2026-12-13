@@ -15,9 +15,10 @@ import type {
   MountingStructureType,
   StructuralMaterial,
   TreeModelType,
+  Point2D,
 } from '../store/types';
 import { DEFAULT_MOUNTING_CONFIGS } from '../store/types';
-import { uid, polygonArea, shadowFreeRowSpacing } from '../utils/geometry';
+import { uid, polygonArea, shadowFreeRowSpacing, obstructionToPolygon } from '../utils/geometry';
 import { runPlacement, autoRowSpacingPx } from '../engine/PlacementEngine';
 import { calculateEnergyYield } from '../engine/EnergyYield';
 import { calculateWireSize } from '../engine/WireSizeCalc';
@@ -26,12 +27,12 @@ import SunPathPanel from './SunPathPanel';
 import EnergyCalculationPanel from './EnergyCalculationPanel';
 
 const TREE_MODELS: { type: TreeModelType; icon: string; label: string }[] = [
-  { type: 'spruce', icon: '🌲', label: 'Spruce' },
-  { type: 'pine', icon: '🌲', label: 'Pine' },
-  { type: 'apple', icon: '🍎', label: 'Apple' },
-  { type: 'oak', icon: '🌳', label: 'Oak' },
-  { type: 'palm', icon: '🌴', label: 'Palm' },
-  { type: 'conifer', icon: '🎄', label: 'Conifer' },
+  { type: 'spruce', icon: '', label: 'Spruce' },
+  { type: 'pine', icon: '', label: 'Pine' },
+  { type: 'apple', icon: '', label: 'Apple' },
+  { type: 'oak', icon: '', label: 'Oak' },
+  { type: 'palm', icon: '', label: 'Palm' },
+  { type: 'conifer', icon: '', label: 'Conifer' },
 ];
 
 export default function RightPanel() {
@@ -41,49 +42,78 @@ export default function RightPanel() {
   const selectedId = store.selectedIds[0];
   const selectedType = store.selectedType;
 
-  if (!selectedId || !selectedType) return <DesignSummary />;
+  if (!selectedId || !selectedType) {
+    return (
+      <div className="studio-right-panel-wrapper">
+        <div className="studio-right-panel">
+          <DesignSummary />
+        </div>
+      </div>
+    );
+  }
+
+  let content = <DesignSummary />;
 
   switch (selectedType) {
     case 'roof': {
       const roof = store.roofs.find(r => r.id === selectedId);
-      if (roof) return <RoofPanel roof={roof} />;
+      if (roof) content = <RoofPanel roof={roof} />;
       break;
     }
     case 'obstruction': {
       const obs = store.obstructions.find(o => o.id === selectedId);
       if (obs) {
-        if (obs.type === 'tree') return <TreePanel obs={obs} />;
-        return <ObstructionPanel obs={obs} />;
+        if (obs.type === 'tree') content = <TreePanel obs={obs} />;
+        else content = <ObstructionPanel obs={obs} />;
       }
       break;
     }
     case 'module': {
       // Find which sub-array
       for (const sa of store.subArrays) {
-        if (sa.modules.some(m => m.id === selectedId)) {
-          return <SubArrayPanel subArray={sa} />;
+        if (store.selectedIds.length === 1) {
+          const mod = sa.modules.find(m => m.id === selectedId);
+          if (mod) {
+            content = <ModulePanel module={mod} subArray={sa} />;
+            break;
+          }
+        } else {
+          if (sa.modules.some(m => store.selectedIds.includes(m.id))) {
+            content = <SubArrayPanel subArray={sa} />;
+            break;
+          }
         }
       }
       break;
     }
     case 'inverter': {
       const inv = store.inverters.find(i => i.id === selectedId);
-      if (inv) return <InverterPanel inverter={inv} />;
+      if (inv) content = <InverterPanel inverter={inv} />;
       break;
     }
     case 'dimension': {
       const dim = store.dimensions.find(d => d.id === selectedId);
-      if (dim) return <DimensionPanel dimId={dim.id} p1={dim.p1} p2={dim.p2} />;
+      if (dim) content = <DimensionPanel dimId={dim.id} p1={dim.p1} p2={dim.p2} />;
       break;
     }
     case 'textBlock': {
       const tb = store.textBlocks.find(t => t.id === selectedId);
-      if (tb) return <TextBlockPanel tb={tb} />;
+      if (tb) content = <TextBlockPanel tb={tb} />;
       break;
     }
   }
 
-  return <DesignSummary />;
+  return (
+    <div className="studio-right-panel-wrapper">
+      <div style={{ padding: '12px 16px', background: '#1e293b', borderBottom: '1px solid #334155', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <span style={{ fontSize: 13, color: '#94a3b8', textTransform: 'uppercase', fontWeight: 700, letterSpacing: '0.5px' }}>Properties</span>
+        <button onClick={() => store.clearSelection()} style={{ background: 'transparent', border: 'none', color: '#f1f5f9', cursor: 'pointer', fontSize: 22, lineHeight: 1, padding: 0 }}>&times;</button>
+      </div>
+      <div className="studio-right-panel">
+        {content}
+      </div>
+    </div>
+  );
 }
 
 // ─── Design Summary (default) ────────────────────────────────────────────────
@@ -205,14 +235,25 @@ function RoofPanel({ roof }: { roof: DesignRoof }) {
   };
 
   const handleFillFace = () => {
-    const spec = MODULE_DATABASE[1]; // Default: Waaree 540W
+    const defaultSpecId = store.projectConfig?.defaultModuleId || MODULE_DATABASE[0].id;
+    const spec = MODULE_DATABASE.find(m => m.id === defaultSpecId) || MODULE_DATABASE[0];
     const mw = spec.widthMm / 1000 * store.pxPerMeter;
     const mh = spec.lengthMm / 1000 * store.pxPerMeter;
     const setbackPx = ((roof.setbacks.n + roof.setbacks.e + roof.setbacks.s + roof.setbacks.w) / 4) * store.pxPerMeter;
 
-    const obsPolygons = store.obstructions
-      .filter(o => o.roofId === roof.id && o.vertices.length >= 3)
-      .map(o => o.vertices);
+    const obsPolygons: Point2D[][] = [];
+    for (const o of store.obstructions.filter((o: DesignObstruction) => o.roofId === roof.id)) {
+      if (o.vertices.length >= 3) {
+        // Polygon-based obstructions (rectangle, polygon, building, elevated, etc.)
+        obsPolygons.push(o.vertices);
+      } else if (o.center && o.radius) {
+        // Center+radius obstructions (tank, cylinder, dish, chimney, windmill)
+        obsPolygons.push(obstructionToPolygon(o.center, o.radius + 5)); // +5px safety
+      } else if (o.center) {
+        // Center-only obstructions (default 20px radius)
+        obsPolygons.push(obstructionToPolygon(o.center, 20));
+      }
+    }
 
     const rowSpPx = autoRowSpacingPx(spec.lengthMm / 1000, roof.tilt, store.latitude, store.pxPerMeter);
 
@@ -266,9 +307,10 @@ function RoofPanel({ roof }: { roof: DesignRoof }) {
           <span className="panel-label">Template</span>
           <select className="panel-select" value={roof.templateType}
             onChange={e => handleUpdate({ templateType: e.target.value as any })}>
-            <option value="tilted_mount">Tilted Mount</option>
-            <option value="roof_mount">Roof Mount</option>
+            <option value="tilted_mount">Flat Roof</option>
+            <option value="roof_mount">Pitched Roof</option>
             <option value="ew_tracking">E-W Tracking</option>
+            <option value="ground_mount">Ground Mount</option>
           </select>
         </div>
 
@@ -344,7 +386,7 @@ function RoofPanel({ roof }: { roof: DesignRoof }) {
           ◫ Fill Face
         </button>
         <button className="panel-btn" onClick={() => setShowFillModal(true)} style={{ marginTop: 8 }}>
-          ⚙ Fill Face Settings
+           Fill Face Settings
         </button>
         <button className="panel-btn" onClick={() => store.setActiveTool('add_table')} style={{ marginTop: 8 }}>
           + Add Table
@@ -353,7 +395,7 @@ function RoofPanel({ roof }: { roof: DesignRoof }) {
 
       <div className="panel-section">
         <button className="panel-btn panel-btn-danger" onClick={() => store.deleteRoof(roof.id)}>
-          🗑 Delete Roof
+           Delete Roof
         </button>
       </div>
     </div>
@@ -393,7 +435,7 @@ function ObstructionPanel({ obs }: { obs: DesignObstruction }) {
         <button className="panel-btn panel-btn-primary"
           onClick={() => store.updateObstruction(obs.id, {})} >Update</button>
         <button className="panel-btn panel-btn-danger" style={{ marginTop: 8 }}
-          onClick={() => store.deleteObstruction(obs.id)}>🗑 Delete</button>
+          onClick={() => store.deleteObstruction(obs.id)}> Delete</button>
       </div>
     </div>
   );
@@ -426,24 +468,10 @@ function TreePanel({ obs }: { obs: DesignObstruction }) {
       </div>
 
       <div className="panel-section">
-        <div className="panel-section-title">Tree Model</div>
-        <div className="tree-model-grid">
-          {TREE_MODELS.map(tm => (
-            <div key={tm.type}
-              className={`tree-model-card ${obs.treeModel === tm.type ? 'selected' : ''}`}
-              onClick={() => store.updateObstruction(obs.id, { treeModel: tm.type })}>
-              <div className="tree-model-icon">{tm.icon}</div>
-              <div>{tm.label}</div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="panel-section">
         <button className="panel-btn panel-btn-primary"
           onClick={() => store.updateObstruction(obs.id, {})}>Update</button>
         <button className="panel-btn panel-btn-danger" style={{ marginTop: 8 }}
-          onClick={() => store.deleteObstruction(obs.id)}>🗑 Delete</button>
+          onClick={() => store.deleteObstruction(obs.id)}> Delete</button>
       </div>
     </div>
   );
@@ -489,9 +517,10 @@ function SubArrayPanel({ subArray }: { subArray: DesignSubArray }) {
           <span className="panel-label">Template</span>
           <select className="panel-select" value={subArray.templateType}
             onChange={e => handleUpdate({ templateType: e.target.value as any })}>
-            <option value="tilted_mount">Tilted Mount</option>
-            <option value="roof_mount">Roof Mount</option>
+            <option value="tilted_mount">Flat Roof</option>
+            <option value="roof_mount">Pitched Roof</option>
             <option value="ew_tracking">E-W Tracking</option>
+            <option value="ground_mount">Ground Mount</option>
           </select>
         </div>
 
@@ -587,11 +616,70 @@ function SubArrayPanel({ subArray }: { subArray: DesignSubArray }) {
         <button className="panel-btn panel-btn-primary" onClick={() => handleUpdate({})}>Update</button>
         {store.solarAccessRun && (
           <button className="panel-btn panel-btn-success" style={{ marginTop: 8 }}>
-            ⚡ Optimize
+             Optimize
           </button>
         )}
         <button className="panel-btn panel-btn-danger" style={{ marginTop: 8 }}
-          onClick={() => store.deleteSubArray(subArray.id)}>🗑 Delete Sub-Array</button>
+          onClick={() => store.deleteSubArray(subArray.id)}> Delete Sub-Array</button>
+      </div>
+    </div>
+  );
+}
+
+// ─── Module Panel (Single Panel Selected) ────────────────────────────────────
+
+function ModulePanel({ module, subArray }: { module: DesignModule, subArray: DesignSubArray }) {
+  const store = useDesignStore();
+  const defaultSpecId = store.projectConfig?.defaultModuleId || MODULE_DATABASE[0].id;
+  const spec = MODULE_DATABASE.find(m => m.id === subArray.moduleSpecId) || MODULE_DATABASE.find(m => m.id === defaultSpecId) || MODULE_DATABASE[0];
+  
+  const estimatedGen = spec.wattage * 1.35 * (module.solarAccess !== undefined ? module.solarAccess : 1); // rough estimate per year
+  
+  return (
+    <div className="studio-right-panel">
+      <div className="panel-section">
+        <div className="panel-section-title">Single Panel Details</div>
+        <div className="panel-field-row">
+          <span className="panel-label">Model</span>
+          <span style={{ fontWeight: 600, fontSize: 12 }}>{spec.brand} {spec.model}</span>
+        </div>
+        <div className="panel-field-row">
+          <span className="panel-label">Wattage</span>
+          <span style={{ fontWeight: 600 }}>{spec.wattage} Wp</span>
+        </div>
+        <div className="panel-field-row">
+          <span className="panel-label">Position</span>
+          <span>Row {module.row}, Col {module.col}</span>
+        </div>
+      </div>
+
+      <div className="panel-section">
+        <div className="panel-section-title">Performance</div>
+        <div className="panel-field-row">
+          <span className="panel-label">Solar Access</span>
+          {module.solarAccess !== undefined ? (
+            <span style={{ fontWeight: 600, color: module.solarAccess > 0.8 ? '#10b981' : '#ef4444' }}>
+              {(module.solarAccess * 100).toFixed(1)}%
+            </span>
+          ) : (
+            <span style={{ color: '#94a3b8' }}>Not Computed</span>
+          )}
+        </div>
+        <div className="panel-field-row">
+          <span className="panel-label">Est. Generation</span>
+          <span>{(estimatedGen).toFixed(1)} kWh/yr</span>
+        </div>
+      </div>
+
+      <div className="panel-section">
+        <button className="panel-btn" style={{ background: '#3b82f6', color: '#fff' }}
+          onClick={() => store.selectObjects(subArray.modules.map(m => m.id), 'module')}>
+          Edit Entire Sub-Array
+        </button>
+        <button className="panel-btn panel-btn-danger" style={{ marginTop: 8 }}
+          onClick={() => store.deleteModules([module.id])}>
+           Delete Panel
+        </button>
       </div>
     </div>
   );
@@ -626,6 +714,23 @@ function MountingStructurePanel({ subArray }: { subArray: DesignSubArray }) {
 
   const groupedBOM = groupBOM(bom);
 
+  const allowedMountingTypes = useMemo(() => {
+    switch (subArray.templateType) {
+      case 'roof_mount': // Pitched Roof
+        return ['flush_roof'];
+      case 'ground_mount': // Ground Mount
+        return ['fixed_tilt_single', 'fixed_tilt_double', 'sat_single_axis'];
+      case 'tilted_mount': // Flat Roof
+        return ['elevated_roof', 'fixed_tilt_single', 'fixed_tilt_double', 'east_west', 'ballasted_roof'];
+      case 'ew_tracking':
+        return ['east_west'];
+      default:
+        return MOUNTING_TYPES.map(t => t.value);
+    }
+  }, [subArray.templateType]);
+
+  const filteredMountingTypes = MOUNTING_TYPES.filter(t => allowedMountingTypes.includes(t.value));
+
   return (
     <>
       <div className="panel-section">
@@ -634,7 +739,7 @@ function MountingStructurePanel({ subArray }: { subArray: DesignSubArray }) {
           <span className="panel-label">Type</span>
           <select className="panel-select" value={config.structureType}
             onChange={e => updateStructureType(e.target.value as MountingStructureType)}>
-            {MOUNTING_TYPES.map(type => (
+            {filteredMountingTypes.map(type => (
               <option key={type.value} value={type.value}>{type.icon} {type.label}</option>
             ))}
           </select>
@@ -843,7 +948,7 @@ function InverterPanel({ inverter }: { inverter: DesignInverter }) {
                     <div key={str.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                       <span>String {si + 1}: {count} modules</span>
                       <span className={`string-badge ${isValid ? 'string-valid' : 'string-invalid'}`}>
-                        {isValid ? '✓' : '✗'} {count}/{invSpec.minString}–{invSpec.maxString}
+                        {isValid ? '' : ''} {count}/{invSpec.minString}–{invSpec.maxString}
                       </span>
                     </div>
                   );
@@ -857,8 +962,8 @@ function InverterPanel({ inverter }: { inverter: DesignInverter }) {
       </div>
 
       <div className="panel-section">
-        <button className="panel-btn" onClick={() => setShowWireCalc(!showWireCalc)}>
-          🔌 Wire Size Calculator
+        <button className={`panel-btn ${showWireCalc ? 'active' : ''}`} onClick={() => setShowWireCalc(!showWireCalc)}>
+           Wire Size Calculator
         </button>
 
         {showWireCalc && invSpec && (
@@ -880,7 +985,7 @@ function InverterPanel({ inverter }: { inverter: DesignInverter }) {
               // Use first string for calculation
               const firstStr = inverter.strings[0];
               const modCount = firstStr?.moduleIds.length || 10;
-              const spec0 = MODULE_DATABASE[1]; // default spec
+              const spec0 = MODULE_DATABASE.find(m => m.id === store.projectConfig?.defaultModuleId) || MODULE_DATABASE[0];
               const result = calculateWireSize({
                 stringVoltageVoc: spec0.voc * modCount,
                 stringCurrentIsc: spec0.isc,
@@ -890,8 +995,12 @@ function InverterPanel({ inverter }: { inverter: DesignInverter }) {
               return (
                 <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8 }}>
                   <div className="panel-field-row">
-                    <span>Min Area</span>
+                    <span>Min Area (for VD)</span>
                     <span style={{ fontWeight: 600 }}>{result.minCrossSectionMm2} mm²</span>
+                  </div>
+                  <div className="panel-field-row">
+                    <span>Req. Ampacity</span>
+                    <span style={{ fontWeight: 600 }}>{result.requiredAmpacityA} A (Derate: {result.deratingFactor})</span>
                   </div>
                   <div className="panel-field-row">
                     <span>Recommended</span>
@@ -910,7 +1019,7 @@ function InverterPanel({ inverter }: { inverter: DesignInverter }) {
 
       <div className="panel-section">
         <button className="panel-btn panel-btn-danger"
-          onClick={() => store.deleteInverter(inverter.id)}>🗑 Delete Inverter</button>
+          onClick={() => store.deleteInverter(inverter.id)}> Delete Inverter</button>
       </div>
     </div>
   );
@@ -933,7 +1042,7 @@ function DimensionPanel({ dimId, p1, p2 }: { dimId: string; p1: any; p2: any }) 
       </div>
       <div className="panel-section">
         <button className="panel-btn panel-btn-danger"
-          onClick={() => store.deleteDimension(dimId)}>🗑 Delete</button>
+          onClick={() => store.deleteDimension(dimId)}> Delete</button>
       </div>
     </div>
   );
@@ -969,7 +1078,7 @@ function TextBlockPanel({ tb }: { tb: any }) {
         <button className="panel-btn panel-btn-primary"
           onClick={() => store.updateTextBlock(tb.id, {})}>Update</button>
         <button className="panel-btn panel-btn-danger" style={{ marginTop: 8 }}
-          onClick={() => store.deleteTextBlock(tb.id)}>🗑 Delete</button>
+          onClick={() => store.deleteTextBlock(tb.id)}> Delete</button>
       </div>
     </div>
   );

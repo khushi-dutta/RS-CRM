@@ -1,13 +1,15 @@
 import React, { useState, useEffect } from 'react';
-import { Drawer, List, Badge, Button, Typography, Empty, Spin, Divider, Tag } from 'antd';
-import { Bell, X, Check, CheckCheck, Trash2, Clock, AlertTriangle, Package, User } from 'lucide-react';
+import { List } from 'antd';
+import { Bell, CheckCheck, Trash2, Clock, Package, User } from 'lucide-react';
 import { api } from '../lib/api';
 import { useNotificationStore } from '../store/notificationStore';
 import { formatDistanceToNow } from 'date-fns';
 import { NotificationDemo } from './NotificationDemo';
+import { SlideOverDrawer } from './ui/SlideOverDrawer';
+import { Button } from './ui/Button';
+import { StatusBadge } from './ui/Badge';
+import { EmptyState } from './ui/EmptyState';
 import '../styles/notifications.css';
-
-const { Text, Title } = Typography;
 
 interface Notification {
   id: string;
@@ -30,33 +32,15 @@ const getNotificationIcon = (type: string) => {
     case 'TASK_DUE_SOON':
     case 'TASK_OVERDUE':
     case 'TASK_OVERDUE_ALERT':
-      return <Clock size={16} className="text-orange-500" />;
+      return <Clock size={16} strokeWidth={1.5} className="text-[#B45309]" />;
     case 'TASK_ASSIGNED':
     case 'TASK_COMPLETED':
-      return <User size={16} className="text-blue-500" />;
+      return <User size={16} strokeWidth={1.5} className="text-[#0071E3]" />;
     case 'LOW_STOCK':
     case 'LOW_STOCK_SUMMARY':
-      return <Package size={16} className="text-red-500" />;
+      return <Package size={16} strokeWidth={1.5} className="text-[#B91C1C]" />;
     default:
-      return <Bell size={16} className="text-gray-500" />;
-  }
-};
-
-const getNotificationColor = (type: string) => {
-  switch (type) {
-    case 'TASK_OVERDUE':
-    case 'TASK_OVERDUE_ALERT':
-    case 'LOW_STOCK':
-      return 'red';
-    case 'TASK_DUE_SOON':
-      return 'orange';
-    case 'TASK_ASSIGNED':
-    case 'TASK_COMPLETED':
-      return 'blue';
-    case 'LOW_STOCK_SUMMARY':
-      return 'volcano';
-    default:
-      return 'default';
+      return <Bell size={16} strokeWidth={1.5} className="text-[#6E6E73]" />;
   }
 };
 
@@ -89,10 +73,8 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({ visible, o
   const markAsRead = async (id: string) => {
     try {
       await api.patch(`/notifications/${id}/read`);
-      setNotifications(prev => 
-        prev.map(n => n.id === id ? { ...n, isRead: true } : n)
-      );
-      setUnreadCount(prev => Math.max(0, prev - 1));
+      setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
+      setUnreadCount((prev) => Math.max(0, prev - 1));
     } catch (error) {
       console.error('Error marking notification as read:', error);
     }
@@ -101,7 +83,7 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({ visible, o
   const markAllAsRead = async () => {
     try {
       await api.patch('/notifications/read-all');
-      setNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
+      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
       setUnreadCount(0);
     } catch (error) {
       console.error('Error marking all notifications as read:', error);
@@ -111,10 +93,10 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({ visible, o
   const deleteNotification = async (id: string) => {
     try {
       await api.delete(`/notifications/${id}`);
-      setNotifications(prev => prev.filter(n => n.id !== id));
-      const notification = notifications.find(n => n.id === id);
+      const notification = notifications.find((n) => n.id === id);
+      setNotifications((prev) => prev.filter((n) => n.id !== id));
       if (notification && !notification.isRead) {
-        setUnreadCount(prev => Math.max(0, prev - 1));
+        setUnreadCount((prev) => Math.max(0, prev - 1));
       }
     } catch (error) {
       console.error('Error deleting notification:', error);
@@ -125,127 +107,103 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({ visible, o
     if (!notification.isRead) {
       markAsRead(notification.id);
     }
-    
-    // Navigate to relevant page based on entity type
-    if (notification.entityType === 'TASK' && notification.entityId) {
-      // You can add navigation logic here
-      console.log('Navigate to task:', notification.entityId);
-    }
   };
 
   return (
-    <Drawer
-      title={
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Bell size={20} />
-            <span>Notifications</span>
-            {unreadCount > 0 && (
-              <Badge count={unreadCount} size="small" />
-            )}
-          </div>
-          {unreadCount > 0 && (
-            <Button
-              type="text"
-              size="small"
-              icon={<CheckCheck size={16} />}
-              onClick={markAllAsRead}
-              className="text-blue-600 hover:text-blue-700"
-            >
-              Mark all read
-            </Button>
-          )}
-        </div>
-      }
-      placement="right"
-      onClose={onClose}
+    <SlideOverDrawer
       open={visible}
-      width={400}
-      className="notification-drawer"
-      styles={{
-        body: { padding: 0 }
-      }}
-    >
-      <div className="notification-demo-section p-4 border-b border-gray-200 dark:border-gray-700">
-        <NotificationDemo onRefresh={fetchNotifications} />
-      </div>
-      
-      <div className="notification-list-container">
-        {loading ? (
-          <div className="flex justify-center items-center h-32">
-            <Spin size="large" />
-          </div>
-        ) : notifications.length === 0 ? (
-          <div className="notification-empty-state p-6">
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description={
-                <div className="text-center">
-                  <div className="text-gray-500 dark:text-gray-400 mb-2">No notifications yet</div>
-                  <div className="text-sm text-gray-400">Use the demo buttons above to create sample notifications</div>
-                </div>
-              }
-            />
-          </div>
+      onClose={onClose}
+      width={480}
+      noPadding
+      title="Notifications"
+      subtitle={
+        unreadCount > 0 ? (
+          <span className="tabular-nums">{unreadCount} unread updates</span>
         ) : (
-          <List
-            dataSource={notifications}
-            renderItem={(notification) => (
-              <List.Item
-                className={`notification-item cursor-pointer transition-colors hover:bg-gray-50 dark:hover:bg-gray-800 px-4 py-3 ${
-                  !notification.isRead ? 'bg-blue-50 dark:bg-blue-900/20 border-l-4 border-l-blue-500' : ''
-                }`}
-                onClick={() => handleNotificationClick(notification)}
-                actions={[
-                  <Button
-                    type="text"
-                    size="small"
-                    icon={<Trash2 size={14} />}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      deleteNotification(notification.id);
-                    }}
-                    className="text-gray-400 hover:text-red-500"
-                  />
-                ]}
-              >
-                <List.Item.Meta
-                  avatar={
-                    <div className="flex items-center justify-center w-10 h-10 rounded-full bg-gray-100 dark:bg-gray-700">
-                      {getNotificationIcon(notification.type)}
-                    </div>
-                  }
-                  title={
-                    <div className="flex items-center justify-between">
-                      <Text strong={!notification.isRead} className="text-sm">
-                        {notification.title}
-                      </Text>
-                      <div className="flex items-center gap-2">
-                        {!notification.isRead && (
-                          <div className="w-2 h-2 bg-blue-500 rounded-full notification-badge" />
-                        )}
-                        <Tag color={getNotificationColor(notification.type)}>
-                          {notification.type.replace(/_/g, ' ')}
-                        </Tag>
-                      </div>
-                    </div>
-                  }
-                  description={
-                    <div className="space-y-1">
-                      <Text className="text-xs text-gray-600 dark:text-gray-400">
-                        {notification.message}
-                      </Text>
-                      <Text className="text-xs text-gray-400">
-                        {formatDistanceToNow(new Date(notification.createdAt), { addSuffix: true })}
-                      </Text>
-                    </div>
-                  }
-                />
-              </List.Item>
-            )}
-          />
-        )}
-      </div>
-    </Drawer>
+          'All caught up'
+        )
+      }
+      headerExtra={
+        unreadCount > 0 ? (
+          <Button
+            variant="ghost"
+            size="compact"
+            icon={<CheckCheck size={14} strokeWidth={1.5} />}
+            onClick={markAllAsRead}
+            className="text-[#0071E3]"
+          >
+            Mark all read
+          </Button>
+        ) : null
+      }
+    >
+      <NotificationDemo onRefresh={fetchNotifications} />
+
+      {loading ? (
+        <div className="p-6 space-y-3">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="h-16 rounded-[8px] skeleton-shimmer" />
+          ))}
+        </div>
+      ) : notifications.length === 0 ? (
+        <EmptyState
+          icon={<Bell size={20} strokeWidth={1.5} />}
+          title="No notifications yet"
+          description="Use the sample controls above to preview real-time alerts."
+        />
+      ) : (
+        <List
+          dataSource={notifications}
+          renderItem={(notification) => (
+            <div
+              key={notification.id}
+              onClick={() => handleNotificationClick(notification)}
+              className={`flex items-start gap-3 px-5 py-3.5 border-b border-[rgba(0,0,0,0.07)] dark:border-white/10 cursor-pointer hover:bg-[#F5F5F7] dark:hover:bg-white/5 transition-colors ${
+                !notification.isRead ? 'bg-[rgba(0,113,227,0.04)]' : ''
+              }`}
+            >
+              <div className="w-9 h-9 rounded-full bg-[#F2F2F7] dark:bg-white/10 flex items-center justify-center shrink-0 mt-0.5">
+                {getNotificationIcon(notification.type)}
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`text-[13.5px] truncate ${
+                      !notification.isRead
+                        ? 'font-semibold text-[#1D1D1F] dark:text-white'
+                        : 'font-medium text-[#1D1D1F] dark:text-[#F5F5F7]'
+                    }`}
+                  >
+                    {notification.title}
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {!notification.isRead && <span className="w-2 h-2 rounded-full bg-[#0071E3]" />}
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Delete notification"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        deleteNotification(notification.id);
+                      }}
+                      icon={<Trash2 size={14} strokeWidth={1.5} />}
+                    />
+                  </div>
+                </div>
+                <p className="text-[12.5px] text-[#6E6E73] dark:text-[#A1A1A6] mt-0.5 mb-1.5">
+                  {notification.message}
+                </p>
+                <div className="flex items-center gap-2">
+                  <StatusBadge status={notification.type} dot={false} />
+                  <span className="text-[11.5px] text-[#86868B] tabular-nums">
+                    {formatDistanceToNow(new Date(notification.createdAt), { addSuffix: true })}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+        />
+      )}
+    </SlideOverDrawer>
   );
 };

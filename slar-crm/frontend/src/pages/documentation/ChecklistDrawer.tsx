@@ -1,229 +1,256 @@
-import React, { useState, useEffect } from 'react';
-import { Drawer, Card, Input, Select, Button, Switch, Divider, Progress, Upload, message } from 'antd';
-import { Download, Upload as UploadIcon, CheckCircle2, FileText, FileSignature, Zap } from 'lucide-react';
-
-const { Option } = Select;
+import React, { useEffect, useState } from 'react';
+import { Alert, Input, Progress, Select, Spin, Switch, message } from 'antd';
+import { CheckCircle2, Download, FileText, Upload as UploadIcon } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api } from '../../lib/api';
+import { ACCEPTED_FILES, errorText, fileProblem, openDocument, saveFile, uploadCustomerFiles } from '../../lib/documents';
+import { SlideOverDrawer } from '../../components/ui/SlideOverDrawer';
+import { Button } from '../../components/ui/Button';
+import { Card } from '../../components/ui/Card';
 
 interface ChecklistDrawerProps {
-  visible: boolean;
+  customer: { id: string; name: string; customerCode: string } | null;
   onClose: () => void;
-  customer: any;
-  onUpdate: (updatedData: any) => void;
 }
 
-const ChecklistDrawer: React.FC<ChecklistDrawerProps> = ({ visible, onClose, customer, onUpdate }) => {
-  const [formData, setFormData] = useState<any>({
-    pmSuryaAppNo: '',
-    pmSuryaStatus: 'PENDING',
-    cmSchemeApplicable: false,
-    cmSchemeAppNo: '',
-    cmSchemeStatus: 'PENDING',
-    loanApplicable: false,
-    loanAppNo: '',
-    loanStatus: 'NA',
-    netMeteringAppNo: '',
-    netMeteringStatus: 'PENDING',
+const APPLICATION_STATUSES = [
+  { value: 'PENDING', label: 'Pending' },
+  { value: 'SUBMITTED', label: 'Submitted' },
+  { value: 'APPROVED', label: 'Approved' },
+  { value: 'REJECTED', label: 'Rejected' },
+];
+const LOAN_STATUSES = [
+  { value: 'PENDING', label: 'Pending' },
+  { value: 'SUBMITTED', label: 'Submitted' },
+  { value: 'SANCTIONED', label: 'Sanctioned' },
+  { value: 'DISBURSED', label: 'Disbursed' },
+];
+
+const APPLICATIONS = [
+  { title: 'PM Surya Ghar Scheme', number: 'pmSuryaAppNo', status: 'pmSuryaStatus', done: 'APPROVED', options: APPLICATION_STATUSES },
+  { title: 'CM Scheme (State Level)', number: 'cmSchemeAppNo', status: 'cmSchemeStatus', done: 'APPROVED', options: APPLICATION_STATUSES, toggle: 'cmSchemeApplicable', none: 'Not applicable for this customer' },
+  { title: 'Loan Application', number: 'loanAppNo', status: 'loanStatus', done: 'DISBURSED', options: LOAN_STATUSES, toggle: 'loanApplicable', none: 'No loan opted' },
+  { title: 'Net Metering Process', number: 'netMeteringAppNo', status: 'netMeteringStatus', done: 'APPROVED', options: APPLICATION_STATUSES },
+];
+
+const PAPERS = [
+  { label: 'Aadhaar (front)', type: 'AADHAAR_FRONT' },
+  { label: 'Aadhaar (back)', type: 'AADHAAR_BACK' },
+  { label: 'Electricity Bill', type: 'ELECTRICITY_BILL' },
+  { label: 'Agreement', type: 'AGREEMENT' },
+];
+
+const FIELDS = APPLICATIONS.flatMap((a) => [a.number, a.status, ...(a.toggle ? [a.toggle] : [])]);
+
+const ChecklistDrawer: React.FC<ChecklistDrawerProps> = ({ customer, onClose }) => {
+  const queryClient = useQueryClient();
+  const [form, setForm] = useState<any>(null);
+  const id = customer?.id;
+
+  const checklist = useQuery({
+    queryKey: ['documentation-checklist', id],
+    queryFn: async () => (await api.get(`/documentation/checklist/${id}`)).data.data,
+    enabled: !!id,
+    refetchOnWindowFocus: false,
+    staleTime: 0,
+    gcTime: 0,
+  });
+  const documents = useQuery({
+    queryKey: ['customer', id],
+    queryFn: async () => (await api.get(`/customers/${id}`)).data.data,
+    enabled: !!id,
   });
 
-  const [downloadingUrl, setDownloadingUrl] = useState('');
-
   useEffect(() => {
-    if (customer) {
-      // Setup mock initial state based on customer completion
-      // In a real app, GET /api/documentation/checklist/:customerId
-      const isComplete = customer.completionPercentage === 100;
-      setFormData({
-        pmSuryaAppNo: isComplete ? 'PM-12345' : 'PM-123',
-        pmSuryaStatus: isComplete ? 'APPROVED' : 'SUBMITTED',
-        cmSchemeApplicable: customer.schemes?.includes('CM Scheme'),
-        cmSchemeAppNo: isComplete ? 'CM-987' : '',
-        cmSchemeStatus: isComplete ? 'APPROVED' : 'PENDING',
-        loanApplicable: customer.schemes?.includes('Loan'),
-        loanAppNo: isComplete ? 'LN-555' : '',
-        loanStatus: isComplete ? 'DISBURSED' : 'PENDING',
-        netMeteringAppNo: isComplete ? 'NM-444' : '',
-        netMeteringStatus: isComplete ? 'APPROVED' : 'PENDING',
-      });
-    }
-  }, [customer]);
+    setForm(checklist.data ? Object.fromEntries(FIELDS.map((f) => [f, checklist.data[f]])) : null);
+  }, [checklist.data]);
 
-  const calculateCompletion = () => {
-    let total = 2; // PM Surya + Net Metering
-    let completed = 0;
-    
-    if (formData.pmSuryaStatus === 'APPROVED') completed++;
-    if (formData.netMeteringStatus === 'APPROVED') completed++;
-    
-    if (formData.cmSchemeApplicable) {
-      total++;
-      if (formData.cmSchemeStatus === 'APPROVED') completed++;
-    }
-    
-    if (formData.loanApplicable) {
-      total++;
-      if (formData.loanStatus === 'DISBURSED') completed++;
-    }
-    
-    return total > 0 ? Math.round((completed / total) * 100) : 0;
+  const save = useMutation({
+    mutationFn: () => api.patch(`/documentation/checklist/${id}`, form),
+    onSuccess: (res) => {
+      message.success(res.data.data.completedAt ? 'All documents approved. Site survey can now proceed.' : 'Checklist saved');
+      ['documentation-my-customers', 'customer', 'documentation-checklist'].forEach((key) =>
+        queryClient.invalidateQueries({ queryKey: [key] })
+      );
+      onClose();
+    },
+    onError: (err) => message.error(errorText(err, 'The checklist was not saved. Please try again.')),
+  });
+
+  const upload = useMutation({
+    mutationFn: ({ type, files }: { type: string; files: File[] }) => uploadCustomerFiles(id!, type, files),
+    onSuccess: () => {
+      message.success('Document uploaded');
+      queryClient.invalidateQueries({ queryKey: ['customer', id] });
+    },
+    onError: (err) => message.error(errorText(err, 'The upload failed. Please try again.')),
+  });
+
+  const pickFiles = (type: string) => (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    const problem = fileProblem(files);
+    if (problem) message.error(problem);
+    else if (files.length) upload.mutate({ type, files });
   };
 
-  const handleSave = () => {
-    // PATCH /api/documentation/checklist/:customerId
-    const completionPercentage = calculateCompletion();
-    message.success('Checklist updated successfully');
-    onUpdate({ ...customer, completionPercentage });
-  };
+  const downloadAll = useMutation({
+    mutationFn: async () => (await api.get(`/documents/customer/${id}/download-all`, { responseType: 'blob' })).data,
+    onSuccess: (zip) => saveFile(zip, `${customer?.customerCode}-documents.zip`),
+    onError: () => message.error('The documents could not be downloaded'),
+  });
 
-  const handleDownloadAll = async () => {
-    // GET /api/documents/customer/:customerId/download-all
-    message.loading({ content: 'Generating ZIP archive...', key: 'dl' });
-    setTimeout(() => {
-      message.success({ content: 'Download started!', key: 'dl' });
-      // In real scenario navigate to URL or trigger anchor click
-    }, 1500);
-  };
-
-  const currentCompletion = calculateCompletion();
+  const active = form ? APPLICATIONS.filter((a) => !a.toggle || form[a.toggle]) : [];
+  const percent = active.length ? Math.round((active.filter((a) => form[a.status] === a.done).length / active.length) * 100) : 0;
+  const set = (changes: any) => setForm({ ...form, ...changes });
+  const uploaded: any[] = documents.data?.documents || [];
 
   return (
-    <Drawer
-      title={<span className="font-bold text-lg dark:text-white">Documentation Checklist - {customer?.name}</span>}
-      width={600}
+    <SlideOverDrawer
+      open={!!customer}
       onClose={onClose}
-      visible={visible}
-      className="dark:bg-[#111]"
-      bodyStyle={{ paddingBottom: 80 }}
+      width={600}
+      title={`Documentation Checklist — ${customer?.name || ''}`}
+      subtitle={customer ? <span className="font-mono tabular-nums">{customer.customerCode}</span> : null}
       footer={
-        <div className="flex justify-between items-center px-4 py-2 dark:bg-apple-cardDark">
-           <div className="flex items-center space-x-3">
-             <div className="text-sm font-medium text-apple-textMuted dark:text-apple-gray">Completion</div>
-             <Progress percent={currentCompletion} size="small" className="w-32" />
-           </div>
-           <div className="space-x-3">
-             <Button onClick={onClose}>Cancel</Button>
-             <Button type="primary" onClick={handleSave}>Save Updates</Button>
-           </div>
+        <div className="flex flex-wrap justify-between items-center gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="text-[12.5px] font-medium text-[#6E6E73]">Completion</span>
+            <Progress percent={percent} size="small" strokeColor="#0071E3" className="w-28 m-0" />
+          </div>
+          <div className="flex gap-2">
+            <Button variant="secondary" onClick={onClose}>Cancel</Button>
+            <Button variant="primary" onClick={() => save.mutate()} loading={save.isPending} disabled={!form}>
+              Save Updates
+            </Button>
+          </div>
         </div>
       }
     >
-      {/* QUICK DOWNLOADS */}
-      <div className="apple-card">
-        <div className="flex items-center justify-between mb-3">
-           <h3 className="font-semibold text-sm text-apple-textLight dark:text-apple-textDark dark:text-slate-300 flex items-center">
-             <FileText size={16} className="mr-2 text-blue-500" /> Customer Documents
-           </h3>
-           <Button size="small" type="primary" ghost icon={<Download size={14} />} onClick={handleDownloadAll}>
-             Download ZIP
-           </Button>
-        </div>
-        <div className="grid grid-cols-3 gap-3">
-          <Button size="small" icon={<FileText size={14} />}>Aadhaar</Button>
-          <Button size="small" icon={<Zap size={14} />}>Elec. Bill</Button>
-          <Button size="small" icon={<FileSignature size={14} />}>Agreement</Button>
-        </div>
-      </div>
-
       <div className="space-y-4">
-        
-        {/* PM SURYA GHAR */}
-        <Card size="small" title={<span className="flex items-center font-semibold dark:text-gray-200"><CheckCircle2 size={16} className={`mr-2 ${formData.pmSuryaStatus === 'APPROVED' ? 'text-green-500' : 'text-apple-gray'}`} /> PM Surya Ghar Scheme</span>} className="shadow-sm dark:bg-apple-cardDark border-transparent">
-           <div className="grid grid-cols-2 gap-4">
-             <div>
-                <span className="block text-xs text-apple-textMuted dark:text-apple-gray mb-1">Application No.</span>
-                <Input value={formData.pmSuryaAppNo} onChange={e => setFormData({...formData, pmSuryaAppNo: e.target.value})} placeholder="Enter Ref No." />
-             </div>
-             <div>
-                <span className="block text-xs text-apple-textMuted dark:text-apple-gray mb-1">Status</span>
-                <Select className="w-full" value={formData.pmSuryaStatus} onChange={v => setFormData({...formData, pmSuryaStatus: v})}>
-                  <Option value="PENDING">Pending</Option>
-                  <Option value="SUBMITTED">Submitted</Option>
-                  <Option value="APPROVED">Approved <span className="text-green-500">✓</span></Option>
-                  <Option value="REJECTED">Rejected</Option>
-                </Select>
-             </div>
-             <div className="col-span-2">
-                <Upload action="/api/documents/upload" showUploadList={false}>
-                   <Button icon={<UploadIcon size={14} />} size="small">Upload Proof</Button>
-                </Upload>
-             </div>
-           </div>
-        </Card>
-
-        {/* CM SCHEME */}
-        <Card size="small" title={
-          <div className="flex items-center justify-between w-full">
-            <span className="flex items-center font-semibold dark:text-gray-200"><CheckCircle2 size={16} className={`mr-2 ${(formData.cmSchemeApplicable && formData.cmSchemeStatus === 'APPROVED') ? 'text-green-500' : 'text-apple-gray'}`} /> CM Scheme (State Level)</span>
-            <Switch size="small" checked={formData.cmSchemeApplicable} onChange={v => setFormData({...formData, cmSchemeApplicable: v})} />
+        <Card
+          title={
+            <span className="inline-flex items-center gap-2">
+              <FileText size={15} strokeWidth={1.5} className="text-[#0071E3]" /> Customer Documents
+            </span>
+          }
+          extra={
+            <Button
+              variant="secondary"
+              size="compact"
+              icon={<Download size={13} strokeWidth={1.5} />}
+              disabled={!uploaded.length}
+              loading={downloadAll.isPending}
+              onClick={() => downloadAll.mutate()}
+            >
+              Download ZIP
+            </Button>
+          }
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {PAPERS.map(({ label, type }) => {
+              const found = uploaded.find((d) => d.type === type);
+              return found ? (
+                <Button
+                  key={type}
+                  variant="secondary"
+                  size="compact"
+                  icon={<CheckCircle2 size={14} className="text-[#157F3D]" />}
+                  onClick={() => openDocument(found.id)}
+                >
+                  {label}
+                </Button>
+              ) : (
+                <label
+                  key={type}
+                  className="h-8 px-3 rounded-[8px] flex items-center justify-center gap-2 text-[12.5px] font-medium border border-dashed border-[#F59E0B]/60 bg-[#FEF6E7]/50 text-[#B45309] cursor-pointer hover:bg-[#FEF6E7] transition-colors"
+                >
+                  <UploadIcon size={13} strokeWidth={1.5} />
+                  <span>{label}: Upload</span>
+                  <input
+                    type="file"
+                    className="sr-only"
+                    accept={ACCEPTED_FILES}
+                    onChange={pickFiles(type)}
+                    disabled={documents.isLoading || upload.isPending}
+                  />
+                </label>
+              );
+            })}
           </div>
-        } className="shadow-sm dark:bg-apple-cardDark border-transparent">
-           {formData.cmSchemeApplicable ? (
-             <div className="grid grid-cols-2 gap-4 mt-2">
-               <div>
-                  <span className="block text-xs text-apple-textMuted dark:text-apple-gray mb-1">Application No.</span>
-                  <Input value={formData.cmSchemeAppNo} onChange={e => setFormData({...formData, cmSchemeAppNo: e.target.value})} placeholder="Enter Ref No." />
-               </div>
-               <div>
-                  <span className="block text-xs text-apple-textMuted dark:text-apple-gray mb-1">Status</span>
-                  <Select className="w-full" value={formData.cmSchemeStatus} onChange={v => setFormData({...formData, cmSchemeStatus: v})}>
-                    <Option value="PENDING">Pending</Option>
-                    <Option value="SUBMITTED">Submitted</Option>
-                    <Option value="APPROVED">Approved <span className="text-green-500">✓</span></Option>
-                  </Select>
-               </div>
-             </div>
-           ) : (
-             <div className="text-sm text-apple-gray italic">Not applicable for this customer</div>
-           )}
+          <label className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[#0071E3] cursor-pointer mt-3.5 hover:underline">
+            <UploadIcon size={13} strokeWidth={1.5} />
+            <span>Upload application proof or another document</span>
+            <input type="file" multiple className="sr-only" accept={ACCEPTED_FILES} onChange={pickFiles('OTHER')} disabled={upload.isPending} />
+          </label>
         </Card>
 
-        {/* LOAN PROCESS */}
-        <Card size="small" title={
-          <div className="flex items-center justify-between w-full">
-            <span className="flex items-center font-semibold dark:text-gray-200"><CheckCircle2 size={16} className={`mr-2 ${(formData.loanApplicable && formData.loanStatus === 'DISBURSED') ? 'text-green-500' : 'text-apple-gray'}`} /> Loan Application</span>
-            <Switch size="small" checked={formData.loanApplicable} onChange={v => setFormData({...formData, loanApplicable: v})} />
-          </div>
-        } className="shadow-sm dark:bg-apple-cardDark border-transparent">
-           {formData.loanApplicable ? (
-             <div className="grid grid-cols-2 gap-4 mt-2">
-               <div>
-                  <span className="block text-xs text-apple-textMuted dark:text-apple-gray mb-1">Loan Ref No.</span>
-                  <Input value={formData.loanAppNo} onChange={e => setFormData({...formData, loanAppNo: e.target.value})} placeholder="Bank Ref No." />
-               </div>
-               <div>
-                  <span className="block text-xs text-apple-textMuted dark:text-apple-gray mb-1">Status</span>
-                  <Select className="w-full" value={formData.loanStatus} onChange={v => setFormData({...formData, loanStatus: v})}>
-                    <Option value="PENDING">Pending</Option>
-                    <Option value="SUBMITTED">Submitted</Option>
-                    <Option value="SANCTIONED">Sanctioned</Option>
-                    <Option value="DISBURSED">Disbursed <span className="text-green-500">✓</span></Option>
-                  </Select>
-               </div>
-             </div>
-           ) : (
-             <div className="text-sm text-apple-gray italic">No loan opted</div>
-           )}
-        </Card>
+        {checklist.isError && (
+          <Alert
+            type="error"
+            showIcon
+            message="The checklist could not be loaded"
+            action={<Button variant="secondary" size="compact" onClick={() => checklist.refetch()}>Try Again</Button>}
+          />
+        )}
+        {!form && !checklist.isError && <div className="py-10 text-center"><Spin /></div>}
 
-        {/* NET METERING */}
-        <Card size="small" title={<span className="flex items-center font-semibold dark:text-gray-200"><CheckCircle2 size={16} className={`mr-2 ${formData.netMeteringStatus === 'APPROVED' ? 'text-green-500' : 'text-apple-gray'}`} /> Net Metering Process</span>} className="shadow-sm dark:bg-apple-cardDark border-transparent">
-           <div className="grid grid-cols-2 gap-4">
-             <div>
-                <span className="block text-xs text-apple-textMuted dark:text-apple-gray mb-1">DISCOM App No.</span>
-                <Input value={formData.netMeteringAppNo} onChange={e => setFormData({...formData, netMeteringAppNo: e.target.value})} placeholder="Enter DISCOM Ref." />
-             </div>
-             <div>
-                <span className="block text-xs text-apple-textMuted dark:text-apple-gray mb-1">Status</span>
-                <Select className="w-full" value={formData.netMeteringStatus} onChange={v => setFormData({...formData, netMeteringStatus: v})}>
-                  <Option value="PENDING">Pending</Option>
-                  <Option value="SUBMITTED">Submitted</Option>
-                  <Option value="APPROVED">Approved <span className="text-green-500">✓</span></Option>
-                </Select>
-             </div>
-           </div>
-        </Card>
-
+        {form &&
+          APPLICATIONS.map((a) => {
+            const applies = !a.toggle || form[a.toggle];
+            const isDone = applies && form[a.status] === a.done;
+            return (
+              <Card
+                key={a.title}
+                title={
+                  <span className="inline-flex items-center gap-2">
+                    <CheckCircle2 size={15} strokeWidth={1.75} className={isDone ? 'text-[#157F3D]' : 'text-[#86868B]'} />
+                    <span>{a.title}</span>
+                  </span>
+                }
+                extra={
+                  a.toggle && (
+                    <Switch
+                      size="small"
+                      checked={form[a.toggle]}
+                      aria-label={`${a.title} applies`}
+                      onChange={(on) =>
+                        set({ [a.toggle!]: on, ...(a.toggle === 'loanApplicable' ? { loanStatus: on ? 'PENDING' : 'NA' } : {}) })
+                      }
+                    />
+                  )
+                }
+              >
+                {applies ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <span className="block text-[12px] font-semibold text-[#6E6E73] mb-1.5">Application No.</span>
+                      <Input
+                        value={form[a.number] || ''}
+                        maxLength={100}
+                        onChange={(e) => set({ [a.number]: e.target.value })}
+                        placeholder="Enter reference number"
+                      />
+                    </div>
+                    <div>
+                      <span className="block text-[12px] font-semibold text-[#6E6E73] mb-1.5">Status</span>
+                      <Select
+                        className="w-full"
+                        value={form[a.status]}
+                        options={a.options}
+                        onChange={(v) => set({ [a.status]: v })}
+                        aria-label={`${a.title} status`}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-[13px] text-[#86868B]">{a.none}</div>
+                )}
+              </Card>
+            );
+          })}
       </div>
-    </Drawer>
+    </SlideOverDrawer>
   );
 };
 

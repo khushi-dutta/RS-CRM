@@ -2,8 +2,7 @@ import { Request, Response } from 'express';
 import { prisma } from '../lib/clients';
 import { AuthenticatedRequest } from '../middlewares/auth';
 import { UserRole } from '@slar-crm/shared';
-import bcrypt from 'bcryptjs';
-import crypto from 'crypto';
+import { createTemporaryPassword } from '../utils/temporary-password';
 
 export const getDashboard = async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -55,7 +54,8 @@ export const createTeamMember = async (req: AuthenticatedRequest, res: Response)
     const dealerId = req.user?.dealerId;
     if (!dealerId) return res.status(403).json({ success: false, error: 'Not a dealer' });
 
-    const { name, email, phone, role, zoneId } = req.body;
+    const { name, phone, role, zoneId } = req.body;
+    const email = req.body.email?.trim().toLowerCase(); // login looks emails up in lower case
 
     // DEALER_ADMIN cannot spawn other DEALER_ADMINs
     const allowedRoles = [
@@ -69,24 +69,23 @@ export const createTeamMember = async (req: AuthenticatedRequest, res: Response)
     const exists = await prisma.user.findUnique({ where: { email } });
     if (exists) return res.status(400).json({ success: false, error: 'Email already in use' });
 
-    const tempPassword = crypto.randomBytes(4).toString('hex');
-    const hashedPassword = await bcrypt.hash(tempPassword, 10);
+    const temporary = await createTemporaryPassword();
 
     const user = await prisma.user.create({
       data: {
         name,
         email,
         phone,
-        password: hashedPassword,
+        password: temporary.hash,
         role: role as UserRole,
         dealerId,
         zoneId,
       },
     });
 
-    // TODO: Send welcome email with tempPassword
-
-    res.status(201).json({ success: true, data: user });
+    // The only time anyone sees this password: the dealer admin passes it on
+    const { password: _hash, ...data } = user;
+    res.status(201).json({ success: true, data, temporaryPassword: temporary.password });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }

@@ -1,88 +1,145 @@
 import React, { useState } from 'react';
-import { Card, Table, Tag, DatePicker, Select, Input } from 'antd';
-import { Search, Filter, ArrowUpRight, ArrowDownRight, RefreshCcw } from 'lucide-react';
+import { DatePicker } from 'antd';
+import { useQuery } from '@tanstack/react-query';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import dayjs from 'dayjs';
+import { api } from '../../lib/api';
+import { DataTable } from '../../components/ui/DataTable';
+import { StatusBadge } from '../../components/ui/Badge';
+import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
-const { RangePicker } = DatePicker;
-const { Option } = Select;
-
-// Mock History
-const mockHistory = [
-  { id: 'TX-1001', date: '2026-03-22 09:30 AM', item: 'Trina Solar 540W', sku: 'TS-540', type: 'IN', qty: 200, ref: 'INV-44122', user: 'Rahul W.' },
-  { id: 'TX-1002', date: '2026-03-22 10:45 AM', item: 'Trina Solar 540W', sku: 'TS-540', type: 'OUT', qty: 15, ref: 'DISPATCH-CUST-8815', user: 'Rahul W.' },
-  { id: 'TX-1003', date: '2026-03-21 04:20 PM', item: 'Growatt MIN 5000', sku: 'GW-5K', type: 'OUT', qty: 2, ref: 'DISPATCH-CUST-8812', user: 'Amit S.' },
-  { id: 'TX-1004', date: '2026-03-21 02:00 PM', item: '4mm DC Cable', sku: 'DC-4MM', type: 'ADJUSTMENT', qty: -10, ref: 'AUDIT-01', user: 'Warehouse Admin' },
-  { id: 'TX-1005', date: '2026-03-20 11:15 AM', item: 'MC4 Connectors', sku: 'MC4-1', type: 'IN', qty: 500, ref: 'INV-44120', user: 'Rahul W.' },
-];
+const TYPES: Record<string, string> = {
+  IN: 'Stock IN',
+  OUT: 'Stock OUT',
+  ADJUSTMENT: 'Adjustment',
+};
+const deltaOf = (t: any) => (t.type === 'OUT' ? -t.quantity : t.quantity);
 
 const StockHistory: React.FC = () => {
-  const [searchText, setSearchText] = useState('');
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const [searchText, setSearchText] = useState(params.get('search') || '');
+  const [type, setType] = useState('ALL');
+  const [dates, setDates] = useState<any>(null);
+
+  usePageHeader({
+    breadcrumbs: ['Warehouse', 'Stock History'],
+    title: 'Stock History',
+  });
+
+  const { data: transactions = [], isLoading, isError } = useQuery<any[]>({
+    queryKey: ['warehouse-transactions'],
+    queryFn: async () => (await api.get('/warehouse/transactions')).data.data,
+  });
+
+  const search = searchText.trim().toLowerCase();
+  const rows = transactions.filter(
+    (t) =>
+      (type === 'ALL' || t.type === type) &&
+      `${t.stockItem.name} ${t.stockItem.sku} ${t.reference || ''}`.toLowerCase().includes(search) &&
+      (!dates?.[0] || !dates?.[1] || (!dayjs(t.createdAt).isBefore(dates[0], 'day') && !dayjs(t.createdAt).isAfter(dates[1], 'day')))
+  );
 
   const columns = [
-    { title: 'TX ID', dataIndex: 'id', key: 'id', render: (t: string) => <span className="font-mono text-xs text-apple-gray">{t}</span> },
-    { title: 'Date/Time', dataIndex: 'date', key: 'date', width: 160 },
-    { 
-      title: 'Item', 
+    {
+      title: 'Date / Time',
+      dataIndex: 'createdAt',
+      render: (d: string) => <span className="tabular-nums text-[#6E6E73]">{dayjs(d).format('D MMM YYYY, hh:mm A')}</span>,
+    },
+    {
+      title: 'Item',
       key: 'item',
-      render: (_: unknown, r: any) => (
+      render: (_: unknown, t: any) => (
         <div>
-          <div className="font-medium text-apple-textLight dark:text-apple-textDark">{r.item}</div>
-          <div className="text-xs font-mono text-apple-gray">{r.sku}</div>
+          <div className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">{t.stockItem.name}</div>
+          <div className="text-[11.5px] font-mono text-[#6E6E73] tabular-nums">{t.stockItem.sku}</div>
         </div>
-      )
+      ),
     },
-    { 
-      title: 'Type', 
-      dataIndex: 'type', 
-      key: 'type',
-      render: (t: string) => {
-        if (t === 'IN') return <Tag color="success" icon={<ArrowDownRight size={12} className="mr-1 inline"/>}>Stock IN</Tag>;
-        if (t === 'OUT') return <Tag color="error" icon={<ArrowUpRight size={12} className="mr-1 inline"/>}>Stock OUT</Tag>;
-        return <Tag color="warning" icon={<RefreshCcw size={12} className="mr-1 inline"/>}>Adj</Tag>;
-      }
+    {
+      title: 'Type',
+      dataIndex: 'type',
+      render: (value: string) => (
+        <StatusBadge
+          status={value === 'IN' ? 'APPROVED' : value === 'OUT' ? 'REJECTED' : 'WARNING'}
+          label={TYPES[value] || value}
+        />
+      ),
     },
-    { 
-      title: 'Qty Delta', 
-      key: 'qty',
-      render: (_: unknown, r: any) => (
-        <span className={`font-bold ${r.type === 'IN' || (r.type === 'ADJUSTMENT' && r.qty > 0) ? 'text-green-600' : 'text-red-500'}`}>
-          {r.qty > 0 ? '+' : ''}{r.qty}
+    {
+      title: 'Quantity',
+      key: 'quantity',
+      render: (_: unknown, t: any) => (
+        <span className={`font-semibold tabular-nums ${deltaOf(t) > 0 ? 'text-[#157F3D]' : 'text-[#B91C1C]'}`}>
+          {deltaOf(t) > 0 ? '+' : ''}
+          {deltaOf(t)} {t.stockItem.unit}
         </span>
-      )
+      ),
     },
-    { title: 'Reference', dataIndex: 'ref', key: 'ref', render: (t: string) => <span className="text-blue-500 cursor-pointer">{t}</span> },
-    { title: 'Performed By', dataIndex: 'user', key: 'user' },
+    {
+      title: 'Reference',
+      dataIndex: 'reference',
+      render: (reference: string, t: any) =>
+        t.customer ? (
+          <button
+            type="button"
+            onClick={() => navigate(`/customer/${t.customer.id}`)}
+            title={t.customer.name}
+            className="bg-transparent border-0 p-0 text-[#0071E3] hover:underline cursor-pointer font-medium tabular-nums"
+          >
+            {reference}
+          </button>
+        ) : (
+          <span className="tabular-nums text-[#6E6E73]">{reference || '—'}</span>
+        ),
+    },
+    {
+      title: 'Notes',
+      dataIndex: 'notes',
+      render: (notes: string) => <span className="text-[#6E6E73]">{notes || '—'}</span>,
+    },
+    {
+      title: 'Performed By',
+      key: 'performer',
+      render: (_: unknown, t: any) => <span className="text-[#1D1D1F] dark:text-[#F5F5F7]">{t.performer?.name || '—'}</span>,
+    },
   ];
 
   return (
-    <div className="p-6 bg-transparent min-h-screen">
-      <h1 className="text-2xl font-bold text-apple-textLight dark:text-apple-textDark mb-6">Stock Transaction History</h1>
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] m-0">
+          Stock Transaction History
+        </h1>
+        <p className="text-[13.5px] text-[#6E6E73] mt-0.5 mb-0">
+          Audit ledger of inward stock, BOM dispatches, and manual adjustments
+        </p>
+      </div>
 
-      <Card className="shadow-sm rounded-lg" bodyStyle={{ padding: '16px 24px' }}>
-        <div className="flex flex-wrap gap-4 mb-6 pt-2">
-           <Input 
-             placeholder="Search Item, SKU, Ref..." 
-             prefix={<Search size={16} className="text-apple-gray"/>} 
-             value={searchText}
-             onChange={e => setSearchText(e.target.value)}
-             style={{ width: 250 }}
-           />
-           <RangePicker />
-           <Select defaultValue="ALL" style={{ width: 150 }}>
-             <Option value="ALL"><Filter size={14} className="inline mr-2 align-middle text-apple-gray"/>All Types</Option>
-             <Option value="IN">Stock IN</Option>
-             <Option value="OUT">Stock OUT</Option>
-             <Option value="ADJUSTMENT">Adjustment</Option>
-           </Select>
-        </div>
-
-        <Table 
-          columns={columns} 
-          dataSource={mockHistory} 
-          rowKey="id"
-          pagination={{ pageSize: 15 }}
-          size="middle"
-        />
-      </Card>
+      <DataTable
+        columns={columns}
+        dataSource={rows}
+        rowKey="id"
+        loading={isLoading}
+        pagination={{ pageSize: 15 }}
+        emptyTitle={isError ? 'History unavailable' : 'No transactions found'}
+        emptyDescription="Stock movement records will appear here."
+        footer={transactions.length >= 500 ? () => 'Showing the latest 500 transactions.' : undefined}
+        toolbar={{
+          searchValue: searchText,
+          onSearchChange: setSearchText,
+          searchPlaceholder: 'Search item, SKU, or reference...',
+          activeTab: type,
+          onTabChange: setType,
+          tabs: [
+            { key: 'ALL', label: 'All' },
+            { key: 'IN', label: 'Stock IN' },
+            { key: 'OUT', label: 'Stock OUT' },
+            { key: 'ADJUSTMENT', label: 'Adjustment' },
+          ],
+          filters: <DatePicker.RangePicker onChange={setDates} />,
+        }}
+      />
     </div>
   );
 };

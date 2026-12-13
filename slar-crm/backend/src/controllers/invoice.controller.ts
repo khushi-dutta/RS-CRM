@@ -1,7 +1,15 @@
 import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../lib/clients';
-import { closeDeal } from '../services/deal.service';
+import { HttpError, customerScope, findCustomerForUser, requireCustomerPermission } from '../utils/access';
+import { closeDeal, previewDeal } from '../services/deal.service';
 import { generateInvoicePDF, InvoiceLineItem } from '../services/invoice.service';
+
+/** Throws unless the user may see money and the invoice belongs to one of their customers. */
+async function assertInvoiceAccess(user: any, id: string) {
+  requireCustomerPermission(user, 'viewFinance');
+  const invoice = await prisma.invoice.findFirst({ where: { id, customer: customerScope(user) }, select: { id: true } });
+  if (!invoice) throw new HttpError(404, 'NOT_FOUND', 'Invoice not found');
+}
 
 // ─── Generate invoice for existing customer ───────────────────────────────────
 
@@ -28,29 +36,31 @@ export const generateInvoice = async (req: Request, res: Response, next: NextFun
 export const handleCloseDeal = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { leadId, proposalId } = req.body;
-    const userId = (req as any).user.id;
-
     if (!leadId || !proposalId) {
       return res.status(400).json({ success: false, error: { message: 'leadId and proposalId required' } });
     }
 
-    const result = await closeDeal(leadId, proposalId, userId);
+    const result = await closeDeal((req as any).user, leadId, proposalId);
     res.status(201).json({ success: true, data: result });
-  } catch (err: any) {
-    if (err.message?.includes('not found') || err.message?.includes('does not belong')) {
-      return res.status(404).json({ success: false, error: { message: err.message } });
+  } catch (err) { next(err); }
+};
+
+// The exact invoice that closing the deal would create, without creating anything
+export const handlePreviewDeal = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { leadId, proposalId } = req.body;
+    if (!leadId || !proposalId) {
+      return res.status(400).json({ success: false, error: { message: 'leadId and proposalId required' } });
     }
-    if (err.message?.includes('status')) {
-      return res.status(409).json({ success: false, error: { message: err.message } });
-    }
-    next(err);
-  }
+    res.json({ success: true, data: await previewDeal((req as any).user, leadId, proposalId) });
+  } catch (err) { next(err); }
 };
 
 // ─── Get invoice ──────────────────────────────────────────────────────────────
 
 export const getInvoice = async (req: Request, res: Response, next: NextFunction) => {
   try {
+    await assertInvoiceAccess((req as any).user, req.params.id);
     const invoice = await prisma.invoice.findUnique({
       where: { id: req.params.id },
       include: { customer: { select: { id: true, name: true, phone: true, customerCode: true } } },
@@ -64,6 +74,8 @@ export const getInvoice = async (req: Request, res: Response, next: NextFunction
 
 export const getCustomerInvoices = async (req: Request, res: Response, next: NextFunction) => {
   try {
+    requireCustomerPermission((req as any).user, 'viewFinance');
+    await findCustomerForUser((req as any).user, req.params.customerId);
     const invoices = await prisma.invoice.findMany({
       where: { customerId: req.params.customerId },
       orderBy: { createdAt: 'desc' },
@@ -76,6 +88,7 @@ export const getCustomerInvoices = async (req: Request, res: Response, next: Nex
 
 export const sendInvoice = async (req: Request, res: Response, next: NextFunction) => {
   try {
+    await assertInvoiceAccess((req as any).user, req.params.id);
     const invoice = await prisma.invoice.findUnique({
       where: { id: req.params.id },
       include: { customer: true },
@@ -102,6 +115,7 @@ export const sendInvoice = async (req: Request, res: Response, next: NextFunctio
 
 export const downloadInvoicePDF = async (req: Request, res: Response, next: NextFunction) => {
   try {
+    await assertInvoiceAccess((req as any).user, req.params.id);
     const invoice = await prisma.invoice.findUnique({
       where: { id: req.params.id },
       include: { customer: true },

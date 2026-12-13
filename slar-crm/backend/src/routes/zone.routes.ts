@@ -4,13 +4,17 @@ import { authenticate, authorize } from '../middlewares/auth';
 import { validate } from '../middlewares/validate';
 import { body } from 'express-validator';
 import { UserRole } from '@slar-crm/shared';
+import { SALES_ROLES } from '../utils/access';
 
 const router = Router();
 
-// Only ADMIN can manage zones
-router.use(authenticate, authorize(UserRole.ADMIN));
+router.use(authenticate);
 
-router.get('/', listZones);
+// Anyone who assigns or filters leads needs the list of zones
+router.get('/', authorize(...SALES_ROLES), listZones);
+
+// Only ADMIN can manage zones
+router.use(authorize(UserRole.ADMIN));
 
 router.post('/', [
   body('name').notEmpty().withMessage('Zone name is required'),

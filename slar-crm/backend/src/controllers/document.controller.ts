@@ -1,27 +1,19 @@
-import { Request, Response } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { NextFunction, Response } from 'express';
 import archiver from 'archiver';
-import { AuthenticatedRequest } from '../middlewares/auth';
-import AWS from 'aws-sdk';
 import axios from 'axios';
-import { uploadBufferToS3 } from '../utils/s3';
+import { prisma } from '../lib/clients';
+import { AuthenticatedRequest } from '../middlewares/auth';
+import { HttpError, customerScope, documentScope, findCustomerForUser, requireCustomerPermission } from '../utils/access';
+import { signedFileUrl, uploadBufferToS3 } from '../utils/s3';
 
-const prisma = new PrismaClient();
-
-// If S3 isn't properly configured or mocked for local dev, this handles that gracefully
-const s3 = new AWS.S3({
-  accessKeyId: process.env.AWS_ACCESS_KEY_ID || 'mock',
-  secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY || 'mock',
-  region: process.env.AWS_REGION || 'us-east-1'
-});
-const bucketName = process.env.AWS_S3_BUCKET_NAME || 'mock-bucket';
-
-export const downloadAllDocuments = async (req: AuthenticatedRequest, res: Response) => {
+export const downloadAllDocuments = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
     const { customerId } = req.params;
+    requireCustomerPermission(req.user!, 'documents');
+    await findCustomerForUser(req.user!, customerId);
 
     const documents = await prisma.document.findMany({
-      where: { customerId }
+      where: { customerId, ...documentScope(req.user!) }
     });
 
     if (!documents || documents.length === 0) {
@@ -53,20 +45,11 @@ export const downloadAllDocuments = async (req: AuthenticatedRequest, res: Respo
     // Fetch and append each document
     for (const doc of documents) {
       try {
-        // If it's a real S3 URL, we need to fetch it as a stream, or use S3 getObject
-        // Since we might have mock URLs, let's treat it generically
-        // If the URL is http..., we use axios to stream it
-        if (doc.url.startsWith('http')) {
-           const response = await axios({ method: 'GET', url: doc.url, responseType: 'stream' });
-           // Append stream to archive
-           // Use the document type and id as the filename in the zip
-           const ext = doc.url.split('.').pop() || 'pdf';
-           archive.append(response.data, { name: `${doc.type}_${doc.id}.${ext}` });
-        } else {
-           // Assume S3 key or local fallback
-           // Let's create a dummy text file if it's just a mock string
-           archive.append(doc.url, { name: `${doc.type}_${doc.id}.txt` });
-        }
+        const url = signedFileUrl(doc.url);
+        if (!url) continue; // never stored
+        const response = await axios({ method: 'GET', url, responseType: 'stream' });
+        const ext = doc.url.split('.').pop() || 'pdf';
+        archive.append(response.data, { name: `${doc.type}_${doc.id}.${ext}` });
       } catch (e) {
         console.error(`Failed to fetch doc ${doc.id}: `, e);
       }
@@ -74,91 +57,36 @@ export const downloadAllDocuments = async (req: AuthenticatedRequest, res: Respo
 
     archive.finalize();
 
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
-  }
+  } catch (err) { next(err); }
 };
 
-export const downloadDocument = async (req: AuthenticatedRequest, res: Response) => {
+export const downloadDocument = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
-    const { id } = req.params;
-
-    const document = await prisma.document.findUnique({
-      where: { id },
-      include: {
-        customer: {
-          select: {
-            dealerId: true,
-            assignedSalesperson: true,
-            assignedDocumentation: true,
-            assignedInstallation: true
-          }
-        }
-      }
+    requireCustomerPermission(req.user!, 'documents');
+    const document = await prisma.document.findFirst({
+      where: { id: req.params.id, customer: customerScope(req.user!), ...documentScope(req.user!) },
     });
+    if (!document) throw new HttpError(404, 'NOT_FOUND', 'Document not found');
 
-    if (!document) {
-      return res.status(404).json({ success: false, error: 'Document not found' });
-    }
-
-    // Security: Verify user has access to this document
-    const userId = req.user?.id;
-    const userRole = req.user?.role;
-    
-    if (userRole !== 'ADMIN' && userRole !== 'PROJECT_HEAD') {
-      const hasAccess = 
-        document.customer.dealerId === req.user?.dealerId ||
-        document.customer.assignedSalesperson === userId ||
-        document.customer.assignedDocumentation === userId ||
-        document.customer.assignedInstallation === userId;
-      
-      if (!hasAccess) {
-        return res.status(403).json({ 
-          success: false, 
-          error: 'You do not have permission to access this document' 
-        });
-      }
-    }
-
-    // Generate S3 Pre-signed URL (1 hour expiry)
-    if (document.url.startsWith('http')) {
-      return res.json({ success: true, url: document.url });
-    }
-
-    const params = {
-      Bucket: bucketName,
-      Key: document.url, 
-      Expires: 3600 // 1 hour
-    };
-    
-    const url = s3.getSignedUrl('getObject', params);
-
+    const url = signedFileUrl(document.url);
+    if (!url) throw new HttpError(404, 'FILE_MISSING', 'This file was never stored. Please upload it again.');
     res.json({ success: true, url });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
-  }
+  } catch (err) { next(err); }
 };
 
-export const uploadDocuments = async (req: AuthenticatedRequest, res: Response) => {
+export const uploadDocuments = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
-    const customerId = (req.body.customerId || req.query.customerId) as string | undefined;
-    if (!customerId) {
-      return res.status(400).json({ success: false, error: 'customerId is required' });
-    }
+    const { customerId } = req.body; // checked by validateDocumentUpload
+    requireCustomerPermission(req.user!, 'documents');
+    const customer = await findCustomerForUser(req.user!, customerId);
 
     const files = (req.files as Express.Multer.File[]) || [];
     if (!files.length) {
-      return res.status(400).json({ success: false, error: 'No files uploaded' });
+      throw new HttpError(400, 'NO_FILES', 'Please choose a file');
     }
 
-    // Security: Require authenticated user
-    const uploadedBy = req.user?.id;
-    if (!uploadedBy) {
-      return res.status(401).json({ success: false, error: 'Authentication required' });
-    }
-
-    const typeRaw = (req.body.type || 'OTHER') as string;
-    const docType = (typeRaw.toUpperCase() || 'OTHER') as any;
+    const uploadedBy = req.user!.id;
+    const docType = req.body.type || 'OTHER';
     const timestamp = Date.now();
 
     const created = await Promise.all(
@@ -170,7 +98,7 @@ export const uploadDocuments = async (req: AuthenticatedRequest, res: Response) 
         return prisma.document.create({
           data: {
             customerId,
-            leadId: req.body.leadId || null,
+            leadId: customer.leadId,
             type: docType,
             url,
             uploadedBy,
@@ -179,8 +107,15 @@ export const uploadDocuments = async (req: AuthenticatedRequest, res: Response) 
       })
     );
 
+    await prisma.timelineEvent.create({
+      data: {
+        customerId,
+        eventType: 'DOCUMENT_UPLOADED',
+        description: `${docType.replace(/_/g, ' ').toLowerCase()} uploaded (${created.length} ${created.length === 1 ? 'file' : 'files'})`,
+        performedBy: uploadedBy,
+      },
+    });
+
     res.status(201).json({ success: true, data: created });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
-  }
+  } catch (err) { next(err); }
 };

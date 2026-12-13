@@ -6,7 +6,7 @@ import { useRef, useCallback, useEffect, useState } from 'react';
 import { Stage, Layer, Line, Circle, Rect, Text, Group, Arrow, Image as KonvaImage, Ellipse } from 'react-konva';
 import { useDesignStore, MODULE_DATABASE, INVERTER_DATABASE } from '../store/designStore';
 import type { Point2D, DesignRoof, DesignObstruction, DesignSubArray, ToolType } from '../store/types';
-import { uid, distance, isNearPoint, polygonArea, insetPolygon, getMercatorMetersPerPixel } from '../utils/geometry';
+import { uid, distance, isNearPoint, polygonArea, insetPolygon, getMercatorMetersPerPixel, pointInPolygon } from '../utils/geometry';
 import { irradianceAccessColor, solarAccessColor } from '../engine/SolarAccessEngine';
 import { runPlacement, autoRowSpacingPx } from '../engine/PlacementEngine';
 import {
@@ -72,7 +72,7 @@ export default function DesignCanvas() {
     const pos = stage.getPointerPosition();
     if (!pos) return;
 
-    // Adjust for stage position/scale  
+    // Adjust for stage position/scale 
     const scale = store.canvasScale;
     const offset = store.canvasOffset;
     const x = (pos.x - offset.x) / scale;
@@ -87,7 +87,7 @@ export default function DesignCanvas() {
       const target = e.target;
       const id = target.attrs?.id;
       if (id && id !== 'stage-bg') {
-        const type = target.attrs?.['data-type'] || 'unknown';
+        const type = target.attrs?.['data-type'] || target.name() || 'unknown';
         if (e.evt.shiftKey) {
           // Multi-select
           store.selectObjects([...store.selectedIds, id], type);
@@ -132,7 +132,7 @@ export default function DesignCanvas() {
     if (tool === 'module_delete') {
       const target = e.target;
       const id = target.attrs?.id;
-      if (id && target.attrs?.['data-type'] === 'module') {
+      if (id && (target.attrs?.['data-type'] === 'module' || target.name() === 'module')) {
         store.deleteModules([id]);
       }
       return;
@@ -153,14 +153,32 @@ export default function DesignCanvas() {
 
     // ─── TEXT BLOCK ──────────────────────────────────────────────────
     if (tool === 'text_block') {
-      store.addTextBlock({
-        id: uid(),
-        x: point.x,
-        y: point.y,
-        text: 'Text',
-        fontSize: 14,
-        color: '#e2e8f0',
-      });
+      if (!store.isDrawing) {
+        store.setIsDrawing(true);
+        store.addDrawingVertex(point);
+      } else {
+        const p1 = store.drawingVertices[0];
+        const p2 = point;
+        const x = Math.min(p1.x, p2.x);
+        const y = Math.min(p1.y, p2.y);
+        const width = Math.max(10, Math.abs(p2.x - p1.x));
+        const height = Math.max(10, Math.abs(p2.y - p1.y));
+        
+        store.addTextBlock({
+          id: uid(),
+          x,
+          y,
+          width,
+          height,
+          text: 'New Text',
+          fontSize: 24,
+          color: '#ffffff',
+          shapeWidth: 1,
+          shapeColor: '#94a3b8'
+        });
+        store.clearDrawing();
+        store.setActiveTool('select');
+      }
       return;
     }
 
@@ -208,8 +226,8 @@ export default function DesignCanvas() {
       0
     );
 
-    // Lasso selection
-    if (store.activeTool === 'lasso' && store.isDrawing) {
+    // Lasso or Text Block drawing
+    if ((store.activeTool === 'lasso' || store.activeTool === 'text_block') && store.isDrawing) {
       setLassoEnd({ x, y });
     }
 
@@ -318,7 +336,16 @@ export default function DesignCanvas() {
   const finishObstruction = () => {
     if (store.drawingVertices.length < 2) return;
     const tool = store.activeTool;
-    const roofId = store.roofs.length > 0 ? store.roofs[store.roofs.length - 1].id : '';
+    const p0 = store.drawingVertices[0];
+    let roofId = '';
+    if (p0) {
+      for (let i = store.roofs.length - 1; i >= 0; i--) {
+        if (pointInPolygon(p0, store.roofs[i].vertices)) {
+          roofId = store.roofs[i].id;
+          break;
+        }
+      }
+    }
 
     let type: DesignObstruction['type'] = 'polygon';
     if (tool === 'obstruction_safety_line') type = 'safety_line';
@@ -339,29 +366,37 @@ export default function DesignCanvas() {
   };
 
   const handleObstructionClick = (tool: ToolType, point: Point2D, e: any) => {
-    const roofId = store.roofs.length > 0 ? store.roofs[store.roofs.length - 1].id : '';
+    let roofId = '';
+    for (let i = store.roofs.length - 1; i >= 0; i--) {
+      if (pointInPolygon(point, store.roofs[i].vertices)) {
+        roofId = store.roofs[i].id;
+        break;
+      }
+    }
 
-    if (tool === 'obstruction_cylinder') {
+    if (['obstruction_cylinder', 'obstruction_tank', 'obstruction_dish', 'obstruction_chimney', 'obstruction_windmill'].includes(tool)) {
+      const type = tool.replace('obstruction_', '') as DesignObstruction['type'];
       store.addObstruction({
-        id: uid(), type: 'cylinder', roofId,
-        vertices: [], center: point, radius: 15, height: 0.6,
+        id: uid(), type, roofId,
+        vertices: [], center: point, radius: 15, height: type === 'windmill' ? 8 : (type === 'tank' ? 2 : 0.6),
       });
       return;
     }
 
-    if (tool === 'obstruction_rectangle') {
+    if (['obstruction_rectangle', 'obstruction_elevated', 'obstruction_building', 'obstruction_solar_wh', 'obstruction_ladder', 'obstruction_other'].includes(tool)) {
       if (!store.isDrawing) {
         store.setIsDrawing(true);
         store.addDrawingVertex(point);
       } else {
         const p1 = store.drawingVertices[0];
+        const type = tool.replace('obstruction_', '') as DesignObstruction['type'];
         const obs: DesignObstruction = {
-          id: uid(), type: 'rectangle', roofId,
+          id: uid(), type, roofId,
           vertices: [
             p1, { x: point.x, y: p1.y },
             point, { x: p1.x, y: point.y },
           ],
-          height: 0.6,
+          height: type === 'building' ? 6 : (type === 'solar_wh' ? 1.2 : 0.6),
         };
         store.addObstruction(obs);
         store.clearDrawing();
@@ -418,7 +453,8 @@ export default function DesignCanvas() {
 
   const handleAddModule = (point: Point2D) => {
     // Add a single module to the first sub-array or create one
-    const defaultSpec = MODULE_DATABASE[1]; // Waaree 540W
+    const defaultSpecId = store.projectConfig?.defaultModuleId || MODULE_DATABASE[0].id;
+    const defaultSpec = MODULE_DATABASE.find(m => m.id === defaultSpecId) || MODULE_DATABASE[0];
     let sa = store.subArrays[0];
     if (!sa) {
       const roofId = store.roofs[0]?.id || '';
@@ -443,15 +479,25 @@ export default function DesignCanvas() {
 
   const handleWheel = useCallback((e: Konva.KonvaEventObject<WheelEvent>) => {
     e.evt.preventDefault();
-    const scaleBy = 1.08;
     const stage = stageRef.current;
     if (!stage) return;
     const oldScale = store.canvasScale;
     const pointer = stage.getPointerPosition();
     if (!pointer) return;
 
-    const newScale = e.evt.deltaY > 0 ? oldScale / scaleBy : oldScale * scaleBy;
-    const clampedScale = Math.max(0.1, Math.min(5, newScale));
+    // For trackpads (which may send small or large deltas) and pinch-to-zoom (ctrlKey),
+    // we use an exponential decay to compute the scale factor smoothly.
+    let zoomAmount = 0;
+    if (e.evt.ctrlKey) {
+      zoomAmount = e.evt.deltaY * 0.01;
+    } else {
+      zoomAmount = Math.sign(e.evt.deltaY) * Math.min(Math.abs(e.evt.deltaY * 0.003), 0.15);
+    }
+    
+    const scaleFactor = Math.exp(-zoomAmount);
+    const newScale = oldScale * scaleFactor;
+    // Allow zooming out more and zooming in more
+    const clampedScale = Math.max(0.02, Math.min(30, newScale));
 
     const mousePointTo = {
       x: (pointer.x - store.canvasOffset.x) / oldScale,
@@ -478,20 +524,28 @@ export default function DesignCanvas() {
 
       {/* Solar access legend */}
       {store.solarAccessRun && !store.irradianceMap.enabled && (
-        <div className="solar-access-legend">
-          {[
-            { label: '<50%', color: '#dc2626' },
-            { label: '50-65%', color: '#ea580c' },
-            { label: '65-75%', color: '#eab308' },
-            { label: '75-85%', color: '#84cc16' },
-            { label: '85-95%', color: '#22c55e' },
-            { label: '>95%', color: '#16a34a' },
-          ].map(s => (
-            <span key={s.label} className="sa-swatch">
-              <span className="sa-swatch-dot" style={{ background: s.color }} />
-              {s.label}
-            </span>
-          ))}
+        <div style={{
+          position: 'absolute', bottom: 84, left: 16, zIndex: 30,
+          display: 'flex', flexDirection: 'column',
+          width: '320px', border: '1px solid #000', backgroundColor: '#fff',
+        }}>
+          <div style={{
+            height: '32px', width: '100%',
+            background: 'linear-gradient(to right, #ef4444 0%, #f97316 20%, #facc15 40%, #84cc16 60%, #22c55e 80%, #15803d 100%)',
+            borderBottom: '1px solid #000'
+          }} />
+          <div style={{ 
+            display: 'flex', justifyContent: 'space-between', 
+            fontSize: '11px', color: '#000', fontWeight: 'bold', 
+            padding: '2px 6px 4px 6px', position: 'relative'
+          }}>
+            {[0.7, 0.76, 0.82, 0.88, 0.94, 0].map((val, i) => (
+              <div key={val} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', position: 'relative' }}>
+                <div style={{ position: 'absolute', top: '-6px', width: '1px', height: '6px', backgroundColor: '#000' }} />
+                <span>{val}</span>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -504,7 +558,7 @@ export default function DesignCanvas() {
           display: 'flex', flexDirection: 'column', gap: 4,
         }}>
           <div style={{ fontSize: 10, color: '#f59e0b', fontWeight: 600, marginBottom: 2 }}>
-            ☀ Irradiance Map
+             Irradiance Map
           </div>
           <div style={{
             width: 140, height: 10, borderRadius: 4,
@@ -603,6 +657,7 @@ export default function DesignCanvas() {
               <Group key={roof.id}>
                 <Line
                   id={roof.id}
+                  name="roof"
                   data-type="roof"
                   points={flat}
                   closed
@@ -610,6 +665,16 @@ export default function DesignCanvas() {
                   stroke={isSelected ? '#fbbf24' : roof.color}
                   strokeWidth={isSelected ? 2.5 : 1.5}
                   hitStrokeWidth={10}
+                  onClick={() => {
+                    store.setActiveTool('select');
+                    store.setSelectedIds([roof.id]);
+                    store.setSelectedType('roof');
+                  }}
+                  onTap={() => {
+                    store.setActiveTool('select');
+                    store.setSelectedIds([roof.id]);
+                    store.setSelectedType('roof');
+                  }}
                 />
                 {/* Setback lines */}
                 {store.layers.setbackLines && roof.vertices.length >= 3 && (() => {
@@ -630,12 +695,54 @@ export default function DesignCanvas() {
                 {/* Roof label */}
                 <Text
                   x={roof.vertices[0]?.x || 0}
-                  y={(roof.vertices[0]?.y || 0) - 16}
+                  y={(roof.vertices[0]?.y || 0) - 16 / store.canvasScale}
                   text={roof.name}
-                  fontSize={11}
+                  fontSize={14 / store.canvasScale}
                   fill={roof.color}
                   listening={false}
                 />
+                
+                {/* Editable Vertices & Edge Lengths */}
+                {isSelected && (
+                  <Group>
+                    {roof.vertices.map((v, i) => {
+                      const nextIdx = (i + 1) % roof.vertices.length;
+                      const nextV = roof.vertices[nextIdx];
+                      const d = distance(v, nextV) / store.pxPerMeter;
+                      const size = 10 / store.canvasScale;
+                      
+                      return (
+                        <Group key={`edge-${i}`}>
+                          <Rect
+                            x={v.x - size / 2}
+                            y={v.y - size / 2}
+                            width={size}
+                            height={size}
+                            fill="#f59e0b"
+                            draggable
+                            onDragEnd={(e) => {
+                              const newVertices = [...roof.vertices];
+                              newVertices[i] = { x: e.target.x(), y: e.target.y() };
+                              store.updateRoof(roof.id, { vertices: newVertices });
+                            }}
+                          />
+                          <Text
+                            x={(v.x + nextV.x) / 2 - 15 / store.canvasScale}
+                            y={(v.y + nextV.y) / 2 - 10 / store.canvasScale}
+                            text={d.toFixed(2)}
+                            fontSize={14 / store.canvasScale}
+                            fontStyle="bold"
+                            fill="#ffffff"
+                            stroke="#000000"
+                            strokeWidth={3 / store.canvasScale}
+                            fillAfterStrokeEnabled={true}
+                            listening={false}
+                          />
+                        </Group>
+                      );
+                    })}
+                  </Group>
+                )}
               </Group>
             );
           })}
@@ -647,11 +754,12 @@ export default function DesignCanvas() {
             const isSelected = store.selectedIds.includes(obs.id);
             const strokeColor = isSelected ? '#fbbf24' : '#ef4444';
 
-            if (obs.type === 'cylinder' && obs.center) {
+            if (['cylinder', 'tank', 'dish', 'chimney', 'windmill'].includes(obs.type) && obs.center) {
               return (
                 <Circle
                   key={obs.id}
                   id={obs.id}
+                  name="obstruction"
                   data-type="obstruction"
                   x={obs.center.x}
                   y={obs.center.y}
@@ -659,6 +767,7 @@ export default function DesignCanvas() {
                   fill="#ef444433"
                   stroke={strokeColor}
                   strokeWidth={1.5}
+                  hitStrokeWidth={15}
                   draggable
                   onDragEnd={(e) => {
                     store.updateObstruction(obs.id, {
@@ -679,11 +788,11 @@ export default function DesignCanvas() {
                     });
                   }}
                 >
-                  <Circle radius={crownR} fill="#16a34a33" stroke={isSelected ? '#fbbf24' : '#16a34a'} strokeWidth={isSelected ? 3 : 1.5}
-                    id={obs.id} data-type="obstruction" />
+                  <Circle radius={crownR} fill="#16a34a33" stroke={isSelected ? '#fbbf24' : '#16a34a'} strokeWidth={isSelected ? 3 : 1.5} hitStrokeWidth={15}
+                    id={obs.id} name="obstruction" data-type="obstruction" />
                   <Circle radius={crownR * 0.35} fill="#8b6b4a55" stroke="#8b6b4a" strokeWidth={1} />
                   {store.layers.obstructionLabels && (
-                    <Text text={`🌳 ${obs.treeModel || 'tree'}`} fontSize={9} fill="#16a34a" y={-crownR - 12} x={-20} listening={false} />
+                    <Text text={` ${obs.treeModel || 'tree'}`} fontSize={9} fill="#16a34a" y={-crownR - 12} x={-20} listening={false} />
                   )}
                 </Group>
               );
@@ -693,8 +802,8 @@ export default function DesignCanvas() {
               const flat = obs.vertices.flatMap(v => [v.x, v.y]);
               return (
                 <Group key={obs.id}>
-                  <Line id={obs.id} data-type="obstruction" points={flat} closed
-                    fill="#f59e0b22" stroke="#f59e0b" strokeWidth={1} dash={[4, 4]} />
+                  <Line id={obs.id} name="obstruction" data-type="obstruction" points={flat} closed
+                    fill="#f59e0b22" stroke="#f59e0b" strokeWidth={1} dash={[4, 4]} hitStrokeWidth={15} />
                   {/* Hatching */}
                   {(() => {
                     const minX = Math.min(...obs.vertices.map(v => v.x));
@@ -717,9 +826,9 @@ export default function DesignCanvas() {
             if (obs.type === 'safety_line' || obs.type === 'property_line') {
               const flat = obs.vertices.flatMap(v => [v.x, v.y]);
               return (
-                <Line key={obs.id} id={obs.id} data-type="obstruction"
+                <Line key={obs.id} id={obs.id} name="obstruction" data-type="obstruction"
                   points={flat} stroke={strokeColor} strokeWidth={1.5}
-                  dash={[8, 4]} hitStrokeWidth={10} />
+                  dash={[8, 4]} hitStrokeWidth={15} />
               );
             }
 
@@ -727,8 +836,8 @@ export default function DesignCanvas() {
               const flat = obs.vertices.flatMap(v => [v.x, v.y]);
               const isSelected = store.selectedIds.includes(obs.id);
               return (
-                <Line key={obs.id} id={obs.id} data-type="obstruction"
-                  points={flat} stroke={isSelected ? '#fbbf24' : '#eab308'} strokeWidth={3} hitStrokeWidth={10} />
+                <Line key={obs.id} id={obs.id} name="obstruction" data-type="obstruction"
+                  points={flat} stroke={isSelected ? '#fbbf24' : '#eab308'} strokeWidth={3} hitStrokeWidth={15} />
               );
             }
 
@@ -736,9 +845,9 @@ export default function DesignCanvas() {
             if (obs.vertices.length >= 3) {
               const flat = obs.vertices.flatMap(v => [v.x, v.y]);
               return (
-                <Line key={obs.id} id={obs.id} data-type="obstruction"
+                <Line key={obs.id} id={obs.id} name="obstruction" data-type="obstruction"
                   points={flat} closed fill="#ef444422" stroke={strokeColor}
-                  strokeWidth={1.5} hitStrokeWidth={10} />
+                  strokeWidth={1.5} hitStrokeWidth={15} />
               );
             }
 
@@ -761,7 +870,7 @@ export default function DesignCanvas() {
               );
               if (shadowVec.length === 0) return null;
 
-              if (obs.type === 'cylinder' && obs.center) {
+              if (['cylinder', 'tank', 'dish', 'chimney', 'windmill'].includes(obs.type) && obs.center) {
                 const pts = calculateCylinderShadow(obs.center.x, obs.center.y, obs.radius || 15, shadowVec);
                 if (pts.length === 0) return null;
                 return (
@@ -826,6 +935,7 @@ export default function DesignCanvas() {
                 <Rect
                   key={mod.id}
                   id={mod.id}
+                  name="module"
                   data-type="module"
                   x={mod.x}
                   y={mod.y}
@@ -857,6 +967,7 @@ export default function DesignCanvas() {
                     if (mod) modulePositions.push({ x: mod.x, y: mod.y });
                   }
                 }
+                modulePositions.push({ x: inv.x, y: inv.y });
                 if (modulePositions.length < 2) return null;
                 const flat = modulePositions.flatMap(p => [p.x, p.y]);
                 const isValid = invSpec ? str.moduleIds.length >= invSpec.minString && str.moduleIds.length <= invSpec.maxString : true;
@@ -887,6 +998,7 @@ export default function DesignCanvas() {
               >
                 <Rect
                   id={inv.id}
+                  name="inverter"
                   data-type="inverter"
                   width={30}
                   height={30}
@@ -897,7 +1009,7 @@ export default function DesignCanvas() {
                   strokeWidth={isSelected ? 2 : 1.5}
                   cornerRadius={4}
                 />
-                <Text text="⚡" fontSize={14} offsetX={7} offsetY={7} listening={false} />
+                <Text text="" fontSize={14} offsetX={7} offsetY={7} listening={false} />
                 <Text text={invSpec?.model || 'INV'} fontSize={8} fill="#a78bfa" y={18} offsetX={15} width={30} align="center" listening={false} />
               </Group>
             );
@@ -915,6 +1027,7 @@ export default function DesignCanvas() {
               <Group key={dim.id}>
                 <Line
                   id={dim.id}
+                  name="dimension"
                   data-type="dimension"
                   points={[dim.p1.x, dim.p1.y, dim.p2.x, dim.p2.y]}
                   stroke="#f59e0b"
@@ -923,12 +1036,16 @@ export default function DesignCanvas() {
                 <Circle x={dim.p1.x} y={dim.p1.y} radius={3} fill="#f59e0b" />
                 <Circle x={dim.p2.x} y={dim.p2.y} radius={3} fill="#f59e0b" />
                 <Text
-                  x={midX - 20}
-                  y={midY - 14}
+                  x={midX - 20 / store.canvasScale}
+                  y={midY - 14 / store.canvasScale}
                   text={`${distM.toFixed(2)} m`}
-                  fontSize={10}
-                  fill="#f59e0b"
+                  fontSize={14 / store.canvasScale}
                   fontStyle="bold"
+                  fill="#ffffff"
+                  stroke="#000000"
+                  strokeWidth={3 / store.canvasScale}
+                  fillAfterStrokeEnabled={true}
+                  listening={false}
                 />
               </Group>
             );
@@ -939,22 +1056,47 @@ export default function DesignCanvas() {
         <Layer>
           {store.textBlocks.map(tb => {
             const isSelected = store.selectedIds.includes(tb.id);
+            const w = tb.width || 100;
+            const h = tb.height || 50;
             return (
-              <Text
+              <Group
                 key={tb.id}
                 id={tb.id}
+                name="textBlock"
                 data-type="textBlock"
                 x={tb.x}
                 y={tb.y}
-                text={tb.text}
-                fontSize={tb.fontSize}
-                fill={tb.color}
                 draggable
-                fontStyle={isSelected ? 'bold' : 'normal'}
                 onDragEnd={(e) => {
                   store.updateTextBlock(tb.id, { x: e.target.x(), y: e.target.y() });
                 }}
-              />
+              >
+                <Rect
+                  id={tb.id}
+                  name="textBlock"
+                  data-type="textBlock"
+                  width={w}
+                  height={h}
+                  stroke={isSelected ? '#fbbf24' : (tb.shapeColor || '#334155')}
+                  strokeWidth={isSelected ? 2 : (tb.shapeWidth || 1)}
+                  fill="transparent"
+                />
+                <Text
+                  id={tb.id}
+                  name="textBlock"
+                  data-type="textBlock"
+                  text={tb.text}
+                  width={w}
+                  height={h}
+                  padding={8}
+                  fontSize={tb.fontSize}
+                  fill={tb.color}
+                  fontFamily={tb.font || 'sans-serif'}
+                  fontStyle={`${tb.isBold ? 'bold ' : ''}${tb.isItalic ? 'italic' : ''}${isSelected && !tb.isBold && !tb.isItalic ? 'normal' : ''}`}
+                  align="left"
+                  verticalAlign="top"
+                />
+              </Group>
             );
           })}
         </Layer>
@@ -964,25 +1106,46 @@ export default function DesignCanvas() {
           <Layer listening={false}>
             <Line
               points={store.drawingVertices.flatMap(v => [v.x, v.y])}
-              stroke="#3b82f6"
+              stroke="#f59e0b"
               strokeWidth={2}
               dash={[6, 3]}
             />
-            {store.drawingVertices.map((v, i) => (
-              <Circle key={i} x={v.x} y={v.y} radius={4} fill="#3b82f6" stroke="white" strokeWidth={1} />
-            ))}
+            {store.drawingVertices.map((v, i) => {
+              const els: JSX.Element[] = [];
+              const size = 10 / store.canvasScale;
+              els.push(<Rect key={`v-${i}`} x={v.x - size / 2} y={v.y - size / 2} width={size} height={size} fill="#f59e0b" />);
+              if (i > 0) {
+                const prev = store.drawingVertices[i - 1];
+                const d = distance(prev, v) / store.pxPerMeter;
+                els.push(
+                  <Text
+                    key={`l-${i}`}
+                    x={(prev.x + v.x) / 2 - 15 / store.canvasScale}
+                    y={(prev.y + v.y) / 2 - 10 / store.canvasScale}
+                    text={d.toFixed(2)}
+                    fontSize={14 / store.canvasScale}
+                    fontStyle="bold"
+                    fill="#ffffff"
+                    stroke="#000000"
+                    strokeWidth={3 / store.canvasScale}
+                    fillAfterStrokeEnabled={true}
+                  />
+                );
+              }
+              return els;
+            })}
           </Layer>
         )}
 
-        {/* Lasso selection box */}
-        {store.isDrawing && store.activeTool === 'lasso' && lassoEnd && store.drawingVertices.length > 0 && (
+        {/* Lasso / Text Box selection preview */}
+        {store.isDrawing && (store.activeTool === 'lasso' || store.activeTool === 'text_block') && lassoEnd && store.drawingVertices.length > 0 && (
           <Layer listening={false}>
             <Rect
               x={Math.min(store.drawingVertices[0].x, lassoEnd.x)}
               y={Math.min(store.drawingVertices[0].y, lassoEnd.y)}
               width={Math.abs(lassoEnd.x - store.drawingVertices[0].x)}
               height={Math.abs(lassoEnd.y - store.drawingVertices[0].y)}
-              fill="#3b82f611"
+              fill={store.activeTool === 'lasso' ? "#3b82f611" : "transparent"}
               stroke="#3b82f6"
               strokeWidth={1}
               dash={[4, 4]}
@@ -1038,7 +1201,7 @@ export default function DesignCanvas() {
               color: store.irradianceMap.enabled ? '#0f1117' : '#64748b',
             }}
           >
-            ☀ Irradiance
+             Irradiance
           </button>
         </div>
 

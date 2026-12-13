@@ -1,146 +1,112 @@
-import { Card, Button, Typography, Row, Col, Space } from 'antd';
 import { useNavigate } from 'react-router-dom';
-import { 
-  BulbOutlined, 
-  ThunderboltOutlined, 
-  HomeOutlined, 
-  CalculatorOutlined,
-  ArrowRightOutlined 
-} from '@ant-design/icons';
-
-const { Title, Text, Paragraph } = Typography;
+import { Home, Zap, Calculator, ArrowRight, Check } from 'lucide-react';
+import { Card } from '../components/ui/Card';
+import { Button } from '../components/ui/Button';
 
 export default function DemoLanding() {
   const navigate = useNavigate();
 
+  const capabilities = [
+    'Draw roof polygons on satellite maps',
+    'Mark obstructions (water tanks, AC units)',
+    'Select from 15+ panel models',
+    'Choose portrait or landscape orientation',
+    'Auto-generate optimal panel layout',
+    'View 3D roof with placed panels',
+    'Simulate sun position & shadows',
+    'Calculate system size & efficiency',
+  ];
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-green-50 flex items-center justify-center p-6">
-      <div className="max-w-5xl w-full space-y-8">
-        {/* Header */}
-        <div className="text-center space-y-3">
-          <div className="flex justify-center">
-            <div className="bg-yellow-100 rounded-full p-4">
-              <BulbOutlined className="text-5xl text-yellow-600" />
-            </div>
+    <div className="min-h-screen bg-[#F5F5F7] dark:bg-[#0B0B0D] flex items-center justify-center p-6">
+      <div className="max-w-4xl w-full space-y-6">
+        <div className="text-center space-y-2">
+          <div className="w-12 h-12 rounded-[12px] bg-[#0071E3] text-white flex items-center justify-center mx-auto mb-3 shadow-card">
+            <Zap size={22} strokeWidth={1.75} />
           </div>
-          <Title level={1} className="!mb-2">
-            Slar CRM - Solar Designer Demo
-          </Title>
-          <Paragraph className="text-lg text-apple-textMuted">
-            Experience our advanced 3D solar roof designer with real-time calculations
-          </Paragraph>
+          <h1 className="text-[28px] font-semibold tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] m-0">
+            Slar CRM — Solar Designer Demo
+          </h1>
+          <p className="text-[14px] text-[#6E6E73] m-0">
+            Interactive 3D solar roof modeling, shading simulation, and yield calculation
+          </p>
         </div>
 
-        {/* Feature Cards */}
-        <Row gutter={[24, 24]}>
-          <Col xs={24} md={8}>
-            <Card 
-              bordered={false} 
-              className="shadow-lg hover:shadow-xl transition-shadow h-full"
-              hoverable
-            >
-              <div className="text-center space-y-3">
-                <HomeOutlined className="text-4xl text-blue-600" />
-                <Title level={4}>Roof Mapping</Title>
-                <Text className="text-apple-textMuted">
-                  Draw your roof on satellite imagery with precision polygon tools
-                </Text>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <Card>
+            <div className="space-y-2">
+              <div className="w-9 h-9 rounded-[8px] bg-[#EAF3FF] text-[#0071E3] flex items-center justify-center">
+                <Home size={18} strokeWidth={1.5} />
               </div>
-            </Card>
-          </Col>
+              <h3 className="text-[15px] font-semibold m-0">Roof Mapping</h3>
+              <p className="text-[13px] text-[#6E6E73] m-0">
+                Trace roof geometry on satellite imagery with precision polygon controls.
+              </p>
+            </div>
+          </Card>
 
-          <Col xs={24} md={8}>
-            <Card 
-              bordered={false} 
-              className="shadow-lg hover:shadow-xl transition-shadow h-full"
-              hoverable
-            >
-              <div className="text-center space-y-3">
-                <ThunderboltOutlined className="text-4xl text-green-600" />
-                <Title level={4}>Auto Panel Layout</Title>
-                <Text className="text-apple-textMuted">
-                  AI-powered panel placement with shadow analysis and optimization
-                </Text>
+          <Card>
+            <div className="space-y-2">
+              <div className="w-9 h-9 rounded-[8px] bg-[#E8F8EE] text-[#157F3D] flex items-center justify-center">
+                <Zap size={18} strokeWidth={1.5} />
               </div>
-            </Card>
-          </Col>
+              <h3 className="text-[15px] font-semibold m-0">Auto Panel Layout</h3>
+              <p className="text-[13px] text-[#6E6E73] m-0">
+                Automated stringing and module placement with setback and keep-out zones.
+              </p>
+            </div>
+          </Card>
 
-          <Col xs={24} md={8}>
-            <Card 
-              bordered={false} 
-              className="shadow-lg hover:shadow-xl transition-shadow h-full"
-              hoverable
-            >
-              <div className="text-center space-y-3">
-                <CalculatorOutlined className="text-4xl text-purple-600" />
-                <Title level={4}>3D Visualization</Title>
-                <Text className="text-apple-textMuted">
-                  Interactive 3D preview with sun simulation and shading analysis
-                </Text>
+          <Card>
+            <div className="space-y-2">
+              <div className="w-9 h-9 rounded-[8px] bg-[#FEF6E7] text-[#B45309] flex items-center justify-center">
+                <Calculator size={18} strokeWidth={1.5} />
               </div>
-            </Card>
-          </Col>
-        </Row>
+              <h3 className="text-[15px] font-semibold m-0">3D Simulation</h3>
+              <p className="text-[13px] text-[#6E6E73] m-0">
+                Real-time sun-path simulation, shading loss estimation, and ROI metrics.
+              </p>
+            </div>
+          </Card>
+        </div>
 
-        {/* CTA */}
-        <Card bordered={false} className="shadow-xl bg-gradient-to-r from-blue-600 to-green-600 text-white">
-          <div className="text-center space-y-4 py-4">
-            <Title level={3} className="!text-white !mb-2">
-              Ready to Design Your Solar System?
-            </Title>
-            <Paragraph className="text-blue-50 text-lg">
-              No login required • Free to use • Full features enabled
-            </Paragraph>
-            <Space size="large">
-              <Button 
-                type="primary" 
-                size="large" 
-                icon={<ArrowRightOutlined />}
+        <Card>
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div>
+              <h3 className="text-[16px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] m-0">
+                Ready to design a solar array?
+              </h3>
+              <p className="text-[13px] text-[#6E6E73] mt-0.5 mb-0">
+                No sign-in required for the interactive studio preview.
+              </p>
+            </div>
+            <div className="flex items-center gap-2.5 shrink-0">
+              <Button variant="secondary" onClick={() => navigate('/login')}>
+                Login to CRM
+              </Button>
+              <Button
+                variant="primary"
+                iconRight={<ArrowRight size={14} strokeWidth={1.75} />}
                 onClick={() => navigate('/demo/solar-designer')}
-                className="!bg-apple-cardLight dark:bg-apple-cardDark !text-blue-600 !border-white hover:!bg-blue-50 !h-12 !px-8 !text-lg !font-semibold"
               >
                 Launch Solar Designer
               </Button>
-              <Button 
-                size="large" 
-                onClick={() => navigate('/login')}
-                className="!bg-transparent !text-white !border-white hover:!bg-apple-cardLight dark:bg-apple-cardDark/10 !h-12 !px-8"
-              >
-                Login to Full CRM
-              </Button>
-            </Space>
+            </div>
           </div>
         </Card>
 
-        {/* Features List */}
-        <Card bordered={false} className="shadow-lg">
-          <Title level={4} className="!mb-4">What You Can Do:</Title>
-          <Row gutter={[16, 16]}>
-            <Col xs={24} md={12}>
-              <Space direction="vertical" size="small" className="w-full">
-                <Text>✅ Draw roof polygons on satellite maps</Text>
-                <Text>✅ Mark obstructions (water tanks, AC units)</Text>
-                <Text>✅ Select from 15+ panel models</Text>
-                <Text>✅ Choose portrait or landscape orientation</Text>
-              </Space>
-            </Col>
-            <Col xs={24} md={12}>
-              <Space direction="vertical" size="small" className="w-full">
-                <Text>✅ Auto-generate optimal panel layout</Text>
-                <Text>✅ View 3D roof with placed panels</Text>
-                <Text>✅ Simulate sun position & shadows</Text>
-                <Text>✅ Calculate system size & efficiency</Text>
-              </Space>
-            </Col>
-          </Row>
+        <Card title="Included Capabilities">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {capabilities.map((cap) => (
+              <div key={cap} className="flex items-center gap-2 text-[13.5px] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                <span className="w-5 h-5 rounded-full bg-[#E8F8EE] text-[#157F3D] flex items-center justify-center shrink-0">
+                  <Check size={12} strokeWidth={2.5} />
+                </span>
+                <span>{cap}</span>
+              </div>
+            ))}
+          </div>
         </Card>
-
-        {/* Footer */}
-        <div className="text-center text-apple-textMuted text-sm">
-          <Text type="secondary">
-            Powered by Three.js, Leaflet, and advanced solar calculation algorithms
-          </Text>
-        </div>
       </div>
     </div>
   );

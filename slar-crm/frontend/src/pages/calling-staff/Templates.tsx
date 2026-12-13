@@ -1,9 +1,14 @@
-import React, { useState } from 'react';
-import { Card, Table, Button, Form, Input, Select, Drawer, Space, message, Tag, Popconfirm } from 'antd';
-import { PlusOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
+import React, { useMemo, useState } from 'react';
+import { Form, Input, Select, message, Popconfirm } from 'antd';
+import { Plus, Edit, Trash2 } from 'lucide-react';
 import ReactQuill from 'react-quill';
 import 'react-quill/dist/quill.snow.css';
 import { useTemplates, useCreateTemplate, useUpdateTemplate, useDeleteTemplate } from '../../api/queries';
+import { DataTable } from '../../components/ui/DataTable';
+import { Button } from '../../components/ui/Button';
+import { StatusBadge } from '../../components/ui/Badge';
+import { SlideOverDrawer } from '../../components/ui/SlideOverDrawer';
+import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
 const { TextArea } = Input;
 
@@ -15,9 +20,10 @@ const Templates: React.FC = () => {
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [searchText, setSearchText] = useState('');
+  const [channelTab, setChannelTab] = useState('ALL');
   const [form] = Form.useForm();
-  
-  // Real-time preview values
+
   const [previewBody, setPreviewBody] = useState('');
   const [templateType, setTemplateType] = useState('WHATSAPP');
 
@@ -43,6 +49,24 @@ const Templates: React.FC = () => {
     setDrawerOpen(true);
   };
 
+  usePageHeader(
+    {
+      breadcrumbs: ['Calling', 'Templates'],
+      title: 'Message Templates',
+      primaryAction: (
+        <Button
+          variant="primary"
+          size="compact"
+          icon={<Plus size={15} strokeWidth={1.75} />}
+          onClick={() => openDrawer()}
+        >
+          New Template
+        </Button>
+      ),
+    },
+    []
+  );
+
   const handleSave = async () => {
     try {
       const values = await form.validateFields();
@@ -55,72 +79,138 @@ const Templates: React.FC = () => {
       }
       setDrawerOpen(false);
     } catch (err: any) {
+      if (err.errorFields) return;
       message.error(err.response?.data?.error?.message || 'Failed to save template');
     }
   };
 
+  const filtered = useMemo(() => {
+    const q = searchText.trim().toLowerCase();
+    return templates.filter((t: any) => {
+      const matchQ = !q || t.name?.toLowerCase().includes(q) || t.subject?.toLowerCase().includes(q);
+      const matchTab = channelTab === 'ALL' || t.type === channelTab;
+      return matchQ && matchTab;
+    });
+  }, [templates, searchText, channelTab]);
+
   const columns = [
-    { title: 'Name', dataIndex: 'name', key: 'name' },
-    { 
-      title: 'Type', 
-      dataIndex: 'type', 
-      key: 'type',
-      render: (t: string) => <Tag color={t === 'WHATSAPP' ? 'green' : t === 'EMAIL' ? 'blue' : 'purple'}>{t}</Tag>
+    {
+      title: 'Template Name',
+      dataIndex: 'name',
+      key: 'name',
+      render: (t: string) => <span className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">{t}</span>,
     },
-    { title: 'Subject', dataIndex: 'subject', key: 'subject', render: (val: string) => val || '-' },
-    { 
-      title: 'Actions', 
+    {
+      title: 'Channel',
+      dataIndex: 'type',
+      key: 'type',
+      render: (t: string) => <StatusBadge status={t === 'WHATSAPP' ? 'ACTIVE' : t === 'EMAIL' ? 'SENT' : 'WARNING'} label={t} />,
+    },
+    {
+      title: 'Subject',
+      dataIndex: 'subject',
+      key: 'subject',
+      render: (val: string) => <span className="text-[#6E6E73]">{val || '—'}</span>,
+    },
+    {
+      title: 'Actions',
       key: 'actions',
+      align: 'right' as const,
       render: (_: any, r: any) => (
-        <Space>
-          <Button size="small" icon={<EditOutlined />} onClick={() => openDrawer(r)} />
-          <Popconfirm title="Are you sure you want to delete this template?" onConfirm={async () => {
-            try {
-              await deleteTemplate.mutateAsync(r.id);
-              message.success('Template deleted');
-            } catch (err: any) {
-              message.error(err.response?.data?.error?.message || 'Failed to delete template');
-            }
-          }}>
-            <Button size="small" danger icon={<DeleteOutlined />} loading={deleteTemplate.isPending && r.id === deleteTemplate.variables} /> 
+        <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+          <Button variant="ghost" size="icon" aria-label="Edit template" icon={<Edit size={14} strokeWidth={1.5} />} onClick={() => openDrawer(r)} />
+          <Popconfirm
+            title="Delete this template?"
+            onConfirm={async () => {
+              try {
+                await deleteTemplate.mutateAsync(r.id);
+                message.success('Template deleted');
+              } catch (err: any) {
+                message.error(err.response?.data?.error?.message || 'Failed to delete template');
+              }
+            }}
+          >
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Delete template"
+              icon={<Trash2 size={14} strokeWidth={1.5} className="text-[#B91C1C]" />}
+              loading={deleteTemplate.isPending && r.id === deleteTemplate.variables}
+            />
           </Popconfirm>
-        </Space>
-      )
-    }
+        </div>
+      ),
+    },
   ];
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex justify-between items-center">
-        <h2 className="text-2xl font-bold m-0">Template Builder</h2>
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => openDrawer()}>New Template</Button>
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] m-0">
+          Template Builder
+        </h1>
+        <p className="text-[13.5px] text-[#6E6E73] mt-0.5 mb-0">
+          Create reusable WhatsApp and Email templates with dynamic personalization variables
+        </p>
       </div>
 
-      <Card bordered={false} className="shadow-sm p-0 overflow-hidden">
-        <Table columns={columns} dataSource={templates} rowKey="id" loading={isLoading} />
-      </Card>
+      <DataTable
+        columns={columns}
+        dataSource={filtered}
+        rowKey="id"
+        loading={isLoading}
+        onRowClick={(r) => openDrawer(r)}
+        emptyTitle="No templates yet"
+        emptyDescription="Create your first message template for outbound campaigns."
+        emptyActionLabel="New Template"
+        onEmptyAction={() => openDrawer()}
+        toolbar={{
+          searchValue: searchText,
+          onSearchChange: setSearchText,
+          searchPlaceholder: 'Search templates...',
+          activeTab: channelTab,
+          onTabChange: setChannelTab,
+          tabs: [
+            { key: 'ALL', label: 'All', count: templates.length },
+            { key: 'WHATSAPP', label: 'WhatsApp', count: templates.filter((t: any) => t.type === 'WHATSAPP').length },
+            { key: 'EMAIL', label: 'Email', count: templates.filter((t: any) => t.type === 'EMAIL').length },
+          ],
+        }}
+      />
 
-      <Drawer
-        title={editingId ? 'Edit Template' : 'Create Template'}
-        width={800}
+      <SlideOverDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
+        width={680}
+        title={editingId ? 'Edit Template' : 'Create Template'}
+        subtitle="Configure message content and preview variables"
         footer={
           <div className="flex justify-end gap-2">
-            <Button onClick={() => setDrawerOpen(false)}>Cancel</Button>
-            <Button type="primary" onClick={handleSave} loading={createTemplate.isPending || updateTemplate.isPending}>
+            <Button variant="secondary" onClick={() => setDrawerOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              onClick={handleSave}
+              loading={createTemplate.isPending || updateTemplate.isPending}
+            >
               Save Template
             </Button>
           </div>
         }
       >
-        <div className="flex gap-6 h-full">
-          <div className="flex-1 overflow-y-auto pr-4">
-            <Form form={form} layout="vertical" onValuesChange={(_, all) => {
-              setPreviewBody(all.body || '');
-              setTemplateType(all.type);
-            }}>
-              <Form.Item name="name" label="Template Name" rules={[{ required: true }]}>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div>
+            <Form
+              form={form}
+              layout="vertical"
+              requiredMark={false}
+              onValuesChange={(_, all) => {
+                setPreviewBody(all.body || '');
+                if (all.type) setTemplateType(all.type);
+              }}
+            >
+              <Form.Item name="name" label="Template Name" rules={[{ required: true, message: 'Name is required' }]}>
                 <Input placeholder="e.g. Welcome Message" />
               </Form.Item>
               <Form.Item name="type" label="Channel" rules={[{ required: true }]}>
@@ -130,43 +220,50 @@ const Templates: React.FC = () => {
                   <Select.Option value="BOTH">Both</Select.Option>
                 </Select>
               </Form.Item>
-              
+
               {templateType !== 'WHATSAPP' && (
                 <Form.Item name="subject" label="Email Subject">
-                  <Input placeholder="Subject line..." />
+                  <Input placeholder="Subject line" />
                 </Form.Item>
               )}
 
-              <Form.Item name="variables" label="Available Variables (Press enter to add)">
+              <Form.Item name="variables" label="Available Variables">
                 <Select mode="tags" placeholder="e.g. name, date" />
               </Form.Item>
 
-              <Form.Item name="body" label="Message Body" rules={[{ required: true }]}>
+              <Form.Item name="body" label="Message Body" rules={[{ required: true, message: 'Message body is required' }]}>
                 {templateType === 'EMAIL' || templateType === 'BOTH' ? (
-                  <ReactQuill theme="snow" style={{ height: '240px', marginBottom: '40px' }} />
+                  <ReactQuill theme="snow" style={{ height: '200px', marginBottom: '44px' }} />
                 ) : (
-                  <TextArea rows={8} placeholder="Hello {{name}}, your appointment is at {{time}}..." />
+                  <TextArea rows={7} placeholder="Hello {{name}}, your appointment is at {{time}}..." />
                 )}
               </Form.Item>
             </Form>
           </div>
-          <div className="flex-1 bg-gray-50 p-4 border border-gray-200 rounded-lg">
-            <h3 className="font-semibold text-gray-700 mb-4">Live Preview</h3>
-            <div className="p-4 bg-apple-cardLight dark:bg-apple-cardDark rounded shadow-sm border border-gray-100 min-h-[300px]">
+
+          <div className="bg-[#F9FAFB] dark:bg-white/5 p-4 rounded-[12px] border border-[rgba(0,0,0,0.07)] dark:border-white/10 flex flex-col">
+            <div className="text-[11.5px] font-semibold uppercase tracking-[0.04em] text-[#6E6E73] mb-3">
+              Live Preview
+            </div>
+            <div className="p-4 bg-white dark:bg-[#1C1C1E] rounded-[8px] border border-[rgba(0,0,0,0.06)] flex-1 text-[13.5px] leading-relaxed">
               {templateType === 'WHATSAPP' ? (
-                <div className="whitespace-pre-wrap">{previewBody.replace(/{{(.*?)}}/g, (match) => {
-                  return `<span class="bg-yellow-100 text-yellow-800 px-1 rounded">${match}</span>`;
-                })}</div>
+                <div className="whitespace-pre-wrap">
+                  {previewBody || 'Preview appears here as you type...'}
+                </div>
               ) : (
-                <div dangerouslySetInnerHTML={{ __html: previewBody.replace(/{{(.*?)}}/g, '<span style="background:#fef08a;padding:2px;border-radius:4px;">$1</span>') }} />
+                <div
+                  dangerouslySetInnerHTML={{
+                    __html: previewBody.replace(/{{(.*?)}}/g, '<span style="background:#FEF6E7;color:#B45309;padding:1px 4px;border-radius:4px;">{{$1}}</span>'),
+                  }}
+                />
               )}
             </div>
-            <div className="mt-4 p-3 bg-blue-50 text-blue-800 text-sm rounded">
-              Use <code className="bg-apple-cardLight dark:bg-apple-cardDark px-1 py-0.5 rounded">{'{{variableName}}'}</code> syntax to insert dynamic tags.
+            <div className="mt-3 px-3 py-2 bg-[#EAF3FF] text-[#0062C4] text-[12px] rounded-[8px]">
+              Use <code>{'{{variableName}}'}</code> syntax to insert dynamic fields.
             </div>
           </div>
         </div>
-      </Drawer>
+      </SlideOverDrawer>
     </div>
   );
 };

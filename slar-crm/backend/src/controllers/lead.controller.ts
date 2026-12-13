@@ -3,23 +3,29 @@ import * as XLSX from "xlsx";
 
 import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../lib/clients';
+import { HttpError, assertNotCustomer, findLeadForUser, findSalesperson, leadScope } from '../utils/access';
+import { followUpEvent, joinAddress, splitAddress } from '../utils/lead';
+
+const toCoordinate = (value: any, label: string) => {
+  if (value === null || value === '') return null;
+  const n = Number(value);
+  if (!Number.isFinite(n)) throw new HttpError(400, 'VALIDATION_ERROR', `${label} must be a number`);
+  return n;
+};
+
+// WON is missing on purpose: a lead is won only by closing the deal, which creates the customer.
+const MANUAL_STATUSES = ['NEW', 'FOLLOW_UP', 'VISIT_SCHEDULED', 'PROPOSAL_SENT', 'NEGOTIATION', 'LOST'];
 
 export const listLeads = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { status, assignedSalesperson, zoneId, dateFrom, dateTo, page = '1', limit = '20' } = req.query;
     const skip = (parseInt(page as string) - 1) * parseInt(limit as string);
 
-    const where: any = {};
     const user = (req as any).user;
-    if (user.dealerId) where.dealerId = user.dealerId;
-    
-    // Roles scoping
-    if (user.role === 'SALESPERSON') {
-      where.assignedSalesperson = user.id;
-    }
+    const where: any = leadScope(user);
 
     if (status) where.status = status;
-    if (assignedSalesperson) where.assignedSalesperson = assignedSalesperson;
+    if (assignedSalesperson && user.role !== 'SALESPERSON') where.assignedSalesperson = assignedSalesperson;
     if (zoneId) where.zoneId = zoneId;
     if (dateFrom || dateTo) {
       where.createdAt = {};
@@ -41,21 +47,19 @@ export const listLeads = async (req: Request, res: Response, next: NextFunction)
       prisma.lead.count({ where }),
     ]);
 
-    res.json({ success: true, data: { leads, total, page: parseInt(page as string), limit: parseInt(limit as string) } });
+    const data = leads.map((lead) => ({ ...lead, ...splitAddress(lead.address) }));
+    res.json({ success: true, data: { leads: data, total, page: parseInt(page as string), limit: parseInt(limit as string) } });
   } catch (err) { next(err); }
 };
 
 export const getLead = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const where: any = { id: req.params.id };
-    const user = (req as any).user;
-    if (user.dealerId) where.dealerId = user.dealerId;
-    if (user.role === 'SALESPERSON') where.assignedSalesperson = user.id;
-
     const lead = await prisma.lead.findFirst({
-      where,
+      where: { id: req.params.id, ...leadScope((req as any).user) },
       include: {
         salesperson: { select: { name: true, phone: true } },
+        zone: { select: { name: true } },
+        customer: { select: { id: true, customerCode: true } },
         timelineEvents: { orderBy: { createdAt: 'desc' }, include: { performer: { select: { name: true } } } },
         visits: { orderBy: { scheduledAt: 'desc' } },
         proposals: { orderBy: { createdAt: 'desc' } }
@@ -71,49 +75,99 @@ export const getLead = async (req: Request, res: Response, next: NextFunction) =
       include: { caller: { select: { name: true } } }
     });
 
-    res.json({ success: true, data: { ...lead, callLogs } });
+    const latest = (eventType: string) => lead.timelineEvents.find((e) => e.eventType === eventType);
+    const isOpen = lead.status !== 'WON' && lead.status !== 'LOST';
+    const nextVisit = lead.visits.find((v) => v.status === 'SCHEDULED' || v.status === 'CHECKED_IN');
+
+    res.json({
+      success: true,
+      data: {
+        ...lead,
+        ...splitAddress(lead.address),
+        notes: latest('NOTE_ADDED')?.description ?? null,
+        followUpDate: isOpen ? (latest('FOLLOW_UP_SCHEDULED')?.metadata as any)?.followUpAt ?? null : null,
+        visitDate: nextVisit?.scheduledAt ?? null,
+        callLogs,
+      },
+    });
   } catch (err) { next(err); }
 };
 
 export const updateLead = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { status, notes } = req.body;
-    const where: any = { id: req.params.id };
     const user = (req as any).user;
-    
-    if (user.dealerId) where.dealerId = user.dealerId;
-    if (user.role === 'SALESPERSON') where.assignedSalesperson = user.id;
+    const { name, phone, email, address, city, pincode, lat, lng, mapLink, notes, followUpDate, lostReason } = req.body;
+    let { status } = req.body;
+    const existing = await findLeadForUser(user, req.params.id);
 
-    const existing = await prisma.lead.findFirst({ where });
-    if (!existing) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Lead not found' } });
+    if (name !== undefined && !String(name ?? '').trim()) throw new HttpError(400, 'VALIDATION_ERROR', 'Name cannot be empty');
+    if (phone !== undefined && !String(phone ?? '').trim()) throw new HttpError(400, 'VALIDATION_ERROR', 'Phone cannot be empty');
 
-    const updated = await prisma.lead.update({
-      where: { id: req.params.id },
-      data: {
-        ...(status && { status }),
-        ...(notes && { notes }),
-      }
-    });
-
-    // Log to timeline if status changed
-    if (status && existing.status !== status) {
-      await prisma.timelineEvent.create({
-        data: {
-          leadId: req.params.id,
-          eventType: 'STATUS_UPDATE',
-          description: `Status changed from ${existing.status} to ${status}`,
-          performedBy: user.id
-        }
-      });
+    let followUpAt: Date | null = null;
+    if (followUpDate) {
+      followUpAt = new Date(followUpDate);
+      if (isNaN(followUpAt.getTime())) throw new HttpError(400, 'VALIDATION_ERROR', 'Follow-up date is not valid');
+      // A follow-up must not pull a lead back from a later stage such as NEGOTIATION.
+      if (!status && ['NEW', 'LOST'].includes(existing.status)) status = 'FOLLOW_UP';
     }
 
-    res.json({ success: true, data: updated });
+    const statusChanged = Boolean(status) && status !== existing.status;
+    if (statusChanged) {
+      if (status === 'WON') {
+        throw new HttpError(409, 'USE_CLOSE_DEAL', 'A lead is won by closing the deal on one of its proposals');
+      }
+      if (!MANUAL_STATUSES.includes(status)) throw new HttpError(400, 'VALIDATION_ERROR', `Unknown status ${status}`);
+      if (status === 'LOST' && !lostReason?.trim()) {
+        throw new HttpError(400, 'LOST_REASON_REQUIRED', 'Please give the reason this lead was lost');
+      }
+    }
+    if (statusChanged || followUpAt) await assertNotCustomer(existing.id);
+
+    const data: any = {};
+    if (name !== undefined) data.name = String(name).trim();
+    if (phone !== undefined) data.phone = String(phone).trim();
+    if (email !== undefined) data.email = email || null;
+    if (city !== undefined) data.city = city || null;
+    if (pincode !== undefined) data.pincode = pincode || null;
+    if (lat !== undefined) data.lat = toCoordinate(lat, 'Latitude');
+    if (lng !== undefined) data.lng = toCoordinate(lng, 'Longitude');
+    if (address !== undefined || mapLink !== undefined) {
+      const current = splitAddress(existing.address);
+      data.address = joinAddress(
+        address !== undefined ? address : current.address,
+        mapLink !== undefined ? mapLink : current.mapLink,
+      );
+    }
+    if (statusChanged) {
+      data.status = status;
+      data.lostReason = status === 'LOST' ? lostReason.trim() : null;
+    }
+
+    const events: any[] = [];
+    if (statusChanged) {
+      events.push({
+        eventType: 'STATUS_UPDATE',
+        description: `Status changed from ${existing.status} to ${status}${data.lostReason ? `: ${data.lostReason}` : ''}`,
+      });
+    }
+    if (followUpAt) events.push(followUpEvent(followUpAt));
+    if (notes?.trim()) events.push({ eventType: 'NOTE_ADDED', description: notes.trim() });
+
+    const updated = await prisma.$transaction(async (tx) => {
+      for (const event of events) {
+        await tx.timelineEvent.create({ data: { ...event, leadId: existing.id, performedBy: user.id } });
+      }
+      return tx.lead.update({ where: { id: existing.id }, data });
+    });
+
+    res.json({ success: true, data: { ...updated, ...splitAddress(updated.address) } });
   } catch (err) { next(err); }
 };
 
 export const addCallLog = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { callType, disposition, notes, followUpAt, duration } = req.body;
+    await findLeadForUser((req as any).user, req.params.id);
     const log = await prisma.callLog.create({
       data: {
         entityType: 'LEAD',
@@ -131,151 +185,111 @@ export const addCallLog = async (req: Request, res: Response, next: NextFunction
   } catch (err) { next(err); }
 };
 
-export const convertToCustomer = async (req: Request, res: Response, next: NextFunction) => {
+/** Picks the salesperson and zone for a lead that is created directly, without a raw lead. */
+async function resolveAssignment(user: any, requested: { assignedSalesperson?: string; zoneId?: string }) {
+  const dealerId = user.dealerId ?? null;
+  const requestedId = user.role === 'SALESPERSON' ? user.id : requested.assignedSalesperson;
+  const salesperson = requestedId
+    ? await findSalesperson(String(requestedId), dealerId)
+    : await prisma.user.findFirst({
+        where: { role: 'SALESPERSON', isActive: true, dealerId },
+        orderBy: { createdAt: 'asc' },
+      });
+  if (!salesperson) {
+    throw new HttpError(400, 'NO_SALESPERSON', 'Add an active salesperson before creating leads');
+  }
+
+  const zoneId = requested.zoneId || salesperson.zoneId;
+  const zone = zoneId
+    ? await prisma.zone.findUnique({ where: { id: String(zoneId) } })
+    : await prisma.zone.findFirst({ orderBy: { name: 'asc' } });
+  if (!zone) throw new HttpError(400, 'NO_ZONE', 'Choose a valid zone, or ask an admin to create one');
+
+  return { salespersonId: salesperson.id, zoneId: zone.id };
+}
+
+/** Creates a lead and its raw lead together, so the raw lead can no longer be converted a second time. */
+async function createDirectLead(user: any, input: any, leadCode: string, source: 'MANUAL' | 'EXCEL_UPLOAD') {
+  const dealerId = user.dealerId ?? null;
+  const phone = String(input.phone).trim();
+  const duplicate = await prisma.lead.findFirst({ where: { phone, dealerId }, select: { id: true } });
+  if (duplicate) throw new HttpError(400, 'DUPLICATE', 'Lead with this phone number already exists');
+
+  const { salespersonId, zoneId } = await resolveAssignment(user, input);
+  const contact = {
+    name: String(input.name).trim(),
+    phone,
+    email: input.email || null,
+    city: input.city || null,
+    pincode: input.pincode ? String(input.pincode) : null,
+  };
+  const lat = toCoordinate(input.lat ?? null, 'Latitude');
+  const lng = toCoordinate(input.lng ?? null, 'Longitude');
+
+  return prisma.$transaction(async (tx) => {
+    const existingRaw = await tx.rawLead.findFirst({ where: { phone, dealerId } });
+    const rawLead = existingRaw
+      ? await tx.rawLead.update({ where: { id: existingRaw.id }, data: { status: 'CONVERTED' } })
+      : await tx.rawLead.create({
+          data: { ...contact, address: input.address || null, source, status: 'CONVERTED', dealerId },
+        });
+
+    const lead = await tx.lead.create({
+      data: {
+        ...contact,
+        leadCode,
+        rawLeadId: rawLead.id,
+        address: joinAddress(input.address, input.googleMapsLink),
+        lat,
+        lng,
+        zoneId,
+        assignedSalesperson: salespersonId,
+        dealerId,
+      },
+      include: { salesperson: { select: { name: true } }, zone: { select: { name: true } } },
+    });
+
+    const events = [{ eventType: 'LEAD_CREATED', description: 'Lead created' }];
+    if (input.notes) events.push({ eventType: 'NOTE_ADDED', description: String(input.notes) });
+    await tx.timelineEvent.createMany({
+      data: events.map((e) => ({ ...e, leadId: lead.id, performedBy: user.id })),
+    });
+    return lead;
+  });
+}
+
+export const createLead = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const where: any = { id: req.params.id };
-    const user = (req as any).user;
-    if (user.dealerId) where.dealerId = user.dealerId;
-    if (user.role === 'SALESPERSON') where.assignedSalesperson = user.id;
-
-    const lead = await prisma.lead.findFirst({ where });
-    if (!lead) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Lead not found' } });
-    
-    if (lead.status === 'WON') {
-      return res.status(400).json({ success: false, error: { code: 'ALREADY_WON', message: 'This lead is already a customer' } });
-    }
-
-    // Update Lead
-    const updatedLead = await prisma.lead.update({
-      where: { id: req.params.id },
-      data: { status: 'WON' }
-    });
-
-    // Create Customer record
-    const customer = await prisma.customer.create({
-      data: {
-        customerCode: `CUS-${Date.now()}`,
-        zoneId: lead.zoneId,
-        assignedSalesperson: lead.assignedSalesperson,
-        leadId: lead.id,
-        name: lead.name,
-        email: lead.email || '',
-        phone: lead.phone,
-        address: lead.address || '',
-        city: lead.city || '',
-        pincode: lead.pincode || '',
-        dealerId: lead.dealerId,
-      }
-    });
-
-    await prisma.timelineEvent.create({
-      data: {
-        leadId: req.params.id,
-        eventType: 'LEAD_CONVERTED',
-        description: `Lead won and transitioned to active Customer profile.`,
-        performedBy: user.id
-      }
-    });
-
-    res.status(201).json({ success: true, data: { lead: updatedLead, customer } });
+    const { name, phone } = req.body;
+    if (!name || !phone) throw new HttpError(400, 'VALIDATION_ERROR', 'name and phone are required');
+    const lead = await createDirectLead((req as any).user, req.body, `LD-${Date.now()}`, 'MANUAL');
+    res.status(201).json({ success: true, data: { ...lead, ...splitAddress(lead.address) } });
   } catch (err) { next(err); }
 };
 
-
-export const createLead = async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const { name, phone, email, address, city, pincode, lat, lng, googleMapsLink, notes } = req.body;
-      const user = (req as any).user;
-      if (!name || !phone) {
-        return res.status(400).json({ success: false, error: { code: "VALIDATION_ERROR", message: "name and phone are required" } });
-      }
-      const existing = await prisma.lead.findFirst({ where: { phone, ...(user.dealerId ? { dealerId: user.dealerId } : {}) } });
-      if (existing) return res.status(400).json({ success: false, error: { code: "DUPLICATE", message: "Lead with this phone number already exists" } });  
-
-      // Grab fallback zoneId and salesperson
-      const fallbackZone = await prisma.zone.findFirst();
-      const fallbackSales = await prisma.user.findFirst({ where: { role: "SALESPERSON" }});
-      const finalZoneId = user.zoneId ? user.zoneId : (fallbackZone ? fallbackZone.id : "dummy-zone");
-      const finalSalesperson = user.role === "SALESPERSON" ? user.id : (fallbackSales ? fallbackSales.id : "dummy-sales");
-
-      let rawLeadId: string;
-      const existingRaw = await prisma.rawLead.findFirst({ where: { phone, ...(user.dealerId ? { dealerId: user.dealerId } : {}) } });
-      if (existingRaw) rawLeadId = existingRaw.id;
-      else {
-        const rawLead = await prisma.rawLead.create({
-          data: { name, phone, email: email || null, address: address || null, city: city || null, pincode: pincode || null, source: "MANUAL", dealerId: user.dealerId ?? null }
-        });
-        rawLeadId = rawLead.id;
-      }
-      
-      const leadCode = `LD-${Date.now()}`;
-      
-      const leadAddress = googleMapsLink ? `${address || ""} (Map: ${googleMapsLink})`.trim() : address || null;
-
-      const lead = await prisma.lead.create({
-        data: { 
-          leadCode, rawLeadId, name, phone, 
-          email: email || null,
-          address: leadAddress, 
-          city: city || null, 
-          pincode: pincode || null,
-          lat: lat ? parseFloat(lat) : null,
-          lng: lng ? parseFloat(lng) : null,
-          zoneId: finalZoneId, 
-          assignedSalesperson: finalSalesperson, 
-          dealerId: user.dealerId ?? null 
-        },
-        include: { salesperson: { select: { name: true } }, zone: { select: { name: true } } }
-      });
-      
-      if (notes) {
-        await prisma.timelineEvent.create({
-          data: {
-             leadId: lead.id,
-             eventType: "NOTE_ADDED",
-             description: notes,
-             performedBy: user.id
-          }
-        });
-      }
-      
-      res.status(201).json({ success: true, data: lead });
-    } catch (err) { next(err); }
-  };
-
-  export const bulkUploadLeads = async (req: Request, res: Response, next: NextFunction) => {
+export const bulkUploadLeads = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    if (!req.file) return res.status(400).json({ success: false, error: { code: "NO_FILE", message: "No file uploaded" } });
-    const user = (req as any).user;
+    if (!req.file) throw new HttpError(400, 'NO_FILE', 'No file uploaded');
     const workbook = XLSX.read(req.file.buffer, { type: "buffer" });
-    const sheetName = workbook.SheetNames[0];
-    const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName]) as any[];
-    if (rows.length === 0) return res.status(400).json({ success: false, error: { code: "EMPTY", message: "Empty file" } });
+    const rows = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]]) as any[];
+    if (rows.length === 0) throw new HttpError(400, 'EMPTY', 'Empty file');
 
-    const inserted = [];
-    const errors = [];
+    let inserted = 0;
+    const errors: { row: number; reason: string }[] = [];
+    const batch = Date.now();
     for (let idx = 0; idx < rows.length; idx++) {
       const record = rows[idx];
       if (!record.name || !record.phone) {
         errors.push({ row: idx + 2, reason: "Missing required: name, phone" }); continue;
       }
       try {
-        let rawLeadId: string;
-        const existingRaw = await prisma.rawLead.findFirst({ where: { phone: String(record.phone) } });
-        if (existingRaw) rawLeadId = existingRaw.id;
-        else {
-          const rawLead = await prisma.rawLead.create({
-            data: { name: record.name, phone: String(record.phone), source: "EXCEL_UPLOAD", dealerId: user.dealerId ?? null }
-          });
-          rawLeadId = rawLead.id;
-        }
-        const lead = await prisma.lead.create({
-          data: { leadCode: `LD-${Date.now()}-${idx}`, rawLeadId, name: record.name, phone: String(record.phone), email: record.email || null, address: record.address || null, city: record.city || null, pincode: String(record.pincode || ""), zoneId: record.zoneId, assignedSalesperson: record.assignedSalesperson, dealerId: user.dealerId ?? null }
-        });
-        inserted.push(lead);
-      } catch (err) { errors.push({ row: idx + 2, reason: "Failed to save record" }); }
+        await createDirectLead((req as any).user, record, `LD-${batch}-${idx}`, 'EXCEL_UPLOAD');
+        inserted++;
+      } catch (err) {
+        errors.push({ row: idx + 2, reason: err instanceof HttpError ? err.message : "Failed to save record" });
+      }
     }
-    res.json({ success: true, data: { inserted: inserted.length, errors } });
+    res.json({ success: true, data: { inserted, errors } });
   } catch (err) { next(err); }
 };
 
@@ -283,12 +297,10 @@ export const exportLeads = async (req: Request, res: Response, next: NextFunctio
   try {
     const { status, zoneId, assignedSalesperson, dateFrom, dateTo } = req.query;
     const user = (req as any).user;
-    const where: any = {};
-    if (user.dealerId) where.dealerId = user.dealerId;
-    if (user.role === "SALESPERSON") where.assignedSalesperson = user.id;
+    const where: any = leadScope(user);
     if (status) where.status = status;
     if (zoneId) where.zoneId = zoneId;
-    if (assignedSalesperson) where.assignedSalesperson = assignedSalesperson;
+    if (assignedSalesperson && user.role !== "SALESPERSON") where.assignedSalesperson = assignedSalesperson;
     if (dateFrom || dateTo) {
       where.createdAt = {};
       if (dateFrom) where.createdAt.gte = new Date(dateFrom as string);

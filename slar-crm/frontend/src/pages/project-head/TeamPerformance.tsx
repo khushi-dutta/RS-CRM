@@ -1,133 +1,209 @@
 import React, { useState } from 'react';
-import { Card, Table, Segmented, Row, Col, Avatar, Button, Modal, Tag } from 'antd';
+import { Link } from 'react-router-dom';
+import { Avatar, Spin } from 'antd';
 import { User, Trophy, Clock, AlertTriangle, FileCheck, Phone } from 'lucide-react';
+import dayjs from 'dayjs';
+import { BoardCustomer, LoadError, ReassignModal, TeamMember, days, stageLabel, useBoard, useTeam } from './shared';
+import { Card } from '../../components/ui/Card';
+import { Button } from '../../components/ui/Button';
+import { StatusBadge } from '../../components/ui/Badge';
+import { DataTable, SegmentedTabs } from '../../components/ui/DataTable';
+import { SlideOverDrawer } from '../../components/ui/SlideOverDrawer';
+import { EmptyState } from '../../components/ui/EmptyState';
+import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
-const mockTeams = {
-  SALES: [
-    { id: '1', name: 'Rahul Sharma', active: 12, completed: 45, avgDays: 1.2, overdue: 0 },
-    { id: '2', name: 'Priya Singh', active: 18, completed: 32, avgDays: 2.1, overdue: 2 },
-    { id: '3', name: 'Amit Desai', active: 8, completed: 25, avgDays: 1.8, overdue: 0 },
-  ],
-  DOCUMENTATION: [
-    { id: '4', name: 'Neha Patel', active: 25, completed: 110, avgDays: 4.5, overdue: 5 },
-    { id: '5', name: 'Suresh Menon', active: 15, completed: 85, avgDays: 6.2, overdue: 8 },
-  ],
-  INSTALLATION: [
-    { id: '6', name: 'Vikram Singh', active: 8, completed: 50, avgDays: 2.5, overdue: 1 },
-    { id: '7', name: 'Ravi Kumar', active: 12, completed: 40, avgDays: 3.1, overdue: 4 },
-  ]
+type Work = TeamMember['work'][number];
+
+const TEAMS = {
+  SALESPERSON: { label: 'Sales', active: 'Open leads', completed: 'Deals closed', avg: 'lead to deal', late: 'missed visit' },
+  DOCUMENTATION: { label: 'Documentation', active: 'In progress', completed: 'Approved', avg: 'to approve', late: 'over 4 days' },
+  INSTALLATION: { label: 'Installation', active: 'In progress', completed: 'Installed', avg: 'dispatch to install', late: 'over 4 days' },
 };
 
 const TeamPerformance: React.FC = () => {
-  const [role, setRole] = useState<'SALES' | 'DOCUMENTATION' | 'INSTALLATION'>('SALES');
-  const [selectedUser, setSelectedUser] = useState<any>(null);
+  const { data: people = [], isLoading, isError, error, refetch } = useTeam();
+  const { data: board = [] } = useBoard();
+  const [role, setRole] = useState<TeamMember['role']>('SALESPERSON');
+  const [selected, setSelected] = useState<TeamMember | null>(null);
+  const [reassigning, setReassigning] = useState<BoardCustomer | null>(null);
 
-  const data = mockTeams[role].sort((a, b) => b.completed - a.completed);
+  usePageHeader({
+    breadcrumbs: ['Operations', 'Team Workload'],
+    title: 'Team Workload',
+  });
 
-  // Mock modal data
-  const userModalColumns = [
-    { title: 'Customer', dataIndex: 'customer', key: 'customer' },
-    { title: 'Date Assigned', dataIndex: 'assigned', key: 'assigned' },
-    { title: 'Status', key: 'status', render: () => <Tag color="processing">Active - In Progress</Tag> },
-    { title: 'Action', key: 'action', render: () => <Button size="small" type="link">View Ticket</Button> }
-  ];
-  
-  const userModalData = [
-    { id: 1, customer: 'Anita Joshi', assigned: '2026-03-20' },
-    { id: 2, customer: 'Rajesh Ram', assigned: '2026-03-21' },
-    { id: 3, customer: 'Vikash Jain', assigned: '2026-03-18' },
-  ];
+  const team = TEAMS[role];
+  const isSales = role === 'SALESPERSON';
+  const members = people.filter((p) => p.role === role).sort((a, b) => b.completedCount - a.completedCount);
+  const current = people.find((p) => p.id === selected?.id) ?? selected;
 
-  const renderCard = (user: any, index: number) => {
-    return (
-      <Col xs={24} sm={12} lg={8} key={user.id}>
-        <Card className="shadow-sm rounded-lg border border-transparent h-full relative cursor-pointer hover:shadow-md transition-shadow" onClick={() => setSelectedUser(user)}>
-          {index === 0 && (
-             <div className="absolute -top-3 -right-3 bg-yellow-400 p-2 rounded-full shadow border-2 border-white">
-               <Trophy size={16} className="text-white"/>
-             </div>
+  const workColumns = [
+    {
+      title: isSales ? 'Lead' : 'Customer',
+      key: 'name',
+      render: (_: unknown, w: Work) => (
+        <div>
+          {isSales ? (
+            <span className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">{w.name}</span>
+          ) : (
+            <Link to={`/customer/${w.id}`} className="font-medium text-[#0071E3] hover:underline">
+              {w.name}
+            </Link>
           )}
-          <div className="flex items-center mb-4">
-             <Avatar size={48} className="bg-blue-100 text-blue-600 mr-3 font-bold" icon={<User size={24}/>} />
-             <div>
-               <h3 className="font-bold text-apple-textLight dark:text-apple-textDark text-lg mb-0">{user.name}</h3>
-               <span className="text-xs text-apple-textMuted font-medium uppercase">{role} TEAM</span>
-             </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3 mb-4">
-             <div className="bg-transparent p-2 rounded">
-                <div className="text-xs text-apple-textMuted flex items-center mb-1"><FileCheck size={12} className="mr-1"/> Completed</div>
-                <div className="font-bold text-lg text-apple-textLight dark:text-apple-textDark">{user.completed}</div>
-             </div>
-             <div className="bg-transparent p-2 rounded">
-                <div className="text-xs text-apple-textMuted flex items-center mb-1"><User size={12} className="mr-1"/> Active Load</div>
-                <div className="font-bold text-lg text-apple-textLight dark:text-apple-textDark">{user.active}</div>
-             </div>
-          </div>
-
-          <div className="flex justify-between items-center text-sm border-t border-transparent pt-3">
-             <span className="flex items-center text-apple-textMuted"><Clock size={14} className="mr-1 text-apple-gray"/> {user.avgDays}d avg time</span>
-             {user.overdue > 0 ? (
-               <span className="flex items-center text-red-600 font-bold bg-red-50 px-2 py-0.5 rounded-full"><AlertTriangle size={12} className="mr-1"/> {user.overdue} Overdue</span>
-             ) : (
-               <span className="text-emerald-500 font-medium text-xs">Exceeding SLAs</span>
-             )}
-          </div>
-        </Card>
-      </Col>
-    );
-  };
+          <div className="text-[11.5px] text-[#6E6E73] font-mono tabular-nums">{w.code}</div>
+        </div>
+      ),
+    },
+    {
+      title: isSales ? 'Created' : 'Waiting Since',
+      key: 'since',
+      render: (_: unknown, w: Work) => <span className="tabular-nums text-[#6E6E73]">{dayjs(w.since).format('D MMM YYYY')}</span>,
+    },
+    {
+      title: 'Status',
+      key: 'step',
+      render: (_: unknown, w: Work) => (
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <StatusBadge status="IN_PROGRESS" label={stageLabel(w.step)} />
+          {w.late && <StatusBadge status="CRITICAL" label={isSales ? 'Missed visit' : 'Late'} />}
+        </div>
+      ),
+    },
+    ...(isSales
+      ? []
+      : [
+          {
+            title: 'Action',
+            key: 'action',
+            align: 'right' as const,
+            render: (_: unknown, w: Work) => {
+              const customer = board.find((c) => c.id === w.id);
+              return (
+                <Button variant="secondary" size="compact" disabled={!customer} onClick={() => setReassigning(customer!)}>
+                  Reassign
+                </Button>
+              );
+            },
+          },
+        ]),
+  ];
 
   return (
-    <div className="p-6 bg-transparent min-h-screen">
-      <div className="flex justify-between items-center mb-8">
-        <h1 className="text-2xl font-bold text-apple-textLight dark:text-apple-textDark">Team Performance Rankings</h1>
-        <Segmented
-          options={[
-            { label: 'Sales Execs', value: 'SALES' },
-            { label: 'Documentation', value: 'DOCUMENTATION' },
-            { label: 'Installations', value: 'INSTALLATION' }
-          ]}
+    <div className="space-y-5">
+      <div className="flex flex-wrap justify-between items-center gap-3">
+        <div>
+          <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] m-0">
+            Team Performance
+          </h1>
+          <p className="text-[13.5px] text-[#6E6E73] mt-0.5 mb-0">
+            Active caseload, completion velocity, and SLA flags by department
+          </p>
+        </div>
+
+        <SegmentedTabs
           value={role}
-          onChange={(v) => setRole(v as any)}
-          size="large"
-          className="apple-card"
+          onChange={(v) => setRole(v as TeamMember['role'])}
+          options={Object.entries(TEAMS).map(([key, { label }]) => ({ key, label }))}
         />
       </div>
 
-      <Row gutter={[24, 24]}>
-        {data.map((user, idx) => renderCard(user, idx))}
-      </Row>
+      {isLoading ? (
+        <div className="flex justify-center py-24"><Spin size="large" /></div>
+      ) : isError && !people.length ? (
+        <LoadError error={error} onRetry={refetch} />
+      ) : !members.length ? (
+        <Card>
+          <EmptyState title="No active team members" description="No active personnel found for this department." />
+        </Card>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {members.map((user, index) => (
+            <Card key={user.id} onClick={() => setSelected(user)} className="relative">
+              <div className="flex items-start justify-between gap-3 mb-4">
+                <div className="flex items-center gap-3 min-w-0">
+                  <Avatar size={42} className="bg-[#EAF3FF] text-[#0071E3] font-semibold shrink-0" icon={<User size={20} />} />
+                  <div className="min-w-0">
+                    <h3 className="text-[15px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] m-0 truncate">
+                      {user.name}
+                    </h3>
+                    <span className="text-[12px] text-[#6E6E73]">{team.label} team</span>
+                  </div>
+                </div>
+                {index === 0 && user.completedCount > 0 && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FEF6E7] text-[#B45309] text-[11px] font-medium shrink-0">
+                    <Trophy size={11} /> Top
+                  </span>
+                )}
+              </div>
 
-      <Modal
-        title={
-          <div className="flex items-center">
-            <Avatar className="bg-blue-100 text-blue-600 mr-2" />
-            <div>
-              <div className="text-lg font-bold">{selectedUser?.name}'s Workload</div>
-              <div className="text-sm font-normal text-apple-textMuted">Currently managing {selectedUser?.active} active assignments</div>
-            </div>
-          </div>
-        }
-        visible={!!selectedUser}
-        onCancel={() => setSelectedUser(null)}
-        footer={null}
-        width={700}
-      >
-        <div className="flex gap-4 mb-4 mt-4">
-           <Button icon={<Phone size={14}/>}>Call Associate</Button>
-           <Button type="primary" danger>Force Reassign Overdue Tickets</Button>
+              <div className="grid grid-cols-2 gap-3 mb-4 tabular-nums">
+                <div className="bg-[#F9FAFB] dark:bg-white/5 rounded-[8px] p-3 border border-[rgba(0,0,0,0.06)]">
+                  <div className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#6E6E73] flex items-center gap-1">
+                    <FileCheck size={12} /> {team.completed}
+                  </div>
+                  <div className="text-[20px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] mt-1">
+                    {user.completedCount}
+                  </div>
+                </div>
+                <div className="bg-[#F9FAFB] dark:bg-white/5 rounded-[8px] p-3 border border-[rgba(0,0,0,0.06)]">
+                  <div className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#6E6E73] flex items-center gap-1">
+                    <User size={12} /> {team.active}
+                  </div>
+                  <div className="text-[20px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] mt-1">
+                    {user.activeCount}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap justify-between items-center gap-2 text-[12px] pt-3 border-t border-[rgba(0,0,0,0.07)]">
+                <span className="flex items-center gap-1.5 text-[#6E6E73] tabular-nums">
+                  <Clock size={13} strokeWidth={1.5} />
+                  {user.avgDays === null ? 'No average yet' : `${days(user.avgDays)} ${team.avg}`}
+                </span>
+                {user.overdueCount > 0 ? (
+                  <StatusBadge status="CRITICAL" label={`${user.overdueCount} ${team.late}`} />
+                ) : (
+                  user.activeCount > 0 && <StatusBadge status="ACTIVE" label="On track" />
+                )}
+              </div>
+            </Card>
+          ))}
         </div>
-        <Table
-          columns={userModalColumns}
-          dataSource={userModalData}
-          rowKey="id"
-          pagination={false}
-          size="small"
-        />
-      </Modal>
+      )}
 
+      <SlideOverDrawer
+        open={!!selected}
+        onClose={() => setSelected(null)}
+        width={600}
+        title={current?.name || ''}
+        subtitle={
+          current ? (
+            <span className="tabular-nums">
+              {team.active}: {current.activeCount} · {team.completed}: {current.completedCount}
+            </span>
+          ) : null
+        }
+        headerExtra={
+          current?.phone ? (
+            <a href={`tel:${current.phone}`}>
+              <Button variant="secondary" size="compact" icon={<Phone size={13} />}>
+                {current.phone}
+              </Button>
+            </a>
+          ) : null
+        }
+      >
+        <DataTable
+          columns={workColumns}
+          dataSource={current?.work || []}
+          rowKey="id"
+          pagination={{ pageSize: 10, hideOnSinglePage: true }}
+          emptyTitle="Nothing in progress"
+          emptyDescription="This team member currently has no open assignments."
+        />
+      </SlideOverDrawer>
+
+      <ReassignModal target={reassigning} onClose={() => setReassigning(null)} />
     </div>
   );
 };

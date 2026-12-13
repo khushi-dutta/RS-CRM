@@ -1,8 +1,7 @@
 import { Response } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { AuthenticatedRequest } from '../middlewares/auth';
-import bcrypt from 'bcryptjs';
-import crypto from 'crypto';
+import { createTemporaryPassword } from '../utils/temporary-password';
 
 const prisma = new PrismaClient();
 
@@ -28,32 +27,25 @@ export const getUsers = async (req: AuthenticatedRequest, res: Response) => {
 
 export const createUser = async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { name, email, phone, role, dealerId, zoneId, monthlySalary } = req.body;
-    
+    const { name, phone, role, dealerId, zoneId, monthlySalary } = req.body;
+    const email = req.body.email?.trim().toLowerCase(); // login looks emails up in lower case
+
     // Check email
     const existing = await prisma.user.findUnique({ where: { email } });
     if (existing) return res.status(400).json({ success: false, error: 'Email already in use' });
 
-    // Generate secure temp password (12 characters, 72-bit entropy)
-    const tempPassword = crypto.randomBytes(9).toString('base64').slice(0, 12);
-    const hashedPassword = await bcrypt.hash(tempPassword, 10);
+    const temporary = await createTemporaryPassword();
 
     const user = await prisma.user.create({
       data: {
-        name, email, phone: phone || '', role, password: hashedPassword, dealerId, isActive: true,
+        name, email, phone: phone || '', role, password: temporary.hash, dealerId, isActive: true,
         monthlySalary: monthlySalary ? parseFloat(monthlySalary) : 0
       }
     });
 
-    // TODO: Send email with tempPassword via SendGrid
-    // await sendWelcomeEmail(email, tempPassword);
-    
-    // Security: Never log or return passwords
-    res.json({ 
-      success: true, 
-      data: user, 
-      message: 'User created successfully. Temporary password sent via email.' 
-    });
+    // The only time anyone sees this password: the admin passes it on
+    const { password: _hash, ...data } = user;
+    res.json({ success: true, data, message: 'User created', temporaryPassword: temporary.password });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -66,7 +58,7 @@ export const updateUser = async (req: AuthenticatedRequest, res: Response) => {
     const updated = await prisma.user.update({
       where: { id },
       data: { 
-        name, email, phone, role, dealerId, isActive,
+        name, email: email?.trim().toLowerCase(), phone, role, dealerId, isActive,
         ...(monthlySalary !== undefined && { monthlySalary: parseFloat(monthlySalary) })
       }
     });
@@ -123,20 +115,15 @@ export const resetPassword = async (req: AuthenticatedRequest, res: Response) =>
     const user = await prisma.user.findUnique({ where: { id } });
     if (!user) return res.status(404).json({ success: false, error: 'User not found' });
 
-    // Generate secure temp password (12 characters, 72-bit entropy)
-    const tempPassword = crypto.randomBytes(9).toString('base64').slice(0, 12);
-    const hashedPassword = await bcrypt.hash(tempPassword, 10);
+    const temporary = await createTemporaryPassword();
 
     await prisma.user.update({
       where: { id },
-      data: { password: hashedPassword }
+      data: { password: temporary.hash }
     });
 
-    // TODO: Send email with tempPassword via SendGrid
-    // await sendPasswordResetEmail(user.email, tempPassword);
-    
-    // Security: Never log or return passwords
-    res.json({ success: true, message: 'Password reset instructions sent via email' });
+    // The only time anyone sees this password: the admin passes it on
+    res.json({ success: true, message: 'Password reset', temporaryPassword: temporary.password });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
   }

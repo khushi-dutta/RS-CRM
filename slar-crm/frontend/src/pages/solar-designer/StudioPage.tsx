@@ -12,6 +12,9 @@ import DesignCanvas from '../../components/solar-studio/canvas/DesignCanvas';
 import RightPanel from '../../components/solar-studio/panels/RightPanel';
 import SLDView from '../../components/solar-studio/views/SLDView';
 import LocationSelector from '../../components/solar-studio/LocationSelector';
+import ProjectSetupWizard from '../../components/solar-studio/ProjectSetupWizard';
+import SolarDebugPanel from '../../components/solar-studio/toolbar/SolarDebugPanel';
+import TextFormatToolbar from '../../components/solar-studio/toolbar/TextFormatToolbar';
 import '../../components/solar-studio/StudioStyles.css';
 
 const ThreeJSView = lazy(() => import('../../components/solar-studio/views/ThreeJSView'));
@@ -56,31 +59,38 @@ export default function StudioPage() {
 
   return (
     <div className="studio-container">
-      {showLocationSelector && (
+      {!store.projectConfig && <ProjectSetupWizard />}
+      
+      {store.projectConfig && showLocationSelector && (
         <LocationSelector
           onClose={() => setShowLocationSelector(false)}
           onLocationSelect={handleLocationSelect}
         />
       )}
       
+      {/* Developer Diagnostic Tooltip */}
+      {store.diagnosticPoint && <SolarDebugPanel />}
+      
       <TopBar onOpenLocationSelector={() => setShowLocationSelector(true)} />
       <div className="studio-body">
         <LeftToolbar />
+        <TextFormatToolbar />
 
-        {/* Main content area — switches between 2D / 3D / SLD */}
-        {store.viewMode === '2d' && <DesignCanvas />}
+        <div className="studio-canvas-area">
+          {store.viewMode === '2d' && <DesignCanvas />}
 
-        {store.viewMode === '3d' && (
-          <Suspense fallback={
-            <div className="studio-canvas-area" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <div style={{ color: '#64748b', fontSize: 14 }}>Loading 3D View...</div>
-            </div>
-          }>
-            <ThreeJSView />
-          </Suspense>
-        )}
+          {store.viewMode === '3d' && (
+            <Suspense fallback={
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+                <div style={{ color: '#64748b', fontSize: 14 }}>Loading 3D View...</div>
+              </div>
+            }>
+              <ThreeJSView />
+            </Suspense>
+          )}
 
-        {store.viewMode === 'sld' && <SLDView />}
+          {store.viewMode === 'sld' && <SLDView />}
+        </div>
 
         <RightPanel />
       </div>

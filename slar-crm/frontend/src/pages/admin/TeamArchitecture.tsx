@@ -1,11 +1,13 @@
 import React, { useState, useMemo } from 'react';
-import { Card, Tree, Row, Col, Avatar, Typography, Divider, Button, message, Tag, Spin, Alert, Empty, Badge } from 'antd';
-import { Network, User, AlertCircle, BarChart3, Clock, CheckCircle } from 'lucide-react';
+import { Tree, Row, Col, Avatar, Divider, message, Spin, Alert, Empty } from 'antd';
+import { Network, User, AlertCircle, Clock, CheckCircle2 } from 'lucide-react';
 import type { DataNode, TreeProps } from 'antd/es/tree';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
-
-const { Title, Text } = Typography;
+import { Card } from '../../components/ui/Card';
+import { Button } from '../../components/ui/Button';
+import { StatusBadge } from '../../components/ui/Badge';
+import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
 interface TeamNode {
   id: string;
@@ -32,40 +34,41 @@ const TeamArchitecture: React.FC = () => {
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const queryClient = useQueryClient();
 
-  // 1. Fetch Users
+  usePageHeader({
+    breadcrumbs: ['Admin', 'Team Architecture'],
+    title: 'Team Architecture',
+  });
+
   const { data: usersResponse, isLoading: isLoadingUsers } = useQuery({
     queryKey: ['users'],
     queryFn: async () => {
       const res = await api.get('/users?isActive=true');
       return res.data.data as UserModel[];
-    }
+    },
   });
 
-  // 2. Fetch Team Hierarchy
   const { data: hierarchyResponse, isLoading: isLoadingHierarchy } = useQuery({
     queryKey: ['team-hierarchy'],
     queryFn: async () => {
       const res = await api.get('/team/hierarchy/tree');
       return res.data.data as TeamNode[];
-    }
+    },
   });
 
-  // 3. Update Hierarchy Mutation
   const updateHierarchyMutation = useMutation({
-    mutationFn: async (payload: { userId: string, newSupervisorId: string | null, action: 'MOVE'|'ASSIGN'|'REMOVE' }) => {
+    mutationFn: async (payload: { userId: string; newSupervisorId: string | null; action: 'MOVE' | 'ASSIGN' | 'REMOVE' }) => {
       const res = await api.post('/team/hierarchy/update', payload);
       return res.data;
     },
     onSuccess: () => {
-      message.success('Team hierarchy updated successfully');
+      message.success('Team hierarchy updated');
       queryClient.invalidateQueries({ queryKey: ['team-hierarchy'] });
     },
     onError: (err: any) => {
       message.error(err.response?.data?.error || 'Failed to update hierarchy');
-    }
+    },
   });
 
-  // 4. Fetch Performance if user is selected
   const { data: performanceResponse, isLoading: isLoadingPerformance } = useQuery({
     queryKey: ['performance', selectedUserId],
     queryFn: async () => {
@@ -74,39 +77,38 @@ const TeamArchitecture: React.FC = () => {
         const res = await api.get(`/performance/users/${selectedUserId}`);
         return res.data.data;
       } catch (err: any) {
-         if (err.response?.status === 404) return { error: 'No data' };
-         throw err;
+        if (err.response?.status === 404) return { error: 'No data' };
+        throw err;
       }
     },
-    enabled: !!selectedUserId && selectedUserId !== UNASSIGNED_ROOT_KEY
+    enabled: !!selectedUserId && selectedUserId !== UNASSIGNED_ROOT_KEY,
   });
 
-  // Convert flat hierarchy to TreeData AND append unassigned users
   const treeData = useMemo(() => {
     if (!usersResponse || !hierarchyResponse) return [];
 
     const nodes: Record<string, DataNode> = {};
     const assignedUserIds = new Set<string>();
 
-    // Pass 1: Create all tree nodes for assigned users
-    hierarchyResponse.forEach(node => {
+    hierarchyResponse.forEach((node) => {
       assignedUserIds.add(node.userId);
       nodes[node.userId] = {
         title: (
           <div className="flex items-center gap-2">
-            <span className="font-semibold">{node.name}</span>
-            <Tag color="blue" className="text-[10px] m-0 border-0">{node.role}</Tag>
+            <span className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">{node.name}</span>
+            <span className="text-[11px] font-medium text-[#0062C4] bg-[#EAF3FF] px-2 py-0.5 rounded-full">
+              {node.role.replace(/_/g, ' ')}
+            </span>
           </div>
         ),
         key: node.userId,
         children: [],
-        icon: <User size={16} className="text-apple-blue" />
+        icon: <User size={15} strokeWidth={1.5} className="text-[#0071E3]" />,
       };
     });
 
-    // Pass 2: Build the tree structure
     const roots: DataNode[] = [];
-    hierarchyResponse.forEach(node => {
+    hierarchyResponse.forEach((node) => {
       if (node.supervisorId && nodes[node.supervisorId]) {
         (nodes[node.supervisorId].children as DataNode[]).push(nodes[node.userId]);
       } else {
@@ -114,24 +116,29 @@ const TeamArchitecture: React.FC = () => {
       }
     });
 
-    // Identify unassigned users
-    const unassignedUsers = usersResponse.filter(u => !assignedUserIds.has(u.id));
-    
+    const unassignedUsers = usersResponse.filter((u) => !assignedUserIds.has(u.id));
+
     const unassignedNode: DataNode = {
-      title: <span className="font-bold text-apple-textMuted uppercase text-[11px] tracking-wider">Unassigned Pool ({unassignedUsers.length})</span>,
+      title: (
+        <span className="font-semibold text-[#6E6E73] uppercase text-[11px] tracking-[0.04em]">
+          Unassigned Pool ({unassignedUsers.length})
+        </span>
+      ),
       key: UNASSIGNED_ROOT_KEY,
-      icon: <Network size={16} className="text-apple-textMuted" />,
-      children: unassignedUsers.map(u => ({
+      icon: <Network size={15} strokeWidth={1.5} className="text-[#6E6E73]" />,
+      children: unassignedUsers.map((u) => ({
         title: (
-          <div className="flex items-center gap-2 opacity-80">
+          <div className="flex items-center gap-2 opacity-85">
             <span>{u.name}</span>
-            <span className="text-[10px] text-apple-gray bg-black/5 dark:bg-white/10 px-1.5 rounded">{u.role}</span>
+            <span className="text-[11px] text-[#6E6E73] bg-[#F2F2F7] dark:bg-white/10 px-1.5 py-0.5 rounded">
+              {u.role.replace(/_/g, ' ')}
+            </span>
           </div>
         ),
         key: u.id,
         isLeaf: true,
-        icon: <User size={16} className="text-apple-gray" />
-      }))
+        icon: <User size={15} strokeWidth={1.5} className="text-[#86868B]" />,
+      })),
     };
 
     return [
@@ -139,10 +146,10 @@ const TeamArchitecture: React.FC = () => {
         title: 'Organization Chart',
         key: 'ORG_ROOT',
         selectable: false,
-        icon: <Network size={16} className="text-emerald-500" />,
-        children: roots
+        icon: <Network size={15} strokeWidth={1.5} className="text-[#157F3D]" />,
+        children: roots,
       },
-      unassignedNode
+      unassignedNode,
     ];
   }, [usersResponse, hierarchyResponse]);
 
@@ -150,9 +157,9 @@ const TeamArchitecture: React.FC = () => {
     if (selectedKeys.length > 0) {
       const key = selectedKeys[0] as string;
       if (key !== UNASSIGNED_ROOT_KEY && key !== 'ORG_ROOT') {
-         setSelectedUserId(key);
+        setSelectedUserId(key);
       } else {
-         setSelectedUserId(null);
+        setSelectedUserId(null);
       }
     } else {
       setSelectedUserId(null);
@@ -161,63 +168,63 @@ const TeamArchitecture: React.FC = () => {
 
   const onDrop: TreeProps['onDrop'] = (info) => {
     const dragKey = info.dragNode.key as string;
-    let dropKey = info.node.key as string;
-    const dropPos = info.node.pos.split('-');
-    const dropPosition = info.dropPosition - Number(dropPos[dropPos.length - 1]);
+    const dropKey = info.node.key as string;
 
     if (dragKey === UNASSIGNED_ROOT_KEY || dragKey === 'ORG_ROOT') {
-      message.warning("You cannot drag structural root elements!");
+      message.warning('Structural root elements cannot be moved');
       return;
     }
 
-    // Attempting to drop onto Unassigned Root -> Remove from hierarchy
     if (dropKey === UNASSIGNED_ROOT_KEY || (info.node.key as string).startsWith(UNASSIGNED_ROOT_KEY + '-')) {
-        updateHierarchyMutation.mutate({
-          userId: dragKey,
-          newSupervisorId: null,
-          action: 'REMOVE'
-        });
-        return;
+      updateHierarchyMutation.mutate({
+        userId: dragKey,
+        newSupervisorId: null,
+        action: 'REMOVE',
+      });
+      return;
     }
 
-    // If dropped beside a node instead of inside
     if (!info.dropToGap) {
-        // Dropped inside a node
-        updateHierarchyMutation.mutate({
-          userId: dragKey,
-          newSupervisorId: dropKey === 'ORG_ROOT' ? null : dropKey, // if root, supervisor is null
-          action: 'ASSIGN'
-        });
+      updateHierarchyMutation.mutate({
+        userId: dragKey,
+        newSupervisorId: dropKey === 'ORG_ROOT' ? null : dropKey,
+        action: 'ASSIGN',
+      });
     } else {
-        // Find the parent of the drop target
-        const dropNodeData = hierarchyResponse?.find(h => h.userId === dropKey);
-        const supervisorId = dropNodeData?.supervisorId || null;
-        updateHierarchyMutation.mutate({
-            userId: dragKey,
-            newSupervisorId: supervisorId,
-            action: 'MOVE'
-        });
+      const dropNodeData = hierarchyResponse?.find((h) => h.userId === dropKey);
+      const supervisorId = dropNodeData?.supervisorId || null;
+      updateHierarchyMutation.mutate({
+        userId: dragKey,
+        newSupervisorId: supervisorId,
+        action: 'MOVE',
+      });
     }
   };
 
-  const selectedUserDetails = usersResponse?.find(u => u.id === selectedUserId);
-  const selectedHierarchyNode = hierarchyResponse?.find(h => h.userId === selectedUserId);
+  const selectedUserDetails = usersResponse?.find((u) => u.id === selectedUserId);
+  const selectedHierarchyNode = hierarchyResponse?.find((h) => h.userId === selectedUserId);
 
   return (
-    <div className="flex flex-col h-full">
-      <h1 className="text-2xl font-bold tracking-tight text-apple-textLight dark:text-apple-textDark mb-6 flex items-center">
-        <Network className="mr-2 text-apple-blue"/> Team Architecture Management
-      </h1>
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] m-0">
+          Team Architecture
+        </h1>
+        <p className="text-[13.5px] text-[#6E6E73] mt-0.5 mb-0">
+          Configure reporting lines and inspect subordinate execution health
+        </p>
+      </div>
 
-      <Row gutter={[24, 24]}>
-        {/* Left Column - Hierarchy Chart */}
+      <Row gutter={[16, 16]}>
         <Col xs={24} md={14} lg={16}>
-          <Card className="apple-card min-h-[600px] h-full shadow-sm">
-            <div className="bg-blue-50/50 dark:bg-apple-blue/10 p-4 rounded-[12px] mb-5 text-[13px] font-medium text-apple-textMuted border border-blue-100 dark:border-white/5 tracking-tight flex items-start gap-2">
-               <AlertCircle size={16} className="text-apple-blue mt-0.5 shrink-0" />
-               <span>Drag and drop members from the "Unassigned Pool" onto superior nodes to map reporting paths. Drag structural nodes to "Unassigned Pool" to sever hierarchy lines.</span>
+          <Card title="Reporting Hierarchy" className="min-h-[560px] h-full">
+            <div className="bg-[#EAF3FF] text-[#0062C4] px-3.5 py-2.5 rounded-[8px] mb-4 text-[12.5px] flex items-start gap-2">
+              <AlertCircle size={15} strokeWidth={1.75} className="mt-0.5 shrink-0" />
+              <span>
+                Drag members from Unassigned Pool onto supervisors to map reporting paths, or drop nodes back into Unassigned Pool to detach them.
+              </span>
             </div>
-            
+
             {isLoadingUsers || isLoadingHierarchy ? (
               <div className="flex justify-center p-12"><Spin size="large" /></div>
             ) : (
@@ -229,82 +236,89 @@ const TeamArchitecture: React.FC = () => {
                 onSelect={onSelect}
                 onDrop={onDrop}
                 blockNode
-                className="text-[14px] font-medium tracking-tight bg-transparent text-apple-textLight dark:text-apple-textDark org-tree"
+                className="text-[13.5px] bg-transparent org-tree"
               />
             )}
           </Card>
         </Col>
 
-        {/* Right Column - User Detail and Performance Metrics */}
         <Col xs={24} md={10} lg={8}>
           {selectedUserId && selectedUserDetails ? (
-            <Card className="apple-card shadow-sm h-full" title={<span className="font-semibold tracking-tight text-apple-textLight dark:text-apple-textDark">Junior Staff Overview</span>}>
-              <div className="text-center mb-6 mt-2 relative">
-                 <div className="absolute top-0 right-0">
-                    <Badge dot color={selectedHierarchyNode?.isActive ? 'green' : 'red'} />
-                 </div>
-                 <Avatar size={64} className="bg-apple-blue/10 dark:bg-apple-blue/20 text-apple-blue font-bold mb-3" icon={<User size={32}/>} />
-                 <h2 className="text-[18px] font-bold tracking-tight text-apple-textLight dark:text-apple-textDark m-0">{selectedUserDetails.name}</h2>
-                 <span className="text-[12px] font-semibold text-apple-blue bg-blue-50 dark:bg-apple-blue/10 px-2 py-0.5 rounded-full mt-2 inline-block">{selectedUserDetails.role}</span>
+            <Card title="Member Performance" className="h-full">
+              <div className="text-center mb-5 relative">
+                <div className="absolute top-0 right-0">
+                  <StatusBadge
+                    status={selectedHierarchyNode?.isActive ? 'ACTIVE' : 'INACTIVE'}
+                    label={selectedHierarchyNode?.isActive ? 'Active' : 'Inactive'}
+                  />
+                </div>
+                <Avatar size={56} className="bg-[#EAF3FF] text-[#0071E3] font-semibold mb-2.5" icon={<User size={26} />} />
+                <h2 className="text-[16px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] m-0">
+                  {selectedUserDetails.name}
+                </h2>
+                <div className="mt-1.5">
+                  <StatusBadge status={selectedUserDetails.role} dot={false} />
+                </div>
               </div>
 
-              <Divider className="border-black/5 dark:border-white/10 my-4" />
-              
-              <div className="mb-2 uppercase text-[11px] font-bold tracking-widest text-apple-textMuted text-center">Performance Realtime Pipeline</div>
+              <Divider className="my-4" />
 
               {isLoadingPerformance ? (
                 <div className="flex justify-center py-6"><Spin /></div>
               ) : performanceResponse && !performanceResponse.error ? (
-                <div className="space-y-4">
-                  <div className="flex justify-between items-center p-3 bg-apple-gray dark:bg-black/20 rounded-[12px]">
-                     <div className="flex items-center gap-2 text-[13px] text-apple-textMuted font-semibold">
-                       <CheckCircle size={14} className="text-emerald-500" /> Completion Rate
-                     </div>
-                     <span className="text-apple-textLight dark:text-apple-textDark font-bold text-[15px]">{performanceResponse.taskCompletionRate}%</span>
-                  </div>
-                  
-                  <div className="flex justify-between items-center p-3 bg-apple-gray dark:bg-black/20 rounded-[12px]">
-                     <div className="flex items-center gap-2 text-[13px] text-apple-textMuted font-semibold">
-                       <Clock size={14} className="text-blue-500" /> Avg Response
-                     </div>
-                     <span className="text-apple-textLight dark:text-apple-textDark font-bold text-[15px]">{performanceResponse.averageResponseTime} hrs</span>
+                <div className="space-y-3 tabular-nums">
+                  <div className="flex justify-between items-center p-3 bg-[#F9FAFB] dark:bg-white/5 rounded-[8px]">
+                    <span className="flex items-center gap-2 text-[13px] text-[#6E6E73]">
+                      <CheckCircle2 size={14} className="text-[#157F3D]" /> Completion Rate
+                    </span>
+                    <span className="font-semibold text-[14px]">{performanceResponse.taskCompletionRate}%</span>
                   </div>
 
-                  <div className={`flex justify-between items-center p-3 rounded-[12px] ${performanceResponse.overdueTaskCount > 0 ? 'bg-red-50 dark:bg-red-900/20 border border-red-100 dark:border-red-900/30' : 'bg-apple-gray dark:bg-black/20'}`}>
-                     <div className="flex items-center gap-2 text-[13px] text-apple-textMuted font-semibold">
-                       <AlertCircle size={14} className={performanceResponse.overdueTaskCount > 0 ? "text-red-500" : "text-apple-gray"} /> Overdue Faults
-                     </div>
-                     <span className={`font-bold text-[15px] ${performanceResponse.overdueTaskCount > 0 ? 'text-red-600 dark:text-red-400' : 'text-apple-textLight dark:text-apple-textDark'}`}>
-                       {performanceResponse.overdueTaskCount} Tasks
-                     </span>
+                  <div className="flex justify-between items-center p-3 bg-[#F9FAFB] dark:bg-white/5 rounded-[8px]">
+                    <span className="flex items-center gap-2 text-[13px] text-[#6E6E73]">
+                      <Clock size={14} className="text-[#0071E3]" /> Avg Response
+                    </span>
+                    <span className="font-semibold text-[14px]">{performanceResponse.averageResponseTime} hrs</span>
+                  </div>
+
+                  <div
+                    className={`flex justify-between items-center p-3 rounded-[8px] ${
+                      performanceResponse.overdueTaskCount > 0 ? 'bg-[#FEECEC] text-[#B91C1C]' : 'bg-[#F9FAFB] dark:bg-white/5'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 text-[13px]">
+                      <AlertCircle size={14} /> Overdue Tasks
+                    </span>
+                    <span className="font-semibold text-[14px]">{performanceResponse.overdueTaskCount}</span>
                   </div>
 
                   {performanceResponse.overdueTaskCount > 0 && (
-                     <Alert 
-                       type="error" 
-                       showIcon 
-                       className="rounded-[12px] border-red-200 bg-red-50 dark:bg-red-500/10 dark:border-red-500/20 text-[13px] font-medium"
-                       message="Escalation active"
-                       description="This subordinate has delayed tasks beyond the 2-day threshold. Notifications sent to superiors."
-                     />
+                    <Alert
+                      type="error"
+                      showIcon
+                      message="Escalation active"
+                      description="Delayed tasks exceeded the 2-day threshold."
+                    />
                   )}
                 </div>
               ) : (
                 <Empty description="No performance history snapshot found." image={Empty.PRESENTED_IMAGE_SIMPLE} />
               )}
 
-              <Divider className="border-black/5 dark:border-white/10 my-4" />
-              
-              <Button type="primary" block className="h-10 bg-apple-blue border-0 shadow-sm font-semibold rounded-[12px]">
-                 Request Formal Audit
-              </Button>
+              <div className="mt-5 pt-4 border-t border-[rgba(0,0,0,0.07)]">
+                <Button variant="primary" fullWidth>
+                  Request Formal Audit
+                </Button>
+              </div>
             </Card>
           ) : (
-            <Card className="apple-card bg-black/[0.02] dark:bg-apple-cardLight dark:bg-apple-cardDark/[0.02] border-dashed border-2 border-black/10 dark:border-white/10 flex items-center justify-center min-h-[300px] shadow-none">
-               <Text className="flex flex-col items-center text-apple-textMuted font-medium tracking-tight text-center">
-                 <Network size={32} className="text-apple-textMuted/40 mb-3"/>
-                 Select an organizational junior explicitly to map or evaluate reporting performance and escalations.
-               </Text>
+            <Card className="h-full flex items-center justify-center min-h-[300px]">
+              <div className="flex flex-col items-center text-center py-8 px-4 text-[#6E6E73]">
+                <Network size={28} strokeWidth={1.5} className="text-[#86868B] mb-2.5" />
+                <p className="text-[13px] m-0">
+                  Select a team member from the hierarchy tree to inspect reporting paths and performance metrics.
+                </p>
+              </div>
             </Card>
           )}
         </Col>
@@ -313,16 +327,14 @@ const TeamArchitecture: React.FC = () => {
       <style>{`
         .org-tree .ant-tree-node-content-wrapper {
           border-radius: 8px !important;
-          padding: 2px 8px !important;
+          padding: 3px 8px !important;
         }
         .org-tree .ant-tree-treenode-selected .ant-tree-node-content-wrapper {
-          background-color: var(--ant-color-primary-bg) !important;
+          background-color: rgba(0, 113, 227, 0.08) !important;
         }
-        /* Custom drag line indicator styling for clearer hierarchy dropping */
         .org-tree .ant-tree-drop-indicator {
-          background-color: #0071e3 !important;
-          height: 3px !important;
-          border-radius: 4px;
+          background-color: #0071E3 !important;
+          height: 2px !important;
         }
       `}</style>
     </div>

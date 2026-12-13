@@ -1,161 +1,365 @@
-import React, { useState } from 'react';
-import { Card, Button, Modal, Tag, Alert, Spin, message, BackTop } from 'antd';
-import { Truck, AlertCircle, XCircle, CheckCircle, PackageSearch } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Alert, Modal, Progress, message } from 'antd';
+import { AlertCircle, CheckCircle2, Eye, PackageSearch, Truck, User, XCircle } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { ColumnsType } from 'antd/es/table';
 import CustomerLink from '../../components/CustomerLink';
-const mockPipeline = [
-  {
-    customer: { id: 'CUST-8815', name: 'Neha Patel' },
-    pipelineStatus: 'READY_TO_DISPATCH',
-    items: [
-      { sku: 'TS-540', itemName: 'Trina Solar 540W Mono', quantity: 15, availableQty: 120, status: 'GREEN' },
-      { sku: 'GW-5K', itemName: 'Growatt MIN 5000', quantity: 1, availableQty: 5, status: 'GREEN' },
-    ],
-    blockedBy: []
-  },
-  {
-    customer: { id: 'CUST-8816', name: 'Alia Bhatt' },
-    pipelineStatus: 'PARTIAL',
-    items: [
-      { sku: 'TS-540', itemName: 'Trina Solar 540W Mono', quantity: 10, availableQty: 120, status: 'GREEN' },
-      { sku: 'AL-STR-1', itemName: 'Aluminum Mounting Structure', quantity: 2, availableQty: 0, status: 'RED' },
-    ],
-    blockedBy: [
-      { itemName: 'Aluminum Mounting Structure', required: 2, available: 0 }
-    ]
-  },
-  {
-    customer: { id: 'CUST-8817', name: 'Vikram Singh' },
-    pipelineStatus: 'BLOCKED',
-    items: [
-      { sku: 'AL-STR-2', itemName: 'Roof Tin Mount', quantity: 4, availableQty: 0, status: 'RED' },
-      { sku: 'DC-4MM', itemName: '4mm DC Cable Red', quantity: 50, availableQty: 2, status: 'RED' },
-    ],
-    blockedBy: [
-      { itemName: 'Roof Tin Mount', required: 4, available: 0 },
-      { itemName: '4mm DC Cable Red', required: 50, available: 2 }
-    ]
-  }
-];
+import { api } from '../../lib/api';
+import { errorText } from '../../lib/documents';
+import { Button } from '../../components/ui/Button';
+import { StatusBadge } from '../../components/ui/Badge';
+import { KpiCard, KpiStrip } from '../../components/ui/Card';
+import { DataTable } from '../../components/ui/DataTable';
+import { SlideOverDrawer } from '../../components/ui/SlideOverDrawer';
+import { usePageHeader } from '../../components/ui/PageHeaderContext';
+
+const STATUS_META: Record<string, { label: string }> = {
+  READY_TO_DISPATCH: { label: 'Ready' },
+  PARTIAL: { label: 'Partial Stock' },
+  BLOCKED: { label: 'Blocked' },
+};
 
 const Pipeline: React.FC = () => {
-  const [dispatchModalObj, setDispatchModalObj] = useState<any>(null);
-  const [isDispatching, setIsDispatching] = useState(false);
+  const queryClient = useQueryClient();
+  const [searchText, setSearchText] = useState('');
+  const [statusTab, setStatusTab] = useState('ALL');
+  const [drawerEntry, setDrawerEntry] = useState<any>(null);
+  const [selected, setSelected] = useState<any>(null);
 
-  const confirmDispatch = () => {
-    setIsDispatching(true);
-    // Mock POST /api/warehouse/dispatch/:customerId
-    setTimeout(() => {
-       setIsDispatching(false);
-       message.success(`Material Dispatched for ${dispatchModalObj.customer.name}`);
-       setDispatchModalObj(null);
-    }, 1500);
-  };
+  usePageHeader({
+    breadcrumbs: ['Warehouse', 'Dispatch Pipeline'],
+    title: 'Dispatch Pipeline',
+  });
 
-  const renderCard = (data: any, type: 'READY' | 'PARTIAL' | 'BLOCKED') => {
-    const totalItems = data.items.length;
-    const readyItems = data.items.filter((i: any) => i.status === 'GREEN').length;
+  const { data: pipeline = [], isLoading, isError } = useQuery<any[]>({
+    queryKey: ['warehouse-pipeline'],
+    queryFn: async () => (await api.get('/warehouse/pipeline')).data.data,
+    refetchInterval: 30000,
+  });
 
-    return (
-      <Card key={data.customer.id} className={`mb-4 shadow-sm rounded-lg border-l-4 ${type === 'READY' ? 'border-l-green-500' : type === 'PARTIAL' ? 'border-l-amber-500' : 'border-l-red-500'}`}>
-         <div className="flex justify-between items-start mb-2">
-           <div>
-             <CustomerLink name={data.customer.name} customerId={data.customer.id} customerCode={data.customer.id} />
-           </div>
-           {type === 'READY' ? <Tag color="success">Ready</Tag> : type === 'PARTIAL' ? <Tag color="warning">Partial</Tag> : <Tag color="error">Blocked</Tag>}
-         </div>
+  const dispatch = useMutation({
+    mutationFn: () => api.post(`/warehouse/dispatch/${selected.customer.id}`),
+    onSuccess: () => {
+      message.success(`Parts dispatched for ${selected.customer.name}`);
+      setSelected(null);
+      setDrawerEntry(null);
+    },
+    onError: (err) => message.error(errorText(err, 'The dispatch was not saved. Please try again.')),
+    onSettled: () =>
+      ['warehouse-pipeline', 'warehouse-stock', 'warehouse-transactions', 'customer'].forEach((key) =>
+        queryClient.invalidateQueries({ queryKey: [key] })
+      ),
+  });
 
-         <div className="text-sm text-apple-textMuted mb-3 flex items-center">
-            <PackageSearch size={14} className="mr-1 text-apple-gray"/>
-            Total BOM: {totalItems} | Ready: {readyItems} 
-         </div>
+  const counts = useMemo(
+    () => ({
+      ready: pipeline.filter((p) => p.pipelineStatus === 'READY_TO_DISPATCH').length,
+      partial: pipeline.filter((p) => p.pipelineStatus === 'PARTIAL').length,
+      blocked: pipeline.filter((p) => p.pipelineStatus === 'BLOCKED').length,
+    }),
+    [pipeline]
+  );
 
-         {type !== 'READY' && data.blockedBy.length > 0 && (
-           <div className="bg-red-50 rounded p-2 mb-3 border border-red-100">
-             <div className="text-xs font-semibold text-red-600 mb-1 flex items-center"><AlertCircle size={12} className="mr-1"/> Missing</div>
-             {data.blockedBy.map((block: any, idx: number) => (
-               <div key={idx} className="text-xs text-red-700 flex justify-between">
-                 <span className="truncate w-3/4" title={block.itemName}>• {block.itemName}</span>
-                 <span>(Need {block.required})</span>
-               </div>
-             ))}
-           </div>
-         )}
+  const filtered = useMemo(() => {
+    const q = searchText.trim().toLowerCase();
+    return pipeline
+      .filter((entry) => {
+        if (statusTab !== 'ALL' && entry.pipelineStatus !== statusTab) return false;
+        if (!q) return true;
+        return [
+          entry.customer?.name,
+          entry.customer?.customerCode,
+          entry.customer?.installationUser?.name,
+        ]
+          .filter(Boolean)
+          .some((v: string) => v.toLowerCase().includes(q));
+      })
+      .sort((a, b) => {
+        const order: Record<string, number> = { READY_TO_DISPATCH: 0, PARTIAL: 1, BLOCKED: 2 };
+        return (order[a.pipelineStatus] ?? 9) - (order[b.pipelineStatus] ?? 9);
+      });
+  }, [pipeline, searchText, statusTab]);
 
-         {type === 'READY' && (
-           <Button 
-             type="primary" 
-             className="w-full bg-green-600 hover:bg-green-700 mt-2 font-bold tracking-wide" 
-             icon={<Truck size={16}/>}
-             onClick={() => setDispatchModalObj(data)}
-           >
-             Dispatch Order
-           </Button>
-         )}
-      </Card>
-    );
-  };
-
-  const readyList = mockPipeline.filter(p => p.pipelineStatus === 'READY_TO_DISPATCH');
-  const partialList = mockPipeline.filter(p => p.pipelineStatus === 'PARTIAL');
-  const blockedList = mockPipeline.filter(p => p.pipelineStatus === 'BLOCKED');
+  const columns: ColumnsType<any> = [
+    {
+      title: 'Customer',
+      key: 'customer',
+      render: (_, entry) => (
+        <div onClick={(e) => e.stopPropagation()}>
+          <CustomerLink
+            name={entry.customer.name}
+            customerId={entry.customer.id}
+            customerCode={entry.customer.customerCode}
+          />
+        </div>
+      ),
+    },
+    {
+      title: 'Dispatch Status',
+      dataIndex: 'pipelineStatus',
+      key: 'pipelineStatus',
+      render: (status: string) => (
+        <StatusBadge status={status} label={STATUS_META[status]?.label || status} />
+      ),
+    },
+    {
+      title: 'BOM Readiness',
+      key: 'bom',
+      render: (_, entry) => {
+        const total = entry.items?.length || 0;
+        const missing = entry.blockedBy?.length || 0;
+        const ready = Math.max(0, total - missing);
+        const pct = total ? Math.round((ready / total) * 100) : 0;
+        return (
+          <div className="min-w-[160px] max-w-[220px]">
+            <div className="flex items-center justify-between text-[12px] mb-1 tabular-nums">
+              <span className="text-[#1D1D1F] dark:text-[#F5F5F7] font-medium">
+                {ready}/{total} parts ready
+              </span>
+              {missing > 0 && <span className="text-[#B91C1C] font-medium">{missing} short</span>}
+            </div>
+            <Progress
+              percent={pct}
+              size="small"
+              showInfo={false}
+              strokeColor={missing === 0 ? '#22C55E' : ready > 0 ? '#F59E0B' : '#EF4444'}
+            />
+          </div>
+        );
+      },
+    },
+    {
+      title: 'Installer',
+      key: 'installer',
+      render: (_, entry) =>
+        entry.customer.installationUser?.name ? (
+          <span className="inline-flex items-center gap-1.5 text-[13px] text-[#1D1D1F] dark:text-[#F5F5F7]">
+            <User size={13} strokeWidth={1.5} className="text-[#86868B]" />
+            {entry.customer.installationUser.name}
+          </span>
+        ) : (
+          <span className="text-[12.5px] text-[#86868B]">Not assigned</span>
+        ),
+    },
+    {
+      title: 'Actions',
+      key: 'actions',
+      align: 'right',
+      render: (_, entry) => (
+        <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+          {entry.pipelineStatus === 'READY_TO_DISPATCH' ? (
+            <Button
+              variant="primary"
+              size="compact"
+              icon={<Truck size={13} strokeWidth={1.5} />}
+              onClick={() => setSelected(entry)}
+            >
+              Dispatch
+            </Button>
+          ) : (
+            <Button
+              variant="secondary"
+              size="compact"
+              icon={<Eye size={13} strokeWidth={1.5} />}
+              onClick={() => setDrawerEntry(entry)}
+            >
+              Inspect BOM
+            </Button>
+          )}
+        </div>
+      ),
+    },
+  ];
 
   return (
-    <div className="p-6 bg-transparent min-h-screen">
-      <h1 className="text-2xl font-bold text-apple-textLight dark:text-apple-textDark mb-6">Dispatch Pipeline</h1>
-
-      <div className="flex gap-6 overflow-x-auto pb-4">
-        {/* COL 1: READY */}
-        <div className="flex-1 min-w-[320px] bg-slate-100/50 p-4 rounded-xl border border-transparent">
-           <h2 className="text-lg font-bold text-apple-textLight dark:text-apple-textDark flex items-center mb-4">
-             <CheckCircle className="mr-2 text-green-500"/> Ready to Dispatch <span className="ml-auto bg-green-100 text-green-700 px-2 py-0.5 rounded-full text-xs">{readyList.length}</span>
-           </h2>
-           {readyList.map(item => renderCard(item, 'READY'))}
-        </div>
-
-        {/* COL 2: PARTIAL */}
-        <div className="flex-1 min-w-[320px] bg-slate-100/50 p-4 rounded-xl border border-transparent">
-           <h2 className="text-lg font-bold text-apple-textLight dark:text-apple-textDark flex items-center mb-4">
-             <AlertCircle className="mr-2 text-amber-500"/> Partial Stock <span className="ml-auto bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full text-xs">{partialList.length}</span>
-           </h2>
-           {partialList.map(item => renderCard(item, 'PARTIAL'))}
-        </div>
-
-        {/* COL 3: BLOCKED */}
-        <div className="flex-1 min-w-[320px] bg-slate-100/50 p-4 rounded-xl border border-transparent">
-           <h2 className="text-lg font-bold text-apple-textLight dark:text-apple-textDark flex items-center mb-4">
-             <XCircle className="mr-2 text-red-500"/> Blocked <span className="ml-auto bg-red-100 text-red-700 px-2 py-0.5 rounded-full text-xs">{blockedList.length}</span>
-           </h2>
-           {blockedList.map(item => renderCard(item, 'BLOCKED'))}
-        </div>
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] m-0">
+          Dispatch Pipeline
+        </h1>
+        <p className="text-[13.5px] text-[#6E6E73] mt-0.5 mb-0">
+          Verify BOM availability and release equipment to field installation teams
+        </p>
       </div>
 
-      {/* DISPATCH CONFIRMATION MODAL */}
-      <Modal
-        title={`Confirm Dispatch: ${dispatchModalObj?.customer.name}`}
-        visible={!!dispatchModalObj}
-        onCancel={() => !isDispatching && setDispatchModalObj(null)}
-        footer={[
-          <Button key="back" onClick={() => setDispatchModalObj(null)} disabled={isDispatching}>Cancel</Button>,
-          <Button key="submit" type="primary" loading={isDispatching} onClick={confirmDispatch} className="bg-green-600 border-green-600 hover:bg-green-700 px-8 font-bold">
-            {isDispatching ? 'Dispatching...' : 'Confirm Dispatch'}
-          </Button>,
-        ]}
-      >
-        <Alert 
-          message="Atomic Deduction Warning"
-          description="Proceeding will deduct the following quantities globally from Warehouse tracking. This action triggers Timeline events and alerts the Installation team."
-          type="warning"
-          showIcon
-          className="mb-4"
+      {isError && (
+        <Alert type="error" showIcon message="The pipeline could not be loaded. Please refresh the page." />
+      )}
+
+      <KpiStrip cols={3}>
+        <KpiCard
+          label="Ready to Dispatch"
+          value={counts.ready}
+          loading={isLoading}
+          trend={counts.ready ? 'All BOM parts in stock' : 'None queued'}
+          trendVariant={counts.ready ? 'success' : 'neutral'}
+          icon={<CheckCircle2 size={16} strokeWidth={1.5} />}
+          onClick={() => setStatusTab(statusTab === 'READY_TO_DISPATCH' ? 'ALL' : 'READY_TO_DISPATCH')}
         />
-        <div className="bg-transparent border border-transparent rounded p-3 text-sm">
-          <div className="font-bold text-apple-textLight dark:text-apple-textDark mb-2 border-b pb-1">BOM Items Exiting Warehouse</div>
-          {dispatchModalObj?.items.map((i: any, idx: number) => (
-            <div key={idx} className="flex justify-between py-1 border-b border-transparent last:border-0">
-              <span className="text-apple-textMuted"><span className="font-mono text-xs mr-2">{i.sku}</span> {i.itemName}</span>
-              <span className="font-bold text-red-600">-{i.quantity}</span>
+        <KpiCard
+          label="Partial Stock"
+          value={counts.partial}
+          loading={isLoading}
+          trend={counts.partial ? 'Missing some items' : 'None'}
+          trendVariant={counts.partial ? 'warning' : 'neutral'}
+          icon={<AlertCircle size={16} strokeWidth={1.5} />}
+          onClick={() => setStatusTab(statusTab === 'PARTIAL' ? 'ALL' : 'PARTIAL')}
+        />
+        <KpiCard
+          label="Blocked Orders"
+          value={counts.blocked}
+          loading={isLoading}
+          trend={counts.blocked ? 'Restock required' : 'Clear'}
+          trendVariant={counts.blocked ? 'danger' : 'neutral'}
+          icon={<XCircle size={16} strokeWidth={1.5} />}
+          onClick={() => setStatusTab(statusTab === 'BLOCKED' ? 'ALL' : 'BLOCKED')}
+        />
+      </KpiStrip>
+
+      <DataTable
+        columns={columns}
+        dataSource={filtered}
+        rowKey={(r) => r.customer.id}
+        loading={isLoading}
+        onRowClick={(entry) => setDrawerEntry(entry)}
+        pagination={{ pageSize: 12 }}
+        emptyTitle="No dispatch orders"
+        emptyDescription="Orders appear here once a site survey generates a Bill of Materials."
+        toolbar={{
+          searchValue: searchText,
+          onSearchChange: setSearchText,
+          searchPlaceholder: 'Search customer, code, or installer...',
+          activeTab: statusTab,
+          onTabChange: setStatusTab,
+          tabs: [
+            { key: 'ALL', label: 'All', count: pipeline.length },
+            { key: 'READY_TO_DISPATCH', label: 'Ready', count: counts.ready },
+            { key: 'PARTIAL', label: 'Partial', count: counts.partial },
+            { key: 'BLOCKED', label: 'Blocked', count: counts.blocked },
+          ],
+        }}
+      />
+
+      <SlideOverDrawer
+        open={!!drawerEntry}
+        onClose={() => setDrawerEntry(null)}
+        width={500}
+        title={drawerEntry?.customer?.name || ''}
+        subtitle={
+          drawerEntry ? (
+            <>
+              <span className="font-mono tabular-nums">{drawerEntry.customer.customerCode}</span>
+              <StatusBadge
+                status={drawerEntry.pipelineStatus}
+                label={STATUS_META[drawerEntry.pipelineStatus]?.label || drawerEntry.pipelineStatus}
+              />
+            </>
+          ) : null
+        }
+        footer={
+          drawerEntry?.pipelineStatus === 'READY_TO_DISPATCH' ? (
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setDrawerEntry(null)}>
+                Close
+              </Button>
+              <Button
+                variant="primary"
+                icon={<Truck size={14} strokeWidth={1.5} />}
+                onClick={() => setSelected(drawerEntry)}
+              >
+                Dispatch Order
+              </Button>
+            </div>
+          ) : undefined
+        }
+      >
+        {drawerEntry && (
+          <div className="space-y-4">
+            <div className="bg-[#F9FAFB] dark:bg-white/5 p-3.5 rounded-[10px] border border-[rgba(0,0,0,0.07)] flex items-center justify-between text-[13px]">
+              <span className="text-[#6E6E73] flex items-center gap-1.5">
+                <PackageSearch size={14} strokeWidth={1.5} /> Parts Summary
+              </span>
+              <span className="font-semibold tabular-nums">
+                {drawerEntry.items.length - drawerEntry.blockedBy.length} of {drawerEntry.items.length} ready
+              </span>
+            </div>
+
+            {drawerEntry.blockedBy.length > 0 && (
+              <div className="bg-[#FEECEC]/70 rounded-[10px] p-3.5 border border-[#EF4444]/15 space-y-2">
+                <div className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#B91C1C] flex items-center gap-1">
+                  <AlertCircle size={12} /> Missing Components
+                </div>
+                {drawerEntry.blockedBy.map((part: any) => (
+                  <div key={part.sku} className="text-[12.5px] text-[#B91C1C] flex justify-between gap-2 tabular-nums">
+                    <span className="min-w-0">
+                      <span className="block font-medium truncate">{part.itemName}</span>
+                      <span className="font-mono text-[11px] opacity-80">
+                        {part.sku}
+                        {!part.inStockList && ' (untracked SKU)'}
+                      </span>
+                    </span>
+                    <span className="whitespace-nowrap font-semibold">
+                      {part.available} / {part.required} {part.unit}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div>
+              <div className="text-[11.5px] font-semibold uppercase tracking-[0.04em] text-[#6E6E73] mb-2">
+                Full Bill of Materials ({drawerEntry.items.length})
+              </div>
+              <div className="divide-y divide-[rgba(0,0,0,0.07)] border border-[rgba(0,0,0,0.07)] rounded-[10px] px-3.5 bg-white dark:bg-[#1C1C1E]">
+                {drawerEntry.items.map((part: any) => (
+                  <div key={part.id} className="flex justify-between gap-3 py-2.5 text-[13px] tabular-nums">
+                    <span className="min-w-0">
+                      <span className="block font-medium text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+                        {part.itemName}
+                      </span>
+                      <span className="font-mono text-[11px] text-[#6E6E73]">{part.sku}</span>
+                    </span>
+                    <span className="font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] whitespace-nowrap">
+                      {part.quantity} {part.unit}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+      </SlideOverDrawer>
+
+      <Modal
+        title={`Confirm Dispatch — ${selected?.customer.name || ''}`}
+        open={!!selected}
+        onCancel={() => !dispatch.isPending && setSelected(null)}
+        footer={null}
+        width={480}
+      >
+        <div className="bg-[#FEF6E7] text-[#B45309] px-3.5 py-2.5 rounded-[8px] text-[12.5px] mb-4">
+          These quantities will be deducted from inventory and the installer will be notified that materials are dispatched.
+        </div>
+        <div className="divide-y divide-[rgba(0,0,0,0.07)] border border-[rgba(0,0,0,0.07)] rounded-[8px] px-3.5">
+          {selected?.items.map((part: any) => (
+            <div key={part.id} className="flex justify-between gap-3 py-2 text-[13px] tabular-nums">
+              <span className="text-[#6E6E73]">
+                <span className="font-mono text-[11.5px] mr-2 text-[#1D1D1F]">{part.sku}</span>
+                {part.itemName}
+              </span>
+              <span className="font-semibold text-[#B91C1C] whitespace-nowrap">
+                -{part.quantity} {part.unit}
+              </span>
             </div>
           ))}
+        </div>
+        <div className="flex justify-end gap-2 mt-5 pt-4 border-t border-[rgba(0,0,0,0.07)]">
+          <Button variant="secondary" onClick={() => setSelected(null)} disabled={dispatch.isPending}>
+            Cancel
+          </Button>
+          <Button variant="primary" loading={dispatch.isPending} onClick={() => dispatch.mutate()}>
+            Confirm Dispatch
+          </Button>
         </div>
       </Modal>
     </div>

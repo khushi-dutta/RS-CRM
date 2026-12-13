@@ -1,23 +1,23 @@
-import React, { useState } from 'react';
-import { Table, Button, Drawer, Tag, Steps, Form, Input, Select, DatePicker, message, Card } from 'antd';
-import { PlusOutlined, UploadOutlined, EyeOutlined } from '@ant-design/icons';
+import React, { useMemo, useState } from 'react';
+import { Form, Input, Select, DatePicker, Table, message } from 'antd';
+import { Plus, Upload, Eye } from 'lucide-react';
 import { useDropzone } from 'react-dropzone';
 import { useNavigate } from 'react-router-dom';
 import dayjs from 'dayjs';
-import { 
-  useCampaigns, useCreateCampaign, useUpdateCampaignStatus, 
-  useTemplates, useParseExcel, useBulkUploadLeads 
+import {
+  useCampaigns,
+  useCreateCampaign,
+  useUpdateCampaignStatus,
+  useTemplates,
+  useParseExcel,
+  useBulkUploadLeads,
 } from '../../api/queries';
-
-const { Step } = Steps;
-
-const statusColors: Record<string, string> = {
-  DRAFT: 'default',
-  SCHEDULED: 'purple',
-  RUNNING: 'green',
-  PAUSED: 'warning',
-  COMPLETED: 'blue',
-};
+import { DataTable } from '../../components/ui/DataTable';
+import { Button } from '../../components/ui/Button';
+import { StatusBadge } from '../../components/ui/Badge';
+import { SlideOverDrawer } from '../../components/ui/SlideOverDrawer';
+import { Stepper, StickyStepFooter } from '../../components/ui/Stepper';
+import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
 const Campaigns: React.FC = () => {
   const navigate = useNavigate();
@@ -30,21 +30,39 @@ const Campaigns: React.FC = () => {
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [currentStep, setCurrentStep] = useState(0);
+  const [searchText, setSearchText] = useState('');
+  const [statusTab, setStatusTab] = useState('ALL');
   const [form] = Form.useForm();
-  
-  // Wizard state
+
   const [parsedData, setParsedData] = useState<any>(null);
   const [mappedContacts, setMappedContacts] = useState<any[]>([]);
+
+  usePageHeader(
+    {
+      breadcrumbs: ['Calling', 'Campaigns'],
+      title: 'Campaigns',
+      primaryAction: (
+        <Button
+          variant="primary"
+          size="compact"
+          icon={<Plus size={15} strokeWidth={1.75} />}
+          onClick={() => setDrawerOpen(true)}
+        >
+          New Campaign
+        </Button>
+      ),
+    },
+    []
+  );
 
   const onDrop = async (acceptedFiles: File[]) => {
     if (acceptedFiles.length === 0) return;
     try {
       const res = await parseExcel.mutateAsync(acceptedFiles[0]);
       setParsedData(res);
-      // Auto-map if headers match 'name', 'phone', 'email' case-insensitive
       const mapped = res.parsedData.map((row: any) => {
         const out: any = {};
-        Object.keys(row).forEach(k => {
+        Object.keys(row).forEach((k) => {
           const lk = k.toLowerCase();
           if (lk.includes('name')) out.name = row[k];
           if (lk.includes('phone') || lk.includes('mobile')) out.phone = String(row[k]);
@@ -52,24 +70,32 @@ const Campaigns: React.FC = () => {
         });
         return out;
       });
-      setMappedContacts(mapped.filter((m: any) => m.name && m.phone));
-      message.success(`Parsed ${res.totalRows} rows, auto-mapped ${mapped.filter((m: any) => m.name && m.phone).length} valid contacts.`);
+      const valid = mapped.filter((m: any) => m.name && m.phone);
+      setMappedContacts(valid);
+      message.success(`Parsed ${res.totalRows} rows, mapped ${valid.length} valid contacts.`);
     } catch (err: any) {
       message.error(err.response?.data?.error?.message || 'Error parsing file');
     }
   };
 
-  const { getRootProps, getInputProps } = useDropzone({ onDrop, accept: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'] } });
+  const { getRootProps, getInputProps } = useDropzone({
+    onDrop,
+    accept: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'] },
+  });
 
   const handleNext = () => {
-    form.validateFields().then(() => setCurrentStep(c => c + 1));
+    if (currentStep === 0) {
+      form.validateFields(['name', 'type', 'templateId']).then(() => setCurrentStep(1));
+    } else {
+      setCurrentStep((c) => c + 1);
+    }
   };
 
   const handleFinish = async () => {
     try {
       const values = form.getFieldsValue();
       const scheduledAt = values.scheduleType === 'LATER' ? values.scheduledAt?.toISOString() : new Date().toISOString();
-      
+
       const newCamp = await createCampaign.mutateAsync({
         name: values.name,
         type: values.type,
@@ -77,9 +103,8 @@ const Campaigns: React.FC = () => {
         scheduledAt: values.scheduleType === 'LATER' ? scheduledAt : null,
       });
 
-      // Import leads
       if (mappedContacts.length > 0) {
-        const records = mappedContacts.map(m => ({ ...m, campaignId: newCamp.id, source: 'EXCEL_UPLOAD' }));
+        const records = mappedContacts.map((m) => ({ ...m, campaignId: newCamp.id, source: 'EXCEL_UPLOAD' }));
         await bulkUpload.mutateAsync(records);
       }
 
@@ -98,221 +123,224 @@ const Campaigns: React.FC = () => {
     }
   };
 
+  const campaigns = campaignData?.campaigns || [];
+  const filteredCampaigns = useMemo(() => {
+    const q = searchText.trim().toLowerCase();
+    return campaigns.filter((c: any) => {
+      const matchQ = !q || c.name?.toLowerCase().includes(q) || c.type?.toLowerCase().includes(q);
+      const matchTab = statusTab === 'ALL' || c.status === statusTab;
+      return matchQ && matchTab;
+    });
+  }, [campaigns, searchText, statusTab]);
+
   const columns = [
-    { title: 'Name', dataIndex: 'name', key: 'name', render: (text: string) => <span className="font-semibold text-gray-900 dark:text-gray-100 text-sm">{text}</span> },
-    { title: 'Type', dataIndex: 'type', key: 'type', render: (text: string) => <span className="text-gray-500 dark:text-gray-400 text-sm">{text}</span> },
-    { 
-      title: 'Status', 
-      key: 'status', 
-      render: (_: any, r: any) => <Tag color={statusColors[r.status]} className="rounded-full px-2 py-0 border-none font-medium shadow-sm">{r.status}</Tag> 
+    {
+      title: 'Campaign Name',
+      dataIndex: 'name',
+      key: 'name',
+      render: (text: string) => <span className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">{text}</span>,
     },
-    { 
-      title: 'Scheduled', 
-      key: 'startedAt', 
-      render: (_: any, r: any) => <span className="text-gray-500 dark:text-gray-400 text-sm">{r.startedAt ? dayjs(r.startedAt).format('MMM D, HH:mm') : '—'}</span> 
+    {
+      title: 'Channel',
+      dataIndex: 'type',
+      key: 'type',
+      render: (text: string) => <span className="text-[#6E6E73]">{text}</span>,
     },
-    { title: 'Sent', dataIndex: 'sent', key: 'sent', render: (text: number) => <span className="text-gray-500 dark:text-gray-400 font-mono text-sm">{text}</span> },
-    { title: 'Delivered', dataIndex: 'delivered', key: 'delivered', render: (text: number) => <span className="text-gray-500 dark:text-gray-400 font-mono text-sm">{text}</span> },
-    { 
-      title: 'Actions', 
-      key: 'actions', 
+    {
+      title: 'Status',
+      key: 'status',
+      render: (_: any, r: any) => <StatusBadge status={r.status} />,
+    },
+    {
+      title: 'Scheduled',
+      key: 'startedAt',
       render: (_: any, r: any) => (
-        <Button size="small" icon={<EyeOutlined />} onClick={() => navigate(`/calling-staff/campaigns/${r.id}`)} className="rounded-md font-medium text-xs">
-          View
+        <span className="text-[#6E6E73] tabular-nums">
+          {r.startedAt ? dayjs(r.startedAt).format('MMM D, HH:mm') : '—'}
+        </span>
+      ),
+    },
+    {
+      title: 'Sent',
+      dataIndex: 'sent',
+      key: 'sent',
+      align: 'right' as const,
+      render: (text: number) => <span className="tabular-nums font-medium">{text}</span>,
+    },
+    {
+      title: 'Delivered',
+      dataIndex: 'delivered',
+      key: 'delivered',
+      align: 'right' as const,
+      render: (text: number) => <span className="tabular-nums font-medium text-[#157F3D]">{text}</span>,
+    },
+    {
+      title: 'Actions',
+      key: 'actions',
+      align: 'right' as const,
+      render: (_: any, r: any) => (
+        <Button
+          variant="ghost"
+          size="compact"
+          icon={<Eye size={14} strokeWidth={1.5} />}
+          onClick={(e) => {
+            e.stopPropagation();
+            navigate(`/calling-staff/campaigns/${r.id}`);
+          }}
+        >
+          Details
         </Button>
-      ) 
+      ),
     },
   ];
 
   return (
-    <div className="flex flex-col gap-6 p-6 bg-apple-gray dark:bg-black w-full min-h-full">
-      {/* Injecting pristine table overrides for uniform Apple-like UI */}
-      <style>{`
-        .pristine-table .ant-table {
-          background: transparent;
-        }
-        .pristine-table .ant-table-container {
-          border-radius: 12px;
-          border: 1px solid rgba(0,0,0,0.06);
-          background: #ffffff;
-          overflow: hidden;
-          box-shadow: 0 4px 24px rgba(0,0,0,0.02);
-        }
-        .dark .pristine-table .ant-table-container {
-          background: #101010;
-          border: 1px solid rgba(255,255,255,0.08);
-          box-shadow: 0 4px 24px rgba(0,0,0,0.2);
-        }
-        .pristine-table .ant-table-thead > tr > th {
-          background: #FAFAFA !important;
-          border-bottom: 1px solid #F0F0F0 !important;
-          color: #71717A;
-          font-weight: 500;
-          text-transform: uppercase;
-          font-size: 11px;
-          letter-spacing: 0.05em;
-          padding: 16px 20px;
-        }
-        .dark .pristine-table .ant-table-thead > tr > th {
-          background: #18181B !important;
-          border-bottom: 1px solid #27272A !important;
-          color: #A1A1AA;
-        }
-        .pristine-table .ant-table-tbody > tr > td {
-          border-bottom: 1px solid #F4F4F5 !important;
-          padding: 16px 20px;
-          background: transparent !important;
-          transition: background 0.15s ease;
-        }
-        .dark .pristine-table .ant-table-tbody > tr > td {
-          border-bottom: 1px solid #27272A !important;
-        }
-        .pristine-table .ant-table-tbody > tr:hover > td {
-          background: #FAFAFB !important;
-        }
-        .dark .pristine-table .ant-table-tbody > tr:hover > td {
-          background: #18181B !important;
-        }
-        .pristine-table .ant-pagination {
-          margin: 24px 0 0 0 !important;
-          background: white;
-          padding: 12px 24px;
-          border-radius: 12px;
-          border: 1px solid rgba(0,0,0,0.06);
-          box-shadow: 0 4px 24px rgba(0,0,0,0.02);
-        }
-        .dark .pristine-table .ant-pagination {
-          background: #101010;
-          border: 1px solid rgba(255,255,255,0.08);
-        }
-      `}</style>
-      <div className="flex justify-between items-center max-w-7xl mx-auto w-full pt-2 px-2">
-        <div>
-          <h2 className="text-[32px] leading-tight font-bold text-gray-900 dark:text-white tracking-tight m-0">Campaigns</h2>
-          <p className="text-gray-500 dark:text-gray-400 mt-1 mb-0 text-sm">Manage and track your active outreach campaigns</p>
-        </div>
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => setDrawerOpen(true)} className="bg-black hover:bg-gray-800 dark:bg-white dark:hover:bg-gray-200 dark:text-black border-none shadow-sm rounded-lg font-medium h-9">New Campaign</Button>
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] m-0">
+          Campaigns
+        </h1>
+        <p className="text-[13.5px] text-[#6E6E73] mt-0.5 mb-0">
+          Launch and monitor WhatsApp and email outreach sequences
+        </p>
       </div>
 
-      <div className="w-full pristine-table max-w-7xl mx-auto">
-        <Table 
-          columns={columns} 
-          dataSource={campaignData?.campaigns || []} 
-          rowKey="id" 
-          loading={isLoading} 
-          pagination={{ pageSize: 10 }}
-          size="middle"
-        />
-      </div>
+      <DataTable
+        columns={columns}
+        dataSource={filteredCampaigns}
+        rowKey="id"
+        loading={isLoading}
+        onRowClick={(r) => navigate(`/calling-staff/campaigns/${r.id}`)}
+        emptyTitle="No campaigns found"
+        emptyDescription="Create an outreach campaign to engage uploaded lead lists."
+        emptyActionLabel="New Campaign"
+        onEmptyAction={() => setDrawerOpen(true)}
+        toolbar={{
+          searchValue: searchText,
+          onSearchChange: setSearchText,
+          searchPlaceholder: 'Search campaigns...',
+          activeTab: statusTab,
+          onTabChange: setStatusTab,
+          tabs: [
+            { key: 'ALL', label: 'All', count: campaigns.length },
+            { key: 'RUNNING', label: 'Running', count: campaigns.filter((c: any) => c.status === 'RUNNING').length },
+            { key: 'SCHEDULED', label: 'Scheduled', count: campaigns.filter((c: any) => c.status === 'SCHEDULED').length },
+            { key: 'COMPLETED', label: 'Completed', count: campaigns.filter((c: any) => c.status === 'COMPLETED').length },
+          ],
+        }}
+      />
 
-      <Drawer
-        title="Create New Campaign"
-        width={700}
+      <SlideOverDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
-        styles={{ body: { overflowY: 'auto' } }}
+        width={600}
+        title="Create New Campaign"
+        subtitle="3-step outreach setup"
+        noPadding
         footer={
-          <div className="flex justify-between">
-            <Button onClick={() => setCurrentStep(c => Math.max(0, c - 1))} disabled={currentStep === 0}>Back</Button>
-            {currentStep < 2 ? (
-              <Button type="primary" onClick={handleNext}>Next</Button>
-            ) : (
-              <Button type="primary" onClick={handleFinish} loading={createCampaign.isPending || bulkUpload.isPending}>Confirm & Create</Button>
-            )}
-          </div>
+          <StickyStepFooter
+            onBack={() => setCurrentStep((c) => Math.max(0, c - 1))}
+            backDisabled={currentStep === 0}
+            onNext={currentStep < 2 ? handleNext : handleFinish}
+            nextLabel={currentStep < 2 ? 'Continue' : 'Create & Launch'}
+            nextLoading={createCampaign.isPending || bulkUpload.isPending}
+          />
         }
       >
-        <Steps current={currentStep} className="mb-8">
-          <Step title="Details" />
-          <Step title="Contacts" />
-          <Step title="Schedule" />
-        </Steps>
+        <div className="p-6 space-y-6">
+          <Stepper
+            current={currentStep}
+            onChange={(step) => step <= currentStep && setCurrentStep(step)}
+            steps={[{ title: 'Details' }, { title: 'Contacts' }, { title: 'Schedule' }]}
+          />
 
-        <Form form={form} layout="vertical" className={currentStep === 0 ? 'block' : 'hidden'}>
-          <Form.Item name="name" label="Campaign Name" rules={[{ required: true }]}>
-            <Input placeholder="e.g. Summer Solar Offer" />
-          </Form.Item>
-          <Form.Item name="type" label="Campaign Type" rules={[{ required: true }]}>
-            <Select>
-              <Select.Option value="WHATSAPP">WhatsApp</Select.Option>
-              <Select.Option value="EMAIL">Email</Select.Option>
-              <Select.Option value="BOTH">Both</Select.Option>
-            </Select>
-          </Form.Item>
-          <Form.Item name="templateId" label="Select Template" rules={[{ required: true }]}>
-            <Select>
-              {templatesData?.map((t: any) => (
-                <Select.Option key={t.id} value={t.id}>{t.name} ({t.type})</Select.Option>
-              ))}
-            </Select>
-          </Form.Item>
-        </Form>
-
-        <div className={currentStep === 1 ? 'block' : 'hidden'}>
-          <div {...getRootProps()} className="border-2 border-dashed border-gray-300 rounded-lg p-8 text-center cursor-pointer hover:border-blue-500 transition-colors bg-gray-50 mb-6">
-            <input {...getInputProps()} />
-            <UploadOutlined className="text-3xl text-gray-400 mb-2" />
-            <p className="ant-upload-text font-medium text-gray-700">Click or drag Excel file (.xlsx) to upload</p>
-            <p className="ant-upload-hint text-gray-500 text-sm">Automatically maps Name, Phone, and Email columns.</p>
-          </div>
-
-          {parsedData && (
-            <div className="mt-4">
-              <h4 className="font-semibold mb-2">Preview (First 5 rows) - {mappedContacts.length} total mapped records</h4>
-              <Table 
-                dataSource={parsedData.previewRows.map((r: any, i: number) => ({...r, key: i}))} 
-                columns={parsedData.headers.map((h: string) => ({ title: h, dataIndex: h, key: h }))}
-                pagination={false}
-                size="small"
-                scroll={{ x: true, y: 300 }}
-              />
-            </div>
-          )}
-        </div>
-
-        <Form form={form} layout="vertical" className={currentStep === 2 ? 'block' : 'hidden'} initialValues={{ scheduleType: 'NOW' }}>
-          <Form.Item name="scheduleType" label="When would you like to send this?">
-            <Select getPopupContainer={(trigger) => trigger.parentNode}>
-              <Select.Option value="NOW">Send Immediately</Select.Option>
-              <Select.Option value="LATER">Schedule for Later</Select.Option>
-            </Select>
-          </Form.Item>
-          
-          <Form.Item 
-            noStyle 
-            shouldUpdate={(prev, curr) => prev.scheduleType !== curr.scheduleType}
+          <Form
+            form={form}
+            layout="vertical"
+            validateTrigger={['onBlur', 'onSubmit']}
+            requiredMark={false}
+            initialValues={{ scheduleType: 'NOW' }}
           >
-            {({ getFieldValue }) => getFieldValue('scheduleType') === 'LATER' ? (
-              <Form.Item name="scheduledAt" label="Select Date and Time" rules={[{ required: true }]}>
-                <DatePicker 
-                  showTime 
-                  className="w-full" 
-                  placement="bottomLeft"
-                  disabledDate={d => d && (d.valueOf() < dayjs().startOf('day').valueOf())} 
-                  disabledTime={(selectedDate) => {
-                    const now = dayjs();
-                    if (selectedDate && selectedDate.isSame(now, 'day')) {
-                      return {
-                        disabledHours: () => Array.from({ length: 24 }, (_, i) => i).filter(h => h < now.hour()),
-                        disabledMinutes: (selectedHour) => {
-                          if (selectedHour === now.hour()) return Array.from({ length: 60 }, (_, i) => i).filter(m => m < now.minute());
-                          return [];
-                        },
-                        disabledSeconds: () => []
-                      };
-                    }
-                    return { disabledHours: () => [], disabledMinutes: () => [], disabledSeconds: () => [] };
-                  }}
-                  getPopupContainer={(trigger) => trigger.parentNode as HTMLElement}
-                />
+            <div className={currentStep === 0 ? 'block' : 'hidden'}>
+              <Form.Item name="name" label="Campaign Name" rules={[{ required: true, message: 'Campaign name is required' }]}>
+                <Input placeholder="e.g. Summer Solar Offer" />
               </Form.Item>
-            ) : null}
-          </Form.Item>
+              <Form.Item name="type" label="Channel" rules={[{ required: true, message: 'Select a channel' }]}>
+                <Select placeholder="Select channel">
+                  <Select.Option value="WHATSAPP">WhatsApp</Select.Option>
+                  <Select.Option value="EMAIL">Email</Select.Option>
+                  <Select.Option value="BOTH">Both</Select.Option>
+                </Select>
+              </Form.Item>
+              <Form.Item name="templateId" label="Message Template" rules={[{ required: true, message: 'Select a template' }]}>
+                <Select placeholder="Choose template">
+                  {templatesData?.map((t: any) => (
+                    <Select.Option key={t.id} value={t.id}>
+                      {t.name} ({t.type})
+                    </Select.Option>
+                  ))}
+                </Select>
+              </Form.Item>
+            </div>
 
-          {/* Spacer to guarantee scrollable space to force downward opening instead of up-clipping */}
-          <div style={{ height: '400px' }} />
-        </Form>
-      </Drawer>
+            <div className={currentStep === 1 ? 'block' : 'hidden'}>
+              <div
+                {...getRootProps()}
+                className="border border-dashed border-[rgba(0,0,0,0.16)] rounded-[12px] p-8 text-center cursor-pointer hover:border-[#0071E3] transition-colors bg-[#F9FAFB] dark:bg-white/5 mb-5"
+              >
+                <input {...getInputProps()} />
+                <div className="w-10 h-10 rounded-full bg-[#EAF3FF] text-[#0071E3] flex items-center justify-center mx-auto mb-3">
+                  <Upload size={18} strokeWidth={1.5} />
+                </div>
+                <p className="text-[13.5px] font-medium text-[#1D1D1F] dark:text-[#F5F5F7] m-0">
+                  Click or drag Excel file (.xlsx) to upload contacts
+                </p>
+                <p className="text-[12px] text-[#86868B] mt-1 mb-0">
+                  Automatically maps Name, Phone, and Email columns.
+                </p>
+              </div>
+
+              {parsedData && (
+                <div>
+                  <div className="text-[12.5px] font-semibold text-[#1D1D1F] mb-2 tabular-nums">
+                    Preview (First 5 rows) — {mappedContacts.length} valid mapped contacts
+                  </div>
+                  <Table
+                    dataSource={parsedData.previewRows.map((r: any, i: number) => ({ ...r, key: i }))}
+                    columns={parsedData.headers.map((h: string) => ({ title: h, dataIndex: h, key: h }))}
+                    pagination={false}
+                    size="small"
+                    scroll={{ x: true, y: 260 }}
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className={currentStep === 2 ? 'block' : 'hidden'}>
+              <Form.Item name="scheduleType" label="Delivery Schedule">
+                <Select>
+                  <Select.Option value="NOW">Send Immediately</Select.Option>
+                  <Select.Option value="LATER">Schedule for Later</Select.Option>
+                </Select>
+              </Form.Item>
+
+              <Form.Item noStyle shouldUpdate={(prev, curr) => prev.scheduleType !== curr.scheduleType}>
+                {({ getFieldValue }) =>
+                  getFieldValue('scheduleType') === 'LATER' ? (
+                    <Form.Item name="scheduledAt" label="Date & Time" rules={[{ required: true, message: 'Select schedule time' }]}>
+                      <DatePicker
+                        showTime
+                        className="w-full"
+                        disabledDate={(d) => d && d.valueOf() < dayjs().startOf('day').valueOf()}
+                      />
+                    </Form.Item>
+                  ) : null
+                }
+              </Form.Item>
+            </div>
+          </Form>
+        </div>
+      </SlideOverDrawer>
     </div>
   );
 };

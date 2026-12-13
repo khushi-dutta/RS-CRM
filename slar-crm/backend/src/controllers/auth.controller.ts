@@ -64,20 +64,19 @@ async function deleteRefreshToken(userId: string) {
   fallbackRefreshTokens.delete(userId);
 }
 
+// Compared when the email is unknown, so that the answer takes as long as for a wrong password
+const UNKNOWN_USER_HASH = bcrypt.hashSync('unknown user', 10);
+
 export const login = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { email } = req.body;
+    const { email, password } = req.body;
 
     const user = await prisma.user.findUnique({ where: { email } });
-    if (!user || !user.isActive) {
-      return res.status(401).json({ success: false, error: { code: 'INVALID_CREDENTIALS', message: 'User not found in system' } });
+    const isMatch = await bcrypt.compare(password, user?.password ?? UNKNOWN_USER_HASH);
+    // One answer for every case, so that nobody can find out which emails have an account
+    if (!user || !user.isActive || !isMatch) {
+      return res.status(401).json({ success: false, error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' } });
     }
-
-    // BYPASS PASSWORD CHECK FOR DEVELOPMENT
-    // const isMatch = await bcrypt.compare(password, user.password);
-    // if (!isMatch) {
-    //   return res.status(401).json({ success: false, error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' } });
-    // }
 
     const payload: JwtPayload = {
       id: user.id,

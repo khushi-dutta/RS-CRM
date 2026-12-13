@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { escalationEngineService } from '../services/escalation-engine.service';
 import { AuthenticatedRequest } from '../middlewares/auth';
+import { HttpError } from '../utils/access';
 import { EscalationStatus } from '@prisma/client';
 
 export class EscalationController {
@@ -48,7 +49,7 @@ export class EscalationController {
     try {
       const { status, userId, taskId, limit, offset } = req.query;
 
-      const result = await escalationEngineService.getEscalationLogs({
+      const result = await escalationEngineService.getEscalationLogs(req.user!, {
         status: status as EscalationStatus | undefined,
         userId: userId as string | undefined,
         taskId: taskId as string | undefined,
@@ -70,16 +71,11 @@ export class EscalationController {
   async acknowledgeEscalation(req: AuthenticatedRequest, res: Response) {
     try {
       const { id } = req.params;
-      const userId = req.user?.id;
-
-      if (!userId) {
-        return res.status(401).json({ success: false, error: 'Unauthorized' });
-      }
-
-      await escalationEngineService.acknowledgeEscalation(id, userId);
+      await escalationEngineService.acknowledgeEscalation(id, req.user!);
 
       res.json({ success: true, message: 'Escalation acknowledged' });
     } catch (error) {
+      if (error instanceof HttpError) return res.status(error.statusCode).json({ success: false, error: error.message });
       console.error('Error in acknowledgeEscalation:', error);
       res.status(500).json({ success: false, error: 'Internal server error' });
     }
@@ -92,16 +88,11 @@ export class EscalationController {
   async resolveEscalation(req: AuthenticatedRequest, res: Response) {
     try {
       const { id } = req.params;
-      const userId = req.user?.id;
-
-      if (!userId) {
-        return res.status(401).json({ success: false, error: 'Unauthorized' });
-      }
-
-      await escalationEngineService.resolveEscalation(id, userId);
+      await escalationEngineService.resolveEscalation(id, req.user!);
 
       res.json({ success: true, message: 'Escalation resolved' });
     } catch (error) {
+      if (error instanceof HttpError) return res.status(error.statusCode).json({ success: false, error: error.message });
       console.error('Error in resolveEscalation:', error);
       res.status(500).json({ success: false, error: 'Internal server error' });
     }

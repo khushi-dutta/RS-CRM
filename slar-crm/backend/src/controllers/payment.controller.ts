@@ -1,10 +1,15 @@
 import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../lib/clients';
+import { syncCompletion } from '../services/fulfilment.service';
+import { HttpError, findCustomerForUser, requireCustomerPermission } from '../utils/access';
 
 // ─── List payments for customer ───────────────────────────────────────────────
 
 export const getCustomerPayments = async (req: Request, res: Response, next: NextFunction) => {
   try {
+    const user = (req as any).user;
+    requireCustomerPermission(user, 'viewFinance');
+    await findCustomerForUser(user, req.params.customerId);
     const payments = await prisma.payment.findMany({
       where: { customerId: req.params.customerId },
       orderBy: { paymentDate: 'desc' },
@@ -18,68 +23,75 @@ export const getCustomerPayments = async (req: Request, res: Response, next: Nex
 
 export const recordPayment = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { customerId, invoiceId, amount, mode, transactionRef, milestone, notes } = req.body;
-    const recordedBy = (req as any).user.id;
+    const user = (req as any).user;
+    const { customerId, invoiceId, mode, transactionRef, milestone, notes } = req.body;
+    const amount = Math.round(Number(req.body.amount) * 100) / 100;
+    const paymentDate = req.body.paymentDate ? new Date(req.body.paymentDate) : new Date();
 
-    if (!customerId || !amount || !mode || !milestone) {
-      return res.status(400).json({ success: false, error: { message: 'customerId, amount, mode, milestone required' } });
-    }
+    requireCustomerPermission(user, 'recordPayment');
+    const customer = await findCustomerForUser(user, customerId);
+    if (paymentDate > new Date()) throw new HttpError(400, 'FUTURE_DATE', 'The payment date cannot be in the future');
+    const amountText = `₹${amount.toLocaleString('en-IN')}`;
 
-    const payment = await prisma.payment.create({
-      data: {
-        customerId,
-        invoiceId: invoiceId || undefined,
-        amount: Number(amount),
-        paymentDate: new Date(),
-        mode,
-        transactionRef: transactionRef || null,
-        milestone,
-        recordedBy,
-        notes: notes || null,
-      },
-    });
+    const payment = await prisma.$transaction(async (tx) => {
+      // Checking the balance inside the update means two payments sent at once cannot both use the same balance
+      const { count } = await tx.invoice.updateMany({
+        where: { id: invoiceId, customerId, dueAmount: { gte: amount } },
+        data: { paidAmount: { increment: amount }, dueAmount: { decrement: amount } },
+      });
+      if (!count) {
+        const invoice = await tx.invoice.findFirst({ where: { id: invoiceId, customerId } });
+        if (!invoice) throw new HttpError(404, 'INVOICE_NOT_FOUND', 'Invoice not found for this customer');
+        throw new HttpError(409, 'EXCEEDS_BALANCE', `Only ₹${invoice.dueAmount.toLocaleString('en-IN')} is still due on ${invoice.invoiceNumber}`);
+      }
+      const invoice = await tx.invoice.findUnique({ where: { id: invoiceId } });
+      await tx.invoice.update({
+        where: { id: invoiceId },
+        data: { status: invoice!.dueAmount < 0.01 ? 'PAID' : 'PARTIAL' },
+      });
 
-    // Update invoice paid/due amounts
-    if (invoiceId) {
-      const invoice = await prisma.invoice.findUnique({ where: { id: invoiceId } });
-      if (invoice) {
-        const newPaid = invoice.paidAmount + Number(amount);
-        const newDue = Math.max(0, invoice.dueAmount - Number(amount));
-        const newStatus = newDue <= 0 ? 'PAID' : newPaid > 0 ? 'PARTIAL' : invoice.status;
-        await prisma.invoice.update({
-          where: { id: invoiceId },
-          data: { paidAmount: newPaid, dueAmount: newDue, status: newStatus as any },
+      const created = await tx.payment.create({
+        data: {
+          customerId, invoiceId, amount, paymentDate, mode, milestone,
+          transactionRef: transactionRef || null,
+          recordedBy: user.id,
+          notes: notes || null,
+        },
+      });
+
+      await tx.timelineEvent.create({
+        data: {
+          customerId,
+          eventType: 'PAYMENT_RECEIVED',
+          description: `Payment of ${amountText} received via ${mode} (${milestone.replace(/_/g, ' ').toLowerCase()})${transactionRef ? `, ref ${transactionRef}` : ''}`,
+          performedBy: user.id,
+        },
+      });
+
+      const recipients = await tx.user.findMany({
+        where: {
+          role: { in: ['ACCOUNTANT', 'PROJECT_HEAD', 'ADMIN'] },
+          isActive: true,
+          id: { not: user.id },
+          OR: [{ dealerId: null }, ...(customer.dealerId ? [{ dealerId: customer.dealerId }] : [])],
+        },
+        select: { id: true },
+      });
+      if (recipients.length) {
+        await tx.notification.createMany({
+          data: recipients.map((u) => ({
+            userId: u.id,
+            type: 'PAYMENT_RECEIVED',
+            title: 'Payment Received',
+            message: `${amountText} received from ${customer.name} (${customer.customerCode})`,
+            entityType: 'Payment',
+            entityId: created.id,
+          })),
         });
       }
-    }
-
-    // Timeline event
-    await prisma.timelineEvent.create({
-      data: {
-        customerId,
-        eventType: 'PAYMENT_RECEIVED',
-        description: `Payment of ₹${Number(amount).toLocaleString('en-IN')} received via ${mode} (${milestone})${transactionRef ? ` Ref: ${transactionRef}` : ''}`,
-        performedBy: recordedBy,
-      },
+      await syncCompletion(tx, customerId, user.id);
+      return created;
     });
-
-    // Notify accountant + project head
-    const recipients = await prisma.user.findMany({
-      where: { role: { in: ['ACCOUNTANT', 'PROJECT_HEAD', 'ADMIN'] as any[] }, isActive: true },
-      select: { id: true },
-    });
-    if (recipients.length) {
-      await prisma.notification.createMany({
-        data: recipients.map((u: any) => ({
-          userId: u.id,
-          type: 'PAYMENT_RECEIVED',
-          title: 'Payment Received',
-          message: `₹${Number(amount).toLocaleString('en-IN')} received for customer — Milestone: ${milestone}`,
-          entityType: 'Payment',
-          entityId: payment.id,
-        })),
-      });
-    }
 
     res.status(201).json({ success: true, data: payment });
   } catch (err) { next(err); }
@@ -89,36 +101,41 @@ export const recordPayment = async (req: Request, res: Response, next: NextFunct
 
 export const updatePayment = async (req: Request, res: Response, next: NextFunction) => {
   try {
+    const user = (req as any).user;
     const { id } = req.params;
-    const { amount, mode, transactionRef, notes, milestone } = req.body;
+    const { mode, transactionRef, notes, milestone } = req.body;
 
-    const existing = await prisma.payment.findUnique({ where: { id } });
-    if (!existing) return res.status(404).json({ success: false, error: { message: 'Payment not found' } });
+    const found = await prisma.payment.findUnique({ where: { id } });
+    if (!found) throw new HttpError(404, 'NOT_FOUND', 'Payment not found');
+    await findCustomerForUser(user, found.customerId);
+    const amount = req.body.amount === undefined ? undefined : Math.round(Number(req.body.amount) * 100) / 100;
+    if (amount !== undefined && !(amount > 0)) throw new HttpError(400, 'VALIDATION_ERROR', 'Amount must be greater than 0');
 
-    const updated = await prisma.payment.update({
-      where: { id },
-      data: {
-        amount: amount !== undefined ? Number(amount) : existing.amount,
-        mode: mode || existing.mode,
-        transactionRef: transactionRef !== undefined ? transactionRef : existing.transactionRef,
-        notes: notes !== undefined ? notes : existing.notes,
-        milestone: milestone || existing.milestone,
-      },
-    });
+    const updated = await prisma.$transaction(async (tx) => {
+      // The invoice is locked first, then the payment is read again, so two corrections at once add up
+      if (found.invoiceId) await tx.invoice.update({ where: { id: found.invoiceId }, data: { paidAmount: { increment: 0 } } });
+      const existing = (await tx.payment.findUnique({ where: { id } }))!;
+      const payment = await tx.payment.update({
+        where: { id },
+        data: { amount, mode, transactionRef, notes, milestone },
+      });
 
-    // Recalculate invoice if amount changed and invoice attached
-    if (amount !== undefined && existing.invoiceId) {
-      const diff = Number(amount) - existing.amount;
-      const invoice = await prisma.invoice.findUnique({ where: { id: existing.invoiceId } });
-      if (invoice) {
-        const newPaid = Math.max(0, invoice.paidAmount + diff);
-        const newDue = Math.max(0, invoice.totalAmount - newPaid);
-        await prisma.invoice.update({
-          where: { id: existing.invoiceId },
-          data: { paidAmount: newPaid, dueAmount: newDue, status: newDue <= 0 ? 'PAID' : newPaid > 0 ? 'PARTIAL' : 'SENT' as any },
+      const diff = payment.amount - existing.amount;
+      if (diff && existing.invoiceId) {
+        const { count } = await tx.invoice.updateMany({
+          where: { id: existing.invoiceId, dueAmount: { gte: diff } },
+          data: { paidAmount: { increment: diff }, dueAmount: { decrement: diff } },
         });
+        if (!count) throw new HttpError(409, 'EXCEEDS_BALANCE', 'This is more than the balance due on the invoice');
+        const invoice = (await tx.invoice.findUnique({ where: { id: existing.invoiceId } }))!;
+        await tx.invoice.update({
+          where: { id: invoice.id },
+          data: { status: invoice.dueAmount < 0.01 ? 'PAID' : invoice.paidAmount < 0.01 ? 'SENT' : 'PARTIAL' },
+        });
+        await syncCompletion(tx, existing.customerId, user.id);
       }
-    }
+      return payment;
+    });
 
     res.json({ success: true, data: updated });
   } catch (err) { next(err); }

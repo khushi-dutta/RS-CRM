@@ -3,6 +3,7 @@ import { authenticate, authorize } from '../middlewares/auth';
 import { UserRole } from '@slar-crm/shared';
 import {
   handleCloseDeal,
+  handlePreviewDeal,
   getInvoice,
   getCustomerInvoices,
   sendInvoice,
@@ -13,7 +14,9 @@ const router = Router();
 router.use(authenticate);
 
 // Deal close (salesperson / admin)
-router.post('/close-deal', authorize(UserRole.SALESPERSON, UserRole.ADMIN, UserRole.PROJECT_HEAD), handleCloseDeal);
+const DEAL_CLOSERS = [UserRole.SALESPERSON, UserRole.ADMIN, UserRole.PROJECT_HEAD, UserRole.DEALER_ADMIN];
+router.post('/close-deal', authorize(...DEAL_CLOSERS), handleCloseDeal);
+router.post('/close-deal/preview', authorize(...DEAL_CLOSERS), handlePreviewDeal);
 
 // Invoice management
 router.get('/customer/:customerId', getCustomerInvoices);

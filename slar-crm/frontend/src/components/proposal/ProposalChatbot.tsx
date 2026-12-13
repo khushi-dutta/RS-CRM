@@ -77,12 +77,12 @@ export default function ProposalChatbot({
 
   const getWelcomeMessage = (lang: string) => {
     const messages = {
-      en: "👋 Hi! I'm your Solar Proposal Assistant. Ask me anything about your solar system, costs, savings, or how solar works!",
-      hi: "👋 नमस्ते! मैं आपका सोलर प्रस्ताव सहायक हूं। अपने सोलर सिस्टम, लागत, बचत या सोलर कैसे काम करता है, के बारे में कुछ भी पूछें!",
-      ta: "👋 வணக்கம்! நான் உங்கள் சூரிய ஒளி திட்ட உதவியாளர். உங்கள் சூரிய அமைப்பு, செலவுகள், சேமிப்பு அல்லது சூரிய ஒளி எவ்வாறு செயல்படுகிறது என்பது பற்றி எதையும் கேளுங்கள்!",
-      te: "👋 నమస్కారం! నేను మీ సౌర ప్రతిపాదన సహాయకుడిని. మీ సౌర వ్యవస్థ, ఖర్చులు, పొదుపులు లేదా సౌర శక్తి ఎలా పనిచేస్తుందనే దాని గురించి ఏదైనా అడగండి!",
-      mr: "👋 नमस्कार! मी तुमचा सोलर प्रपोजल असिस्टंट आहे. तुमच्या सोलर सिस्टम, खर्च, बचत किंवा सोलर कसे काम करते याबद्दल काहीही विचारा!",
-      bn: "👋 হ্যালো! আমি আপনার সৌর প্রস্তাব সহায়ক। আপনার সৌর সিস্টেম, খরচ, সঞ্চয় বা সৌর কীভাবে কাজ করে সে সম্পর্কে যেকোনো কিছু জিজ্ঞাসা করুন!",
+      en: "Hi! I'm your Solar Proposal Assistant. Ask me anything about your solar system, costs, savings, or how solar works.",
+      hi: "नमस्ते! मैं आपका सोलर प्रस्ताव सहायक हूं। अपने सोलर सिस्टम, लागत, बचत या सोलर कैसे काम करता है, के बारे में कुछ भी पूछें।",
+      ta: "வணக்கம்! நான் உங்கள் சூரிய ஒளி திட்ட உதவியாளர். உங்கள் சூரிய அமைப்பு, செலவுகள், சேமிப்பு அல்லது சூரிய ஒளி எவ்வாறு செயல்படுகிறது என்பது பற்றி எதையும் கேளுங்கள்.",
+      te: "నమస్కారం! నేను మీ సౌర ప్రతిపాదన సహాయకుడిని. మీ సౌర వ్యవస్థ, ఖర్చులు, పొదుపులు లేదా సౌర శక్తి ఎలా పనిచేస్తుందనే దాని గురించి ఏదైనా అడగండి.",
+      mr: "नमस्कार! मी तुमचा सोलर प्रपोजल असिस्टंट आहे. तुमच्या सोलर सिस्टम, खर्च, बचत किंवा सोलर कसे काम करते याबद्दल काहीही विचारा.",
+      bn: "হ্যালো! আমি আপনার সৌর প্রস্তাব সহায়ক। আপনার সৌর সিস্টেম, খরচ, সঞ্চয় বা সৌর কীভাবে কাজ করে সে সম্পর্কে যেকোনো কিছু জিজ্ঞাসা করুন।",
     };
     return (messages as any)[lang] || messages.en;
   };
@@ -244,7 +244,7 @@ export default function ProposalChatbot({
       <Badge count={unreadCount} offset={[-5, 5]}>
         <button
           onClick={() => setIsOpen(!isOpen)}
-          className="fixed bottom-6 right-6 w-16 h-16 bg-gradient-to-br from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 text-white rounded-full shadow-2xl flex items-center justify-center transition-all duration-300 hover:scale-110 z-50"
+          className="fixed bottom-6 right-6 w-14 h-14 bg-[#0071E3] hover:bg-[#0077ED] text-white rounded-full shadow-drawer flex items-center justify-center transition-colors duration-150 z-50 border-0 cursor-pointer"
         >
           {isOpen ? (
             <X size={28} />
@@ -258,7 +258,7 @@ export default function ProposalChatbot({
       {isOpen && (
         <div className="fixed bottom-24 right-6 w-[400px] h-[600px] bg-apple-cardLight dark:bg-apple-cardDark rounded-2xl shadow-2xl flex flex-col z-50 border border-gray-200">
           {/* Header */}
-          <div className="p-4 bg-gradient-to-r from-blue-600 to-blue-700 text-white rounded-t-2xl">
+          <div className="p-4 bg-[#0071E3] text-white rounded-t-[12px]">
             <div className="flex justify-between items-start mb-2">
               <div className="flex items-center gap-3">
                 <Avatar className="bg-blue-400">AI</Avatar>

@@ -164,7 +164,7 @@ export default function RoofMapper({ address, lat = 28.6139, lng = 77.209, onCha
     <div className="flex flex-col lg:flex-row gap-4 h-[800px]">
       {/* Left Panel */}
       <div className="w-full lg:w-80 flex-shrink-0 overflow-y-auto space-y-3">
-        <Card size="small" title="📍 Location" className="shadow-sm">
+        <Card size="small" title="Location" className="shadow-sm">
           <div className="flex gap-2">
             <Input
               placeholder="Enter address..."
@@ -202,7 +202,7 @@ export default function RoofMapper({ address, lat = 28.6139, lng = 77.209, onCha
           </div>
           {drawMode && (
             <div className={`mt-2 p-2 rounded text-xs font-medium ${drawMode === 'roof' ? 'bg-blue-50 text-blue-700' : 'bg-red-50 text-red-700'}`}>
-              {drawMode === 'roof' ? '✏️ Click to trace roof corners. Double-click to finish.' : '⚠️ Click to trace obstruction. Double-click to finish.'}
+              {drawMode === 'roof' ? 'Click to trace roof corners. Double-click to finish.' : 'Click to trace obstruction. Double-click to finish.'}
             </div>
           )}
         </Card>

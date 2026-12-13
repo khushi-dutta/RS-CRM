@@ -2,11 +2,12 @@ import { useRef, useMemo, useEffect, useState, Suspense } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls, Html, PerspectiveCamera, Environment, ContactShadows, Sky } from '@react-three/drei';
 import * as THREE from 'three';
-import { Button, Slider, Typography, Tag, Select, Tooltip, Space } from 'antd';
+import { Button, Slider, Typography, Tag, Select, Tooltip, Space, Modal, InputNumber, Select as AntSelect } from 'antd';
 import { DesktopOutlined, CompressOutlined, EyeOutlined, EyeInvisibleOutlined, AppstoreOutlined, CompassOutlined, CaretDownOutlined } from '@ant-design/icons';
 import type { RoofSection } from './RoofMapper';
 import type { PanelLayoutResult, PanelPosition } from './PanelLayoutEngine';
 import { calculateSunPosition, latlngToMeters } from './PanelLayoutEngine';
+import { calculateWireSize } from '../solar-studio/engine/WireSizeCalc';
 
 const { Text } = Typography;
 
@@ -303,11 +304,27 @@ function SunLight({ hour, date }: { hour: number; date: Date }) {
 
 // ─── Ground Plane ─────────────────────────────────────────────────────────────
 
-function Ground() {
+function Ground({ lat, lng }: { lat: number; lng: number }) {
+  const [texture, setTexture] = useState<THREE.Texture | null>(null);
+
+  useEffect(() => {
+    if (!lat || !lng) return;
+    const GOOGLE_MAPS_API_KEY = 'AIzaSyDTFhd1yvsVjtVAb34likh6mAoggFibyAM';
+    const url = `/api/staticmap?center=${lat},${lng}&zoom=20&size=640x640&maptype=satellite&key=${GOOGLE_MAPS_API_KEY}`;
+    new THREE.TextureLoader().load(url, (tex) => {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      setTexture(tex);
+    });
+  }, [lat, lng]);
+
   return (
-    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -5, 0]} receiveShadow>
-      <planeGeometry args={[300, 300]} />
-      <meshStandardMaterial color="#9ca3af" roughness={1} metalness={0} />
+    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.1, 0]} receiveShadow>
+      <planeGeometry args={[100, 100]} />
+      {texture ? (
+        <meshStandardMaterial map={texture} roughness={1} metalness={0} />
+      ) : (
+        <meshStandardMaterial color="#9ca3af" roughness={1} metalness={0} />
+      )}
     </mesh>
   );
 }
@@ -337,6 +354,20 @@ export default function Solar3DViewer({
   const [activeDate, setActiveDate] = useState<Date>(sunDate || new Date());
   const [viewMode, setViewMode] = useState<'perspective' | 'top'>('perspective');
   const [showHouse, setShowHouse] = useState(true);
+
+  // WireSize Calculator State
+  const [isWireSizeModalOpen, setIsWireSizeModalOpen] = useState(false);
+  const [wireLen, setWireLen] = useState(10);
+  const [cableType, setCableType] = useState<'copper' | 'aluminium'>('copper');
+  const [voc, setVoc] = useState(500);
+  const [isc, setIsc] = useState(13);
+
+  const wireSizeResult = useMemo(() => calculateWireSize({
+    stringVoltageVoc: voc,
+    stringCurrentIsc: isc,
+    wireLengthM: wireLen,
+    cableType,
+  }), [voc, isc, wireLen, cableType]);
 
   const controlsRef = useRef<any>(null);
 
@@ -378,8 +409,8 @@ export default function Solar3DViewer({
           <Text className="text-xs font-semibold uppercase text-apple-textMuted">Date:</Text>
           <div className="flex gap-1">
             <Button size="small" type="text" onClick={() => setDatePreset('today')}>Today</Button>
-            <Button size="small" type="text" className="text-blue-600" onClick={() => setDatePreset('winter')}>Winter ❄️</Button>
-            <Button size="small" type="text" className="text-orange-600" onClick={() => setDatePreset('summer')}>Summer ☀️</Button>
+            <Button size="small" type="text" className="text-blue-600" onClick={() => setDatePreset('winter')}>Winter</Button>
+            <Button size="small" type="text" className="text-orange-600" onClick={() => setDatePreset('summer')}>Summer</Button>
           </div>
         </div>
         <div className="bg-apple-cardLight dark:bg-apple-cardDark/90 backdrop-blur-md rounded-lg shadow-sm px-4 py-2 flex gap-2">
@@ -401,7 +432,10 @@ export default function Solar3DViewer({
 
       {/* Left Sidebar Tools */}
       <div className="absolute top-1/3 left-4 z-10 flex flex-col gap-3">
-        <Button className="bg-[#3D4044] border-0 text-white font-medium hover:bg-[#4E5155] shadow-lg flex items-center justify-center h-10 w-44 rounded-md">
+        <Button 
+          className="bg-[#3D4044] border-0 text-white font-medium hover:bg-[#4E5155] shadow-lg flex items-center justify-center h-10 w-44 rounded-md"
+          onClick={() => setIsWireSizeModalOpen(true)}
+        >
           WireSize Calculator
         </Button>
         <Button className="bg-[#3D4044] border-0 text-white font-medium hover:bg-[#4E5155] shadow-lg flex items-center justify-center h-10 w-44 rounded-md">
@@ -490,9 +524,59 @@ export default function Solar3DViewer({
             ))}
           </MapGroup>
         </Suspense>
-        <Ground />
-        <gridHelper args={[100, 100, '#64748b', '#cbd5e1']} position={[0, -4.99, 0]} />
+        <Suspense fallback={null}>
+          <Ground lat={globalCenter.lat} lng={globalCenter.lng} />
+        </Suspense>
+        <gridHelper args={[100, 100, '#64748b', '#cbd5e1']} position={[0, -0.15, 0]} />
       </Canvas>
+
+      <Modal
+        title="Wire Size Calculator"
+        open={isWireSizeModalOpen}
+        onCancel={() => setIsWireSizeModalOpen(false)}
+        footer={null}
+      >
+        <div className="flex flex-col gap-4 py-4">
+          <div className="flex items-center justify-between">
+            <span className="text-gray-600">String Voltage (Voc)</span>
+            <InputNumber value={voc} onChange={(v) => setVoc(v || 0)} addonAfter="V" />
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-gray-600">String Current (Isc)</span>
+            <InputNumber value={isc} onChange={(v) => setIsc(v || 0)} addonAfter="A" />
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-gray-600">Wire Length</span>
+            <InputNumber value={wireLen} onChange={(v) => setWireLen(v || 0)} addonAfter="m" />
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-gray-600">Cable Type</span>
+            <AntSelect value={cableType} onChange={(v) => setCableType(v)} style={{ width: 120 }}>
+              <AntSelect.Option value="copper">Copper</AntSelect.Option>
+              <AntSelect.Option value="aluminium">Aluminium</AntSelect.Option>
+            </AntSelect>
+          </div>
+          
+          <div className="mt-4 p-4 bg-gray-50 rounded-lg border border-gray-200">
+            <div className="flex justify-between mb-2">
+              <span className="text-gray-600">Min Area (VD)</span>
+              <strong className="text-gray-800">{wireSizeResult.minCrossSectionMm2} mm²</strong>
+            </div>
+            <div className="flex justify-between mb-2">
+              <span className="text-gray-600">Req. Ampacity</span>
+              <strong className="text-gray-800">{wireSizeResult.requiredAmpacityA} A (Derate {wireSizeResult.deratingFactor})</strong>
+            </div>
+            <div className="flex justify-between mb-2">
+              <span className="text-gray-600">Recommended</span>
+              <strong className="text-green-600">{wireSizeResult.recommendedSizeMm2} mm²</strong>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-gray-600">Voltage Drop</span>
+              <span className="text-gray-800">{wireSizeResult.voltageDrop}V ({wireSizeResult.voltageDropPercent}%)</span>
+            </div>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

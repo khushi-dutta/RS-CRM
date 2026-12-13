@@ -50,7 +50,11 @@ export const calculateFull = async (req: Request, res: Response, next: NextFunct
       return res.status(400).json({ success: false, error: { message: 'systemKw and tariffPerUnit are required' } });
     }
 
-    const generation = calculateAnnualGeneration({ systemKw: Number(systemKw) });
+    const generation = calculateAnnualGeneration({ 
+      systemKw: Number(systemKw),
+      panelSpec,
+      inverterSpec
+    });
     
     const subsidy = calculateSubsidy({
       systemKw: Number(systemKw),

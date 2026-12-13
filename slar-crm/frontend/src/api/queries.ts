@@ -74,6 +74,24 @@ export const useRawLeads = (params?: any) => useQuery({
   refetchOnWindowFocus: false, // Don't refetch on tab switch
 });
 
+export const useRawLead = (id: string) => useQuery({
+  queryKey: ['rawLeads', 'detail', id],
+  queryFn: async () => (await api.get(`/raw-leads/${id}`)).data.data,
+});
+
+// Assignment lookups
+export const useZones = (enabled = true) => useQuery({
+  queryKey: ['zones'],
+  queryFn: async (): Promise<any[]> => (await api.get('/zones')).data.data,
+  enabled,
+});
+
+export const useSalespeople = (enabled = true) => useQuery({
+  queryKey: ['salespeople'],
+  queryFn: async (): Promise<any[]> => (await api.get('/users', { params: { role: 'SALESPERSON' } })).data.data,
+  enabled,
+});
+
 export const useUpdateRawLead = () => {
   const qc = useQueryClient();
   return useMutation({

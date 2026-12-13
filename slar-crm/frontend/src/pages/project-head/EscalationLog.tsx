@@ -1,110 +1,221 @@
 import React, { useState } from 'react';
-import { Card, Table, Tag, Button, Input, Select, Modal, message, Space } from 'antd';
-import { Search, Filter, AlertTriangle, User, History } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { User } from 'lucide-react';
+import dayjs from 'dayjs';
+import {
+  Escalation,
+  LoadError,
+  NoteModal,
+  ReassignModal,
+  Target,
+  assigneeName,
+  canReassign,
+  days,
+  stageLabel,
+  useEscalations,
+} from './shared';
+import { DataTable } from '../../components/ui/DataTable';
+import { Button } from '../../components/ui/Button';
+import { StatusBadge } from '../../components/ui/Badge';
+import { SlideOverDrawer } from '../../components/ui/SlideOverDrawer';
+import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
-const { Option } = Select;
-
-const mockEscalations = [
-  { id: 'ESC-291', customer: 'Suresh Menon', cid: 'CUST-8007', stage: 'INSTALLATION', mappedUser: 'Vikram Singh', delayDays: 5, severity: 'CRITICAL', lastAction: '2026-03-18' },
-  { id: 'ESC-292', customer: 'Sita Ram', cid: 'CUST-8004', stage: 'PROCUREMENT', mappedUser: 'Warehouse Admin', delayDays: 7, severity: 'CRITICAL', lastAction: '2026-03-16' },
-  { id: 'ESC-293', customer: 'Raj Kumar', cid: 'CUST-8003', stage: 'SITE_SURVEY', mappedUser: 'Amit S.', delayDays: 3, severity: 'WARNING', lastAction: '2026-03-20' },
-];
+type DialogType = 'note' | 'resolve' | 'reassign';
 
 const EscalationLog: React.FC = () => {
-  const [searchText, setSearchText] = useState('');
-  const [noteModal, setNoteModal] = useState<any>(null);
+  const { data: escalations = [], isLoading, isError, error, refetch } = useEscalations();
+  const [params, setParams] = useSearchParams();
+  const severity = params.get('severity') ?? 'ALL';
+  const [search, setSearch] = useState('');
+  const [selectedRow, setSelectedRow] = useState<Escalation | null>(null);
+  const [dialog, setDialog] = useState<{ type: DialogType; target: Target } | null>(null);
 
-  const resolveEscalation = (record: any) => {
-    message.success(`Escalation ${record.id} mathematically bypassed & resolved.`);
-  };
+  usePageHeader({
+    breadcrumbs: ['Operations', 'Escalation Log'],
+    title: 'Escalation Log',
+  });
 
-  const saveNote = () => {
-    message.success(`Administrative timeline note injected directly onto ${noteModal.customer}'s record.`);
-    setNoteModal(null);
-  };
+  const open = (type: DialogType, e: Escalation) =>
+    setDialog({ type, target: { ...e.customer!, stage: e.stage!, assignee: e.assignee } });
+
+  const term = search.trim().toLowerCase();
+  const visible = escalations.filter(
+    (e) =>
+      (severity === 'ALL' || e.severity === severity) &&
+      (!term || [e.customer?.name, e.customer?.customerCode, e.task, assigneeName(e)].some((v) => v?.toLowerCase().includes(term)))
+  );
 
   const columns = [
-    { title: 'Customer', key: 'customer', render: (_: unknown, r: any) => (<div><div className="font-bold text-apple-textLight dark:text-apple-textDark">{r.customer}</div><div className="text-xs text-apple-textMuted font-mono">{r.cid}</div></div>) },
-    { 
-      title: 'Bottleneck Stage', 
-      dataIndex: 'stage', 
+    {
+      title: 'Customer / Task',
+      key: 'subject',
+      render: (_: unknown, e: Escalation) =>
+        e.customer ? (
+          <div>
+            <Link
+              to={`/customer/${e.customer.id}`}
+              onClick={(ev) => ev.stopPropagation()}
+              className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7] hover:text-[#0071E3]"
+            >
+              {e.customer.name}
+            </Link>
+            <div className="text-[11.5px] text-[#6E6E73] font-mono tabular-nums">{e.customer.customerCode}</div>
+          </div>
+        ) : (
+          <span className="font-medium">{e.task}</span>
+        ),
+    },
+    {
+      title: 'Stage',
       key: 'stage',
-      render: (t: string) => <Tag color="default">{t.replace('_', ' ')}</Tag>
+      render: (_: unknown, e: Escalation) => (
+        <StatusBadge status="NEUTRAL" dot={false} label={e.stage ? stageLabel(e.stage) : 'Overdue Task'} />
+      ),
     },
-    { title: 'Mapped User', dataIndex: 'mappedUser', key: 'mappedUser', render: (t: string) => <span className="flex items-center text-apple-textLight dark:text-apple-textDark font-medium"><User size={14} className="mr-1 text-apple-gray"/> {t}</span> },
-    { 
-      title: 'SLA Duration', 
-      key: 'delay',
-      render: (_: unknown, r: any) => (
-        <span className={`font-bold ${r.severity === 'CRITICAL' ? 'text-red-600' : 'text-amber-500'}`}>
-          {r.delayDays} Days Stuck
+    {
+      title: 'Responsible',
+      key: 'assignee',
+      render: (_: unknown, e: Escalation) => (
+        <span className="inline-flex items-center gap-1.5 text-[#1D1D1F] dark:text-[#F5F5F7]">
+          <User size={13} strokeWidth={1.5} className="text-[#86868B]" />
+          {assigneeName(e)}
         </span>
-      )
+      ),
     },
-    { 
-      title: 'Severity', 
-      dataIndex: 'severity', 
+    {
+      title: 'Delay',
+      key: 'delay',
+      sorter: (a: Escalation, b: Escalation) => a.delayDays - b.delayDays,
+      render: (_: unknown, e: Escalation) => (
+        <span className={`font-semibold tabular-nums ${e.severity === 'CRITICAL' ? 'text-[#B91C1C]' : 'text-[#B45309]'}`}>
+          {days(e.delayDays)}
+        </span>
+      ),
+    },
+    {
+      title: 'Severity',
       key: 'severity',
-      render: (t: string) => (
-        t === 'CRITICAL' 
-        ? <Tag color="error" icon={<AlertTriangle size={12} className="mr-1 inline"/>}>Level 2 (&gt;4d)</Tag> 
-        : <Tag color="warning" icon={<AlertTriangle size={12} className="mr-1 inline"/>}>Level 1 (2-4d)</Tag>
-      )
+      render: (_: unknown, e: Escalation) => (
+        <StatusBadge status={e.severity} label={e.severity === 'CRITICAL' ? 'Critical' : 'Warning'} />
+      ),
     },
-    { title: 'Last Event', dataIndex: 'lastAction', key: 'lastAction' },
-    { 
-      title: 'Resolution', 
+    {
+      title: 'Last Activity',
+      key: 'last',
+      render: (_: unknown, e: Escalation) => (
+        <span className="tabular-nums text-[#6E6E73]">
+          {e.lastEventAt ? dayjs(e.lastEventAt).format('D MMM YYYY') : '—'}
+        </span>
+      ),
+    },
+    {
+      title: 'Action',
       key: 'actions',
-      render: (_: unknown, r: any) => (
-        <Space>
-           <Button size="small" type="primary" onClick={() => setNoteModal(r)}>Add Note</Button>
-           <Button size="small" className="border-green-600 text-green-600 hover:bg-green-50" onClick={() => resolveEscalation(r)}>Resolve</Button>
-        </Space>
-      )
-    }
+      align: 'right' as const,
+      render: (_: unknown, e: Escalation) =>
+        e.kind === 'TASK' ? (
+          <span className="text-[12px] text-[#86868B]">Closes with task</span>
+        ) : (
+          <div className="flex items-center justify-end gap-1.5" onClick={(ev) => ev.stopPropagation()}>
+            {canReassign(e.stage) && (
+              <Button variant="primary" size="compact" onClick={() => open('reassign', e)}>
+                {e.assignee ? 'Reassign' : 'Assign'}
+              </Button>
+            )}
+            <Button variant="secondary" size="compact" onClick={() => open('note', e)}>
+              Note
+            </Button>
+            <Button variant="ghost" size="compact" onClick={() => open('resolve', e)}>
+              Resolve
+            </Button>
+          </div>
+        ),
+    },
   ];
 
   return (
-    <div className="p-6 bg-transparent min-h-screen">
-      <div className="flex justify-between items-center mb-6">
-        <h1 className="text-2xl font-bold text-apple-textLight dark:text-apple-textDark">Escalation Audit Log</h1>
-        <div className="flex gap-3">
-          <Input 
-             placeholder="Search IDs..." 
-             prefix={<Search size={16} className="text-apple-gray"/>} 
-             style={{ width: 200 }}
-          />
-          <Select defaultValue="ALL" style={{ width: 150 }}>
-            <Option value="ALL"><Filter size={14} className="inline mr-2 text-apple-gray"/> All Severity</Option>
-            <Option value="CRITICAL">Level 2 (&gt;4s)</Option>
-            <Option value="WARNING">Level 1 (2-4d)</Option>
-          </Select>
-        </div>
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] m-0">
+          Escalation Log
+        </h1>
+        <p className="text-[13.5px] text-[#6E6E73] mt-0.5 mb-0">
+          Resolve overdue pipeline bottlenecks and reassign stalled customer stages
+        </p>
       </div>
 
-      <Card className="shadow-sm rounded-lg" bodyStyle={{ padding: '0px' }}>
-        <Table 
-          columns={columns} 
-          dataSource={mockEscalations} 
+      {isError && !escalations.length ? (
+        <LoadError error={error} onRetry={refetch} />
+      ) : (
+        <DataTable
+          columns={columns}
+          dataSource={visible}
           rowKey="id"
-          pagination={false}
+          loading={isLoading}
+          onRowClick={(record) => setSelectedRow(record)}
+          pagination={{ pageSize: 20, hideOnSinglePage: true }}
+          emptyTitle={escalations.length ? 'No matching escalations' : 'No active escalations'}
+          emptyDescription={escalations.length ? 'Try adjusting your search or severity filter.' : 'All workflow stages are currently within SLA.'}
+          toolbar={{
+            searchValue: search,
+            onSearchChange: setSearch,
+            searchPlaceholder: 'Search customer, task, or person...',
+            activeTab: severity,
+            onTabChange: (value) => setParams(value === 'ALL' ? {} : { severity: value }, { replace: true }),
+            tabs: [
+              { key: 'ALL', label: 'All', count: escalations.length },
+              { key: 'CRITICAL', label: 'Critical', count: escalations.filter((e) => e.severity === 'CRITICAL').length },
+              { key: 'WARNING', label: 'Warning', count: escalations.filter((e) => e.severity === 'WARNING').length },
+            ],
+          }}
         />
-      </Card>
+      )}
 
-      <Modal
-        title={`Add Administrative Override: ${noteModal?.customer}`}
-        open={!!noteModal}
-        onOk={saveNote}
-        onCancel={() => setNoteModal(null)}
-        okText="Inject Timeline Record"
+      <SlideOverDrawer
+        open={!!selectedRow}
+        onClose={() => setSelectedRow(null)}
+        title={selectedRow?.customer?.name || selectedRow?.task || 'Escalation'}
+        subtitle={
+          selectedRow ? (
+            <>
+              <StatusBadge status={selectedRow.severity} />
+              <span className="tabular-nums">{days(selectedRow.delayDays)} delayed</span>
+            </>
+          ) : null
+        }
       >
-         <div className="bg-transparent p-3 rounded text-sm text-apple-textMuted mb-4 border border-transparent">
-           You are creating a <span className="font-bold text-apple-textLight dark:text-apple-textDark">PROJECT_HEAD</span> explicit note. This will be visible on the timeline audit to all users.
-         </div>
-         <label className="block text-apple-textLight dark:text-apple-textDark font-medium mb-1">Override Notification Text</label>
-         <Input.TextArea rows={4} placeholder="Describe the resolution constraints bridging this SLA gap..." />
-      </Modal>
+        {selectedRow && (
+          <div className="space-y-4">
+            <div className="bg-[#F9FAFB] rounded-[10px] p-4 border border-[rgba(0,0,0,0.07)] space-y-2.5 text-[13.5px]">
+              <div className="flex justify-between"><span className="text-[#6E6E73]">Stage</span><span className="font-medium">{selectedRow.stage ? stageLabel(selectedRow.stage) : 'Overdue Task'}</span></div>
+              <div className="flex justify-between"><span className="text-[#6E6E73]">Responsible</span><span className="font-medium">{assigneeName(selectedRow)}</span></div>
+              <div className="flex justify-between"><span className="text-[#6E6E73]">Last Activity</span><span className="tabular-nums">{selectedRow.lastEventAt ? dayjs(selectedRow.lastEventAt).format('D MMM YYYY') : '—'}</span></div>
+            </div>
+            {selectedRow.kind !== 'TASK' && (
+              <div className="flex gap-2">
+                {canReassign(selectedRow.stage) && (
+                  <Button variant="primary" onClick={() => open('reassign', selectedRow)}>
+                    {selectedRow.assignee ? 'Reassign' : 'Assign'}
+                  </Button>
+                )}
+                <Button variant="secondary" onClick={() => open('note', selectedRow)}>
+                  Add Note
+                </Button>
+                <Button variant="ghost" onClick={() => open('resolve', selectedRow)}>
+                  Resolve
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+      </SlideOverDrawer>
 
+      <NoteModal
+        target={dialog && dialog.type !== 'reassign' ? dialog.target : null}
+        mode={dialog?.type === 'resolve' ? 'resolve' : 'note'}
+        onClose={() => setDialog(null)}
+      />
+      <ReassignModal target={dialog?.type === 'reassign' ? dialog.target : null} onClose={() => setDialog(null)} />
     </div>
   );
 };

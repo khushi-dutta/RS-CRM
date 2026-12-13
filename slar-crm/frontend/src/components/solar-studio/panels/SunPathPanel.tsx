@@ -372,7 +372,7 @@ export default function SunPathPanel() {
             </div>
             {sunSimulation.sunElevation <= 0 && (
               <div style={{ color: '#ef4444', fontSize: 10, marginTop: 4 }}>
-                ⚠ Sun below horizon
+                 Sun below horizon
               </div>
             )}
           </div>

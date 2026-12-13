@@ -42,12 +42,12 @@ export default function ProposalViewer() {
   }
 
   const customer = proposal.customer || proposal.lead;
-  const salesperson = proposal.createdBy;
+  const salesperson = proposal.creator;
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-green-50">
+    <div className="min-h-screen bg-[#F5F5F7]">
       {/* Header */}
-      <div className="bg-gradient-to-r from-blue-600 to-blue-700 text-white py-12">
+      <div className="bg-[#1D1D1F] text-white py-10">
         <div className="max-w-6xl mx-auto px-6">
           <div className="flex items-center gap-3 mb-4">
             <Sun size={40} />
@@ -111,21 +111,21 @@ export default function ProposalViewer() {
           <Col xs={24} sm={12} md={6}>
             <Card className="text-center shadow-md hover:shadow-lg transition">
               <Statistic
-                title="Payback Period"
-                value={proposal.paybackYears}
-                suffix="years"
+                title="Total Cost"
+                value={proposal.totalCost}
+                prefix="₹"
                 valueStyle={{ color: '#faad14' }}
-                prefix={<TrendingUp size={24} />}
+                formatter={(value) => `${Number(value).toLocaleString('en-IN')}`}
               />
             </Card>
           </Col>
           <Col xs={24} sm={12} md={6}>
             <Card className="text-center shadow-md hover:shadow-lg transition">
               <Statistic
-                title="25-Year Savings"
-                value={Math.round(proposal.lifetimeSavings / 100000)}
-                suffix="Lakhs"
-                prefix="₹"
+                title="Yearly Generation"
+                value={proposal.annualGeneration ?? '-'}
+                suffix="kWh"
+                prefix={<TrendingUp size={24} />}
                 valueStyle={{ color: '#eb2f96' }}
               />
             </Card>
@@ -167,7 +167,7 @@ export default function ProposalViewer() {
                 </div>
                 <div className="flex justify-between border-b pb-2">
                   <Text strong>DCR Compliant</Text>
-                  <Text>{proposal.isDCR ? 'Yes ✓' : 'No'}</Text>
+                  <Text>{proposal.isDCR ? 'Yes' : 'No'}</Text>
                 </div>
                 <div className="flex justify-between border-b pb-2">
                   <Text strong>Annual Generation</Text>
@@ -189,7 +189,7 @@ export default function ProposalViewer() {
             </div>
             <div className="flex justify-between text-lg text-green-600">
               <Text className="text-green-600">Subsidy Amount</Text>
-              <Text strong>- ₹{proposal.subsidyAmount?.toLocaleString('en-IN')}</Text>
+              <Text strong>- ₹{(proposal.subsidyAmount || 0).toLocaleString('en-IN')}</Text>
             </div>
             <Divider className="!my-2" />
             <div className="flex justify-between text-xl">
@@ -211,10 +211,6 @@ export default function ProposalViewer() {
                   <div className="flex justify-between">
                     <Text>Loan Tenure</Text>
                     <Text>{Math.round(proposal.loanTenure / 12)} years</Text>
-                  </div>
-                  <div className="flex justify-between">
-                    <Text>Interest Rate</Text>
-                    <Text>{proposal.loanRate}% per annum</Text>
                   </div>
                 </div>
               </>

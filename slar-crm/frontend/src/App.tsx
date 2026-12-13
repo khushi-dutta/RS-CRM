@@ -1,7 +1,9 @@
 import { useMemo, useState, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
-import { ConfigProvider, theme, Card, Form, Input, Button, Alert, Select } from 'antd';
+import { ConfigProvider, theme, Form, Input, Button, Alert, Select } from 'antd';
+import { ArrowRight, Sun } from 'lucide-react';
 import { DashboardLayout } from './layouts/DashboardLayout';
+import { PageHeaderProvider } from './components/ui/PageHeaderContext';
 import { useAuthStore } from './store/authStore';
 import { useThemeStore } from './store/themeStore';
 import { useSocketNotifications } from './hooks/useSocketNotifications';
@@ -20,8 +22,7 @@ import Campaigns from './pages/calling-staff/Campaigns';
 import CampaignDetail from './pages/calling-staff/CampaignDetail';
 import Templates from './pages/calling-staff/Templates';
 import RawLeads from './pages/calling-staff/RawLeads';
-import AIVoiceCampaignsPage from './pages/ai-voice/AIVoiceCampaignsPage';
-import AIVoiceCampaignDetailPage from './pages/ai-voice/AIVoiceCampaignDetailPage';
+import AIVoiceComingSoon from './pages/ai-voice/AIVoiceComingSoon';
 
 import SalespersonLayout from './pages/salesperson/SalespersonLayout';
 import SalesDashboard from './pages/salesperson/SalesDashboard';
@@ -62,6 +63,8 @@ import StockHistory from './pages/warehouse/StockHistory';
 import InstallationDashboard from './pages/installation/Dashboard';
 import InstallationMap from './pages/installation/InstallationMap';
 import InstallCustomers from './pages/installation/MyCustomers';
+import SiteSurveyForm from './pages/installation/SiteSurveyForm';
+import InstallationComplete from './pages/installation/InstallationComplete';
 
 import AccountantDashboard from './pages/accountant/Dashboard';
 import Receivables from './pages/accountant/Receivables';
@@ -143,28 +146,31 @@ function Login() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-6 bg-apple-gray dark:bg-black selection:bg-apple-blue/20">
-      <div className="w-full max-w-sm">
-        <div className="flex flex-col items-center mb-8">
-          <div className="w-12 h-12 rounded-[14px] bg-apple-blue flex items-center justify-center shadow-lg shadow-apple-blue/30 mb-4 transform transition-transform hover:scale-105 duration-300">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="text-white"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+    <div className="min-h-screen flex items-center justify-center p-6 bg-[#F5F5F7] dark:bg-[#0B0B0D] selection:bg-[#0071E3]/15">
+      <div className="w-full max-w-[380px]">
+        <div className="flex flex-col items-center mb-7">
+          <div className="w-11 h-11 rounded-[12px] bg-[#0071E3] flex items-center justify-center mb-3.5 text-white shadow-card">
+            <Sun size={22} strokeWidth={1.75} />
           </div>
-          <h1 className="text-3xl font-bold tracking-tight text-apple-textLight dark:text-apple-textDark m-0">Slar CRM</h1>
-          <p className="text-apple-textMuted mt-2 text-[15px] font-medium tracking-tight">Sign in to your workspace</p>
+          <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] m-0">
+            Slar CRM
+          </h1>
+          <p className="text-[#6E6E73] dark:text-[#A1A1A6] mt-1 text-[13.5px] m-0">
+            Sign in to your enterprise workspace
+          </p>
         </div>
 
-        <div className="apple-card p-8 sm:p-10 backdrop-blur-3xl bg-white/70 dark:bg-apple-cardDark/70">
-          <Form form={form} layout="vertical" onFinish={handleSubmit} initialValues={presets.admin} requiredMark={false} size="large">
-            <Form.Item label={<span className="font-semibold text-apple-textMuted text-[13px] tracking-tight uppercase">EMAIL</span>} name="email" rules={[{ required: true }, { type: 'email' }]} className="mb-4">
-              <Input className="bg-apple-gray dark:bg-black border-transparent hover:border-black/10 focus:border-apple-blue dark:hover:border-white/10 dark:focus:border-apple-blue transition-colors px-4 py-3 rounded-[12px]" placeholder="name@example.com" />
+        <div className="bg-white dark:bg-[#1C1C1E] rounded-[12px] p-6 shadow-card dark:shadow-[0_1px_2px_rgba(0,0,0,0.3),0_0_0_1px_rgba(255,255,255,0.08)]">
+          <Form form={form} layout="vertical" onFinish={handleSubmit} initialValues={presets.admin} requiredMark={false}>
+            <Form.Item label="Email Address" name="email" rules={[{ required: true }, { type: 'email' }]}>
+              <Input placeholder="name@company.com" />
             </Form.Item>
-            <Form.Item label={<span className="font-semibold text-apple-textMuted text-[13px] tracking-tight uppercase">PASSWORD</span>} name="password" rules={[{ required: true }]} className="mb-6">
-              <Input.Password className="bg-apple-gray dark:bg-black border-transparent hover:border-black/10 focus:border-apple-blue dark:hover:border-white/10 dark:focus:border-apple-blue transition-colors px-4 py-3 rounded-[12px]" placeholder="â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢" />
+            <Form.Item label="Password" name="password" rules={[{ required: true }]}>
+              <Input.Password placeholder="Enter password" />
             </Form.Item>
-            <Form.Item label={<span className="font-semibold text-apple-textMuted text-[13px] tracking-tight uppercase">DEMO PRESET</span>} name="preset" className="mb-8">
+            <Form.Item label="Demo Role Preset" name="preset" className="mb-5">
               <Select
                 className="w-full"
-                popupClassName="apple-select-dropdown rounded-[14px]"
                 defaultValue="admin"
                 options={[
                   { value: 'admin', label: 'Admin Access' },
@@ -178,15 +184,18 @@ function Login() {
                   { value: 'dealer', label: 'Dealer Admin' },
                   { value: 'dealer_staff', label: 'Dealer Staff' },
                 ]}
-                onChange={(value) => form.setFieldsValue({ 
+                onChange={(value) => form.setFieldsValue({
                   email: presets[value as keyof typeof presets].email,
-                  password: presets[value as keyof typeof presets].password 
+                  password: presets[value as keyof typeof presets].password
                 })}
               />
             </Form.Item>
-            {error ? <Alert type="error" message={error} className="mb-6 rounded-[12px] border-red-500/20 bg-red-500/10 text-red-600 font-medium" showIcon /> : null}
-            <Button type="primary" htmlType="submit" loading={loading} block className="h-12 text-[15px] font-semibold tracking-tight shadow-md shadow-apple-blue/20 hover:shadow-apple-blue/30 border-0 rounded-[14px]">
-              Continue to Workspace â†’
+            {error ? <Alert type="error" message={error} className="mb-4 rounded-[8px]" showIcon /> : null}
+            <Button type="primary" htmlType="submit" loading={loading} block className="h-9 text-[13px] font-medium">
+              <span className="inline-flex items-center gap-1.5">
+                Continue to Workspace
+                <ArrowRight size={15} strokeWidth={1.75} />
+              </span>
             </Button>
           </Form>
         </div>
@@ -234,41 +243,52 @@ export default function App() {
     <ConfigProvider 
       theme={{ 
         algorithm: isDarkMode ? theme.darkAlgorithm : theme.defaultAlgorithm, 
-        token: { 
-          colorPrimary: '#0071e3', // Apple Blue
-          borderRadius: 12,
-          fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
-          colorBgBase: isDarkMode ? '#000000' : '#f5f5f7',
-          colorBgContainer: isDarkMode ? '#1c1c1e' : '#ffffff',
-          colorBgElevated: isDarkMode ? '#2c2c2e' : '#ffffff',
-          colorBorder: isDarkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)',
-          controlHeight: 40,
-          boxShadow: '0 4px 24px rgba(0,0,0,0.04)',
+        token: {
+          colorPrimary: '#0071E3',
+          colorPrimaryHover: '#0077ED',
+          colorPrimaryActive: '#0062C4',
+          borderRadius: 8,
+          borderRadiusLG: 12,
+          fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif',
+          colorBgBase: isDarkMode ? '#0B0B0D' : '#F5F5F7',
+          colorBgContainer: isDarkMode ? '#1C1C1E' : '#FFFFFF',
+          colorBgElevated: isDarkMode ? '#2C2C2E' : '#FFFFFF',
+          colorBorder: isDarkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.07)',
+          colorText: isDarkMode ? '#F5F5F7' : '#1D1D1F',
+          colorTextSecondary: isDarkMode ? '#A1A1A6' : '#6E6E73',
+          controlHeight: 36,
+          controlHeightSM: 32,
+          boxShadow: '0 1px 2px rgba(0, 0, 0, 0.03), 0 0 0 1px rgba(0, 0, 0, 0.05)',
         },
         components: {
           Layout: {
-            bodyBg: isDarkMode ? '#000000' : '#f5f5f7',
-            headerBg: isDarkMode ? 'rgba(0,0,0,0.7)' : 'rgba(255,255,255,0.7)',
-            siderBg: isDarkMode ? '#000000' : '#f5f5f7',
+            bodyBg: isDarkMode ? '#0B0B0D' : '#F5F5F7',
+            headerBg: isDarkMode ? 'rgba(28,28,30,0.82)' : 'rgba(255,255,255,0.82)',
+            siderBg: isDarkMode ? '#141416' : '#FBFBFD',
           },
           Card: {
             lineWidth: 0,
-            boxShadowTertiary: isDarkMode ? '0 4px 24px rgba(0,0,0,0.2)' : '0 4px 24px rgba(0,0,0,0.04)',
-            borderRadiusOuter: 18,
+            boxShadowTertiary: isDarkMode
+              ? '0 1px 2px rgba(0,0,0,0.3), 0 0 0 1px rgba(255,255,255,0.08)'
+              : '0 1px 2px rgba(0,0,0,0.03), 0 0 0 1px rgba(0,0,0,0.05)',
+            borderRadiusOuter: 12,
           },
           Button: {
-            borderRadius: 20,
-            paddingInline: 20,
+            borderRadius: 8,
+            paddingInline: 14,
+            controlHeight: 36,
+            controlHeightSM: 32,
           },
           Menu: {
             itemBorderRadius: 8,
-            itemHoverBg: isDarkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.04)',
-            itemSelectedBg: isDarkMode ? 'rgba(0,113,227,0.15)' : '#e8f0fe',
-            itemSelectedColor: '#0071e3',
+            itemHoverBg: isDarkMode ? 'rgba(255,255,255,0.08)' : '#F2F2F7',
+            itemSelectedBg: 'rgba(0, 113, 227, 0.08)',
+            itemSelectedColor: '#0071E3',
           }
         }
       }}
     >
+      <PageHeaderProvider>
       <BrowserRouter>
         <SocketProvider>
         <Routes>
@@ -291,8 +311,8 @@ export default function App() {
             <Route path="campaigns/:id" element={<CampaignDetail />} />
             <Route path="templates" element={<Templates />} />
             <Route path="raw-leads" element={<RawLeads />} />
-            <Route path="ai-voice-campaigns" element={<AIVoiceCampaignsPage />} />
-            <Route path="ai-voice-campaigns/:id" element={<AIVoiceCampaignDetailPage />} />
+            <Route path="ai-voice-campaigns" element={<AIVoiceComingSoon />} />
+            <Route path="ai-voice-campaigns/:id" element={<AIVoiceComingSoon />} />
             <Route path="solar-config" element={<AdminSolarConfig />} />
             <Route path="tasks" element={<TasksPage />} />
           </Route>
@@ -384,6 +404,8 @@ export default function App() {
             <Route path="dashboard" element={<InstallationDashboard />} />
             <Route path="map" element={<InstallationMap />} />
             <Route path="customers" element={<InstallCustomers />} />
+            <Route path="survey/:customerId" element={<SiteSurveyForm />} />
+            <Route path="complete/:customerId" element={<InstallationComplete />} />
             <Route path="tasks" element={<TasksPage />} />
           </Route>
 
@@ -451,7 +473,7 @@ export default function App() {
           >
             <Route index element={<Navigate to="dashboard" replace />} />
             <Route path="dashboard" element={<DealerDashboard />} />
-            <Route path="my-customers" element={<MyCustomers />} />
+            <Route path="my-customers" element={<CustomerBoard />} />
             <Route path="team" element={<DealerTeam />} />
             <Route path="settings" element={<DealerSettings />} />
             <Route path="tasks" element={<TasksPage />} />
@@ -471,10 +493,24 @@ export default function App() {
             <Route index element={<CustomerPage />} />
           </Route>
 
+          <Route
+            path="/notifications"
+            element={
+              <ProtectedRoute>
+                <DealerProvider>
+                  <DashboardLayout />
+                </DealerProvider>
+              </ProtectedRoute>
+            }
+          >
+            <Route index element={<NotificationsPage />} />
+          </Route>
+
           <Route path="*" element={<RootRedirect />} />
         </Routes>
         </SocketProvider>
       </BrowserRouter>
+      </PageHeaderProvider>
     </ConfigProvider>
   );
 }

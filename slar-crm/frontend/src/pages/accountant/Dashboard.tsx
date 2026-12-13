@@ -1,188 +1,203 @@
-import React from 'react';
-import { Row, Col, Statistic, List, Button } from 'antd';
-import { IndianRupee, TrendingUp, AlertCircle, FileText, Phone } from 'lucide-react';
-import { ComposedChart, Line, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend } from 'recharts';
-import { DashboardCard } from '../../components/DashboardCard';
+import React, { useMemo } from 'react';
+import { IndianRupee, TrendingUp, AlertCircle, FileText, ArrowUpRight } from 'lucide-react';
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 import { useQuery } from '@tanstack/react-query';
-import backendApi from '../../lib/axios';
-
-const mockCashFlowData = [
-  { month: 'Apr', expected: 500000, received: 450000 },
-  { month: 'May', expected: 550000, received: 520000 },
-  { month: 'Jun', expected: 600000, received: 610000 },
-  { month: 'Jul', expected: 650000, received: 580000 },
-  { month: 'Aug', expected: 700000, received: 720000 },
-  { month: 'Sep', expected: 750000, received: 650000 },
-  { month: 'Oct', expected: 800000, received: 890000 },
-  { month: 'Nov', expected: 900000, received: 1050000 },
-  { month: 'Dec', expected: 950000, received: 920000 },
-  { month: 'Jan', expected: 1000000, received: 1100000 },
-  { month: 'Feb', expected: 1200000, received: 1250000 },
-  { month: 'Mar', expected: 1500000, received: 1450000 },
-];
-
-const mockAgingData = [
-  { name: '0-30 Days', value: 450000, color: '#10b981' },
-  { name: '30-60 Days', value: 250000, color: '#f59e0b' },
-  { name: '60-90 Days', value: 100000, color: '#f97316' },
-  { name: '90+ Days', value: 50000, color: '#ef4444' },
-];
-
-const topOverdue = [
-  { id: 1, name: 'Vikram Singh', amount: '₹1,50,000', days: 45 },
-  { id: 2, name: 'Neha Patel', amount: '₹85,000', days: 28 },
-  { id: 3, name: 'Rajesh Kumar', amount: '₹45,000', days: 15 },
-  { id: 4, name: 'Anjali Desai', amount: '₹1,10,000', days: 60 },
-  { id: 5, name: 'Suresh Menon', amount: '₹25,000', days: 10 },
-];
+import { useNavigate } from 'react-router-dom';
+import dayjs from 'dayjs';
+import { api } from '../../lib/api';
+import { Card, KpiCard, KpiStrip } from '../../components/ui/Card';
+import { Button } from '../../components/ui/Button';
+import { EmptyState } from '../../components/ui/EmptyState';
+import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
 const Dashboard: React.FC = () => {
-  const { data: finances, isLoading: financesLoading } = useQuery({
-    queryKey: ['accountant-finances'],
-    queryFn: async () => {
-      // Mocked Backend Call
-      // return backendApi.get('/api/finances/summary').then(res => res.data.data);
-      return { collected: 1450000, outstanding: 2850000, overdue: 850000, unbilled: 4200000 };
-    },
-    refetchInterval: 30000
+  const navigate = useNavigate();
+
+  usePageHeader({
+    breadcrumbs: ['Finance', 'Overview'],
+    title: 'Financial Overview',
+    primaryAction: (
+      <Button variant="primary" size="compact" onClick={() => navigate('/accountant/invoices')}>
+        Invoice Center
+      </Button>
+    ),
   });
 
-  const { data: cashFlow, isLoading: flowLoading } = useQuery({
-    queryKey: ['accountant-cashflow'],
-    queryFn: async () => mockCashFlowData,
-    refetchInterval: 30000
+  const { data: summary, isLoading: summaryLoading } = useQuery({
+    queryKey: ['finance-summary'],
+    queryFn: async () => (await api.get('/accounts/summary')).data.data,
+    refetchInterval: 30000,
   });
 
-  const { data: aging, isLoading: agingLoading } = useQuery({
-    queryKey: ['accountant-aging'],
-    queryFn: async () => mockAgingData,
-    refetchInterval: 30000
+  const { data: monthly = [], isLoading: flowLoading } = useQuery<any[]>({
+    queryKey: ['finance-monthly'],
+    queryFn: async () => (await api.get('/accounts/monthly-collection')).data.data || [],
+    refetchInterval: 30000,
   });
 
-  const stats = finances || { collected: 0, outstanding: 0, overdue: 0, unbilled: 0 };
+  const { data: receivables, isLoading: recLoading } = useQuery({
+    queryKey: ['finance-receivables'],
+    queryFn: async () => (await api.get('/accounts/receivables')).data.data,
+    refetchInterval: 30000,
+  });
+
+  const stats = summary || {
+    totalRevenue: 0,
+    thisMonthCollected: 0,
+    totalOutstanding: 0,
+    overdueCount: 0,
+    overdueAmount: 0,
+    avgDealValue: 0,
+    totalCustomers: 0,
+  };
+
+  const overdueList: any[] = useMemo(() => {
+    const raw = receivables?.overdue || [];
+    return raw.slice(0, 5).map((inv: any) => ({
+      id: inv.id,
+      customerId: inv.customerId,
+      name: inv.customer?.name || 'Customer',
+      invoiceNumber: inv.invoiceNumber,
+      amount: inv.dueAmount ?? inv.totalAmount ?? 0,
+      days: inv.dueDate ? Math.max(0, dayjs().diff(dayjs(inv.dueDate), 'day')) : 0,
+    }));
+  }, [receivables]);
+
+  const agingData = useMemo(() => {
+    if (!receivables) return [];
+    const sum = (arr: any[] = []) => arr.reduce((s, i) => s + (i.dueAmount ?? i.totalAmount ?? 0), 0);
+    return [
+      { name: 'Upcoming', value: sum(receivables.future), color: '#22C55E' },
+      { name: 'Due This Month', value: sum(receivables.dueThisMonth), color: '#0071E3' },
+      { name: 'Due This Week', value: sum(receivables.dueThisWeek), color: '#F59E0B' },
+      { name: 'Overdue', value: sum(receivables.overdue), color: '#EF4444' },
+    ].filter((d) => d.value > 0);
+  }, [receivables]);
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-bold mb-6">Financial Dashboard</h1>
+      <div>
+        <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] m-0">
+          Financial Overview
+        </h1>
+        <p className="text-[13.5px] text-[#6E6E73] mt-0.5 mb-0">
+          Collections velocity, aging receivables, and billing pipeline across {stats.totalCustomers || 0} customers
+        </p>
+      </div>
 
-      {/* KPI ROW */}
-      <Row gutter={[16, 16]}>
-        <Col xs={24} sm={12} lg={6}>
-          <DashboardCard loading={financesLoading} className="border-l-4 border-l-green-500">
-            <Statistic 
-              title={<span className="text-apple-textMuted font-medium flex items-center"><TrendingUp size={16} className="mr-2"/> Collected This Month</span>}
-              value={stats.collected} 
-              prefix="₹"
-              valueStyle={{ fontWeight: 'bold', color: '#10b981' }}
-            />
-          </DashboardCard>
-        </Col>
-        <Col xs={24} sm={12} lg={6}>
-          <DashboardCard loading={financesLoading} className="border-l-4 border-l-amber-500">
-            <Statistic 
-              title={<span className="text-apple-textMuted font-medium flex items-center"><IndianRupee size={16} className="mr-2"/> Total Outstanding</span>}
-              value={stats.outstanding} 
-              prefix="₹"
-              valueStyle={{ fontWeight: 'bold', color: '#f59e0b' }}
-            />
-          </DashboardCard>
-        </Col>
-        <Col xs={24} sm={12} lg={6}>
-          <DashboardCard loading={financesLoading} className="border-l-4 border-l-red-500 bg-red-50/10 dark:bg-red-900/10">
-            <Statistic 
-              title={<span className="text-apple-textMuted font-medium flex items-center"><AlertCircle size={16} className="mr-2"/> Total Overdue</span>}
-              value={stats.overdue} 
-              prefix="₹"
-              valueStyle={{ fontWeight: 'bold', color: '#ef4444' }}
-            />
-          </DashboardCard>
-        </Col>
-        <Col xs={24} sm={12} lg={6}>
-          <DashboardCard loading={financesLoading} className="border-l-4 border-l-blue-500">
-            <Statistic 
-              title={<span className="text-apple-textMuted font-medium flex items-center"><FileText size={16} className="mr-2"/> Pipeline Unbilled</span>}
-              value={stats.unbilled} 
-              prefix="₹"
-              valueStyle={{ fontWeight: 'bold', color: '#3b82f6' }}
-            />
-          </DashboardCard>
-        </Col>
-      </Row>
+      <KpiStrip cols={4}>
+        <KpiCard
+          label="Collected This Month"
+          value={`₹${Math.round(stats.thisMonthCollected || 0).toLocaleString('en-IN')}`}
+          loading={summaryLoading}
+          trend="Month to date"
+          trendVariant="success"
+          icon={<TrendingUp size={16} strokeWidth={1.5} />}
+        />
+        <KpiCard
+          label="Total Outstanding"
+          value={`₹${Math.round(stats.totalOutstanding || 0).toLocaleString('en-IN')}`}
+          loading={summaryLoading}
+          trend="Open invoices"
+          trendVariant="warning"
+          icon={<IndianRupee size={16} strokeWidth={1.5} />}
+          onClick={() => navigate('/accountant/receivables')}
+        />
+        <KpiCard
+          label="Overdue Balance"
+          value={`₹${Math.round(stats.overdueAmount || 0).toLocaleString('en-IN')}`}
+          loading={summaryLoading}
+          trend={`${stats.overdueCount || 0} overdue`}
+          trendVariant={stats.overdueCount ? 'danger' : 'neutral'}
+          icon={<AlertCircle size={16} strokeWidth={1.5} />}
+          onClick={() => navigate('/accountant/receivables')}
+        />
+        <KpiCard
+          label="Total Revenue"
+          value={`₹${Math.round(stats.totalRevenue || 0).toLocaleString('en-IN')}`}
+          loading={summaryLoading}
+          hint={`Avg deal: ₹${Math.round(stats.avgDealValue || 0).toLocaleString('en-IN')}`}
+          icon={<FileText size={16} strokeWidth={1.5} />}
+        />
+      </KpiStrip>
 
-      <Row gutter={[24, 24]}>
-        {/* CASH FLOW COMPOSED CHART */}
-        <Col xs={24} lg={16}>
-          <DashboardCard title="Cash Flow (Expected vs Received)" loading={flowLoading} className="h-full">
-            <div className="h-80 w-full mt-4">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <Card title="Monthly Collections" subtitle="12-month received payments" loading={flowLoading} className="lg:col-span-2 min-w-0">
+          <div className="h-80 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={monthly} margin={{ top: 8, right: 16, left: 4, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(0,0,0,0.06)" />
+                <XAxis dataKey="month" axisLine={false} tickLine={false} tick={{ fill: '#6E6E73', fontSize: 12 }} />
+                <YAxis axisLine={false} tickLine={false} tickFormatter={(val: any) => `₹${Math.round(val / 1000)}k`} tick={{ fill: '#6E6E73', fontSize: 12 }} />
+                <RechartsTooltip formatter={(value: any) => [`₹${Number(value).toLocaleString('en-IN')}`, 'Collected']} />
+                <Bar dataKey="collection" name="Collected" fill="#0071E3" radius={[6, 6, 0, 0]} barSize={22} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+
+        <div className="space-y-4 min-w-0">
+          <Card title="Receivables Mix" loading={recLoading} empty={!agingData.length} emptyTitle="No open receivables">
+            <div className="h-44 w-full flex justify-center">
               <ResponsiveContainer width="100%" height="100%">
-                <ComposedChart data={cashFlow || []} margin={{ top: 5, right: 20, left: 20, bottom: 5 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} opacity={0.3} />
-                  <XAxis dataKey="month" axisLine={false} tickLine={false} />
-                  <YAxis axisLine={false} tickLine={false} tickFormatter={(val: any) => `₹${val/100000}L`} />
-                  <RechartsTooltip formatter={(value: any) => [`₹${value.toLocaleString()}`, 'Amount']} />
-                  <Legend verticalAlign="top" height={36}/>
-                  <Bar dataKey="expected" name="Expected" fill="#cbd5e1" radius={[4, 4, 0, 0]} barSize={20} />
-                  <Line type="monotone" dataKey="received" name="Received" stroke="#10b981" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} />
-                </ComposedChart>
+                <PieChart>
+                  <Pie data={agingData} innerRadius={46} outerRadius={68} paddingAngle={4} dataKey="value">
+                    {agingData.map((entry: any, index: number) => (
+                      <Cell key={`cell-${index}`} fill={entry.color} />
+                    ))}
+                  </Pie>
+                  <RechartsTooltip formatter={(value: any) => [`₹${Number(value).toLocaleString('en-IN')}`, 'Amount']} />
+                </PieChart>
               </ResponsiveContainer>
             </div>
-          </DashboardCard>
-        </Col>
+            <div className="flex flex-wrap justify-center gap-3 mt-2">
+              {agingData.map((m: any, i: number) => (
+                <div key={i} className="flex items-center text-[11.5px] text-[#6E6E73]">
+                  <span className="w-2.5 h-2.5 rounded-full mr-1.5" style={{ backgroundColor: m.color }} />
+                  <span>{m.name}</span>
+                </div>
+              ))}
+            </div>
+          </Card>
 
-        {/* METRICS & OVERDUE */}
-        <Col xs={24} lg={8} className="space-y-6">
-          {/* OUTSTANDING AGING REPORT */}
-          <DashboardCard title="Outstanding Aging Report" loading={agingLoading}>
-             <div className="h-48 w-full flex justify-center">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={aging || []}
-                      innerRadius={50}
-                      outerRadius={70}
-                      paddingAngle={5}
-                      dataKey="value"
-                    >
-                      {(aging || []).map((entry: any, index: number) => (
-                        <Cell key={`cell-${index}`} fill={entry.color} />
-                      ))}
-                    </Pie>
-                    <RechartsTooltip formatter={(value: any) => [`₹${value.toLocaleString()}`, 'Amount']} />
-                  </PieChart>
-                </ResponsiveContainer>
-             </div>
-             <div className="flex flex-wrap justify-center gap-4 mt-2">
-                {(aging || []).map((m: any, i: number) => (
-                  <div key={i} className="flex items-center text-xs">
-                    <span className="w-3 h-3 rounded-full mr-2" style={{ backgroundColor: m.color }}></span>
-                    <span className="font-semibold text-gray-600 dark:text-gray-300">{m.name}</span>
+          <Card title="Overdue Accounts" noPadding>
+            {overdueList.length === 0 ? (
+              <EmptyState title="No overdue accounts" description="All active invoices are within their due dates." className="py-8" />
+            ) : (
+              <div className="divide-y divide-[rgba(0,0,0,0.07)] dark:divide-white/10">
+                {overdueList.map((item) => (
+                  <div key={item.id} className="px-5 py-3 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/customer/${item.customerId}`)}
+                        className="bg-transparent border-0 p-0 text-[13.5px] font-medium text-[#0071E3] hover:underline cursor-pointer truncate block max-w-full text-left"
+                      >
+                        {item.name}
+                      </button>
+                      <div className="text-[11.5px] text-[#B91C1C] font-medium tabular-nums">
+                        {item.invoiceNumber} · {item.days}d overdue
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-[13.5px] font-semibold tabular-nums text-[#1D1D1F] dark:text-[#F5F5F7]">
+                        ₹{Math.round(item.amount).toLocaleString('en-IN')}
+                      </span>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Open ${item.name}`}
+                        icon={<ArrowUpRight size={13} strokeWidth={1.5} />}
+                        onClick={() => navigate(`/customer/${item.customerId}`)}
+                      />
+                    </div>
                   </div>
                 ))}
-             </div>
-          </DashboardCard>
-
-          <DashboardCard 
-            title={<span className="text-red-600 flex items-center font-bold font-sans"><AlertCircle size={18} className="mr-2"/> Top Overdue Customers</span>} 
-            className="border-red-200"
-          >
-            <List
-              itemLayout="horizontal"
-              dataSource={topOverdue}
-              renderItem={item => (
-                <List.Item
-                  actions={[<Button key="call" size="small" type="primary" danger ghost icon={<Phone size={14}/>}>Call</Button>]}
-                >
-                  <List.Item.Meta
-                    title={<span className="font-semibold">{item.name}</span>}
-                    description={<span className="text-red-500 font-medium text-xs">{item.days} days overdue</span>}
-                  />
-                  <div className="font-bold text-apple-textLight dark:text-apple-textDark dark:text-slate-100">{item.amount}</div>
-                </List.Item>
-              )}
-            />
-          </DashboardCard>
-        </Col>
-      </Row>
+              </div>
+            )}
+          </Card>
+        </div>
+      </div>
     </div>
   );
 };

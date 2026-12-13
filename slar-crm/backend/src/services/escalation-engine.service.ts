@@ -1,7 +1,9 @@
 import { PrismaClient, TaskStatus, EscalationStatus } from '@prisma/client';
+import { JwtPayload } from '@slar-crm/shared';
 import { getIO } from '../lib/socket';
 import { teamHierarchyService } from './team-hierarchy.service';
 import { sendNotification } from './notification.service';
+import { HttpError, escalationScope } from '../utils/access';
 
 const prisma = new PrismaClient();
 
@@ -276,37 +278,39 @@ export class EscalationEngineService {
   /**
    * Acknowledge an escalation
    */
-  async acknowledgeEscalation(escalationId: string, userId: string): Promise<void> {
-    await prisma.escalationLog.update({
-      where: { id: escalationId },
-      data: { status: EscalationStatus.ACKNOWLEDGED },
-    });
+  async acknowledgeEscalation(escalationId: string, user: JwtPayload): Promise<void> {
+    await this.updateForUser(escalationId, user, { status: EscalationStatus.ACKNOWLEDGED });
   }
 
   /**
    * Resolve an escalation
    */
-  async resolveEscalation(escalationId: string, userId: string): Promise<void> {
-    await prisma.escalationLog.update({
-      where: { id: escalationId },
-      data: {
-        status: EscalationStatus.RESOLVED,
-        resolvedAt: new Date(),
-      },
+  async resolveEscalation(escalationId: string, user: JwtPayload): Promise<void> {
+    await this.updateForUser(escalationId, user, {
+      status: EscalationStatus.RESOLVED,
+      resolvedAt: new Date(),
     });
   }
 
   /**
-   * Get escalation logs with filters
+   * Change an escalation the user may see. Any other one is "not found", so its id reveals nothing.
    */
-  async getEscalationLogs(filters: {
+  private async updateForUser(id: string, user: JwtPayload, data: { status: EscalationStatus; resolvedAt?: Date }) {
+    const { count } = await prisma.escalationLog.updateMany({ where: { id, ...escalationScope(user) }, data });
+    if (!count) throw new HttpError(404, 'NOT_FOUND', 'Escalation not found');
+  }
+
+  /**
+   * Get the escalation logs the user may see, with filters
+   */
+  async getEscalationLogs(user: JwtPayload, filters: {
     status?: EscalationStatus;
     userId?: string;
     taskId?: string;
     limit?: number;
     offset?: number;
   }) {
-    const where: any = {};
+    const where: any = escalationScope(user);
     if (filters.status) where.status = filters.status;
     if (filters.taskId) where.taskId = filters.taskId;
     if (filters.userId) {

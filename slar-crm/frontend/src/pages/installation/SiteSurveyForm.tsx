@@ -1,298 +1,445 @@
-import React, { useState } from 'react';
-import { Steps, Card, Button, Input, Select, InputNumber, Divider, Table, Upload, message, Switch, Row, Col } from 'antd';
-import { Home, Zap, PackageOpen, Camera, Upload as UploadIcon, Plus, Trash2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Alert, AutoComplete, Col, Divider, Input, InputNumber, Result, Row, Select, Spin, Switch, message } from 'antd';
+import { Camera, Plus, Trash2 } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useNavigate, useParams } from 'react-router-dom';
+import { api } from '../../lib/api';
+import { errorText, fileProblem, uploadCustomerFiles } from '../../lib/documents';
+import { Card } from '../../components/ui/Card';
+import { Button } from '../../components/ui/Button';
+import { Stepper, StickyStepFooter } from '../../components/ui/Stepper';
+import { EmptyState } from '../../components/ui/EmptyState';
+import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
-const { Option } = Select;
-const { TextArea } = Input;
-const { Step } = Steps;
-
-// Mock initial BOM from proposal
-const initialBOM = [
-  { id: Date.now(), category: 'PANEL', itemName: 'Trina Solar 540W Mono', sku: 'TS-540', quantity: 10, unit: 'pcs' },
-  { id: Date.now()+1, category: 'INVERTER', itemName: 'Growatt MIN 5000', sku: 'GW-5K', quantity: 1, unit: 'pcs' },
+const ROOF_TYPES = [
+  { value: 'FLAT_RCC', label: 'Flat RCC' },
+  { value: 'SLOPING_TIN', label: 'Sloping Tin Shed' },
+  { value: 'TILED', label: 'Tiled Roof' },
+];
+const ROOF_CONDITIONS = [
+  { value: 'NEW', label: 'New (under 2 years)' },
+  { value: 'GOOD', label: 'Good (2-10 years)' },
+  { value: 'NEEDS_REPAIR', label: 'Needs Repair' },
+];
+const CATEGORIES = [
+  { value: 'PANEL', label: 'Panel' },
+  { value: 'INVERTER', label: 'Inverter' },
+  { value: 'STRUCTURE', label: 'Structure' },
+  { value: 'CABLE', label: 'Cable' },
+  { value: 'ACCESSORY', label: 'Accessory' },
+  { value: 'OTHER', label: 'Other' },
+];
+const STEPS = [
+  { title: 'Roof Details' },
+  { title: 'System Sizing' },
+  { title: 'Bill of Materials' },
+  { title: 'Notes & Photos' },
 ];
 
+type Part = { key: number; category: string; itemName: string; sku: string; quantity: number | null; unit: string };
+let nextKey = 1;
+const newPart = (part: Partial<Part> = {}): Part => ({
+  category: 'OTHER',
+  itemName: '',
+  sku: '',
+  quantity: 1,
+  unit: 'pcs',
+  ...part,
+  key: nextKey++,
+});
+
+function initialForm({ survey, items, proposal, parts }: any) {
+  const inStock = (model?: string) => parts.find((p: any) => p.sku.toLowerCase() === model?.trim().toLowerCase())?.sku || '';
+  const sold = proposal
+    ? [
+        newPart({
+          category: 'PANEL',
+          itemName: [proposal.panelBrand, proposal.panelModel, `${proposal.panelWattage}W`].filter(Boolean).join(' '),
+          sku: inStock(proposal.panelModel),
+          quantity: proposal.panelCount,
+        }),
+        newPart({
+          category: 'INVERTER',
+          itemName: [proposal.inverterBrand, proposal.inverterModel].filter(Boolean).join(' '),
+          sku: inStock(proposal.inverterModel),
+        }),
+      ]
+    : [newPart()];
+  const roof = survey?.roofDimensions || {};
+  return {
+    roofType: ROOF_TYPES.some((r) => r.value === survey?.roofType) ? survey.roofType : undefined,
+    condition: roof.condition || 'GOOD',
+    length: roof.length ?? null,
+    width: roof.width ?? null,
+    shadowArea: roof.shadowArea ?? 0,
+    shadowAnalysis: survey?.shadowAnalysis || '',
+    panelCount: survey?.panelCount || proposal?.panelCount || null,
+    inverterCount: survey?.inverterCount || 1,
+    inverterModel: survey?.inverterModel || [proposal?.inverterBrand, proposal?.inverterModel].filter(Boolean).join(' '),
+    structureDetails: survey?.structureDetails || '',
+    cableLength: survey?.cableLength ?? null,
+    earthingRequired: survey?.earthingRequired ?? true,
+    specialNotes: survey?.specialNotes || '',
+    items: items.length ? items.map((i: any) => newPart(i)) : sold,
+  };
+}
+
+function problemOn(step: number, form: any): string | null {
+  if (step === 0) {
+    if (!form.roofType) return 'Please choose the roof type';
+    if (!form.length || !form.width) return 'Please enter the length and width of the roof';
+    if (form.shadowArea > form.length * form.width) return 'The shadow area cannot be larger than the roof';
+  }
+  if (step === 1) {
+    if (!form.panelCount) return 'Please enter the number of panels';
+    if (!form.inverterCount || !form.inverterModel.trim()) return 'Please enter the inverter';
+  }
+  if (step === 2) {
+    if (!form.items.length) return 'Please add at least one part';
+    if (form.items.some((i: Part) => !i.itemName.trim() || !i.sku.trim() || !i.quantity || !i.unit.trim()))
+      return 'Please fill in the name, SKU, quantity and unit of every part';
+    const skus = form.items.map((i: Part) => i.sku.trim().toLowerCase());
+    if (new Set(skus).size < skus.length) return 'The same SKU is listed twice. Put the whole quantity on one line';
+  }
+  return null;
+}
+
+const Field: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
+  <label className="block">
+    <span className="block text-[12px] font-semibold text-[#6E6E73] mb-1.5">{label}</span>
+    {children}
+  </label>
+);
+
 const SiteSurveyForm: React.FC = () => {
-  const [currentStep, setCurrentStep] = useState(0);
-  
-  // State for Roof
-  const [roofType, setRoofType] = useState('FLAT_RCC');
-  const [length, setLength] = useState<number | null>(40);
-  const [width, setWidth] = useState<number | null>(30);
-  const [shadowArea, setShadowArea] = useState<number | null>(0);
+  const { customerId } = useParams<{ customerId: string }>();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [step, setStep] = useState(0);
+  const [form, setForm] = useState<any>(null);
+  const [photos, setPhotos] = useState<File[]>([]);
 
-  // State for System Sizing
-  const [panelCount, setPanelCount] = useState<number | null>(10);
-  const [inverterModel, setInverterModel] = useState('Growatt MIN 5000');
-  const [stringConfig, setStringConfig] = useState('2 Strings x 5 Panels');
+  const { data, error, isLoading, refetch } = useQuery({
+    queryKey: ['site-survey', customerId],
+    queryFn: async () => (await api.get(`/site-surveys/${customerId}`)).data.data,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    gcTime: 0,
+  });
 
-  // State for BOM Builder
-  const [bomItems, setBomItems] = useState(initialBOM);
+  usePageHeader(
+    {
+      breadcrumbs: ['Installation', 'Site Survey', data?.customer?.name || 'Form'],
+      title: 'Site Survey',
+      entityId: data?.customer?.customerCode,
+    },
+    [data?.customer?.name, data?.customer?.customerCode]
+  );
 
-  // State for Notes + Photos
-  const [specialNotes, setSpecialNotes] = useState('');
+  useEffect(() => {
+    if (data) setForm(initialForm(data));
+  }, [data]);
 
-  const handleBOMAdd = () => {
-    setBomItems([
-      ...bomItems, 
-      { id: Date.now(), category: 'OTHER', itemName: '', sku: '', quantity: 1, unit: 'pcs' }
-    ]);
+  const submit = useMutation({
+    mutationFn: async () => {
+      const { length, width, shadowArea, condition, items, ...rest } = form;
+      if (photos.length) {
+        await uploadCustomerFiles(customerId!, 'SITE_PHOTO', photos);
+        setPhotos([]);
+      }
+      await api.post('/site-surveys', {
+        ...rest,
+        customerId,
+        roofDimensions: { length, width, shadowArea, condition },
+        items: items.map(({ category, itemName, sku, quantity, unit }: Part) => ({ category, itemName, sku, quantity, unit })),
+      });
+    },
+    onSuccess: () => {
+      message.success('Site survey saved. The warehouse has the parts list.');
+      ['installation-my-customers', 'installation-route', 'customer'].forEach((key) =>
+        queryClient.invalidateQueries({ queryKey: [key] })
+      );
+      navigate('/installation/customers');
+    },
+    onError: (err) => message.error(errorText(err, 'The survey was not saved. Please try again.')),
+  });
+
+  if (error) {
+    const missing = (error as any).response?.status === 404;
+    return (
+      <Result
+        status={missing ? '404' : 'error'}
+        title={missing ? 'Customer not found' : 'The survey could not be loaded'}
+        subTitle={missing ? 'It does not exist, or it is not assigned to you.' : undefined}
+        extra={
+          missing ? (
+            <Button variant="secondary" onClick={() => navigate('/installation/customers')}>My Customers</Button>
+          ) : (
+            <Button variant="primary" onClick={() => refetch()}>Try Again</Button>
+          )
+        }
+      />
+    );
+  }
+  if (isLoading || !data || !form) return <div className="p-20 text-center"><Spin size="large" /></div>;
+
+  if (data.stage !== 'SURVEY' && data.stage !== 'MATERIAL') {
+    return (
+      <Result
+        status="info"
+        title={data.stage === 'DOCUMENTS' ? 'The documents are not approved yet' : 'The parts have already been dispatched'}
+        subTitle={
+          data.stage === 'DOCUMENTS'
+            ? `The site survey of ${data.customer.name} can start once the documentation team is done.`
+            : 'The survey can no longer be changed.'
+        }
+        extra={<Button variant="secondary" onClick={() => navigate('/installation/customers')}>My Customers</Button>}
+      />
+    );
+  }
+
+  const set = (changes: any) => setForm({ ...form, ...changes });
+  const setPart = (key: number, changes: Partial<Part>) =>
+    set({ items: form.items.map((i: Part) => (i.key === key ? { ...i, ...changes } : i)) });
+  const totalArea = (form.length || 0) * (form.width || 0);
+
+  const goTo = (target: number) => {
+    for (let i = step; i < target; i++) {
+      const problem = problemOn(i, form);
+      if (problem) {
+        message.warning(problem);
+        setStep(i);
+        return;
+      }
+    }
+    setStep(target);
+  };
+  const send = () => {
+    const bad = [0, 1, 2].find((i) => problemOn(i, form));
+    if (bad !== undefined) {
+      message.warning(problemOn(bad, form));
+      setStep(bad);
+      return;
+    }
+    submit.mutate();
   };
 
-  const updateBOM = (id: number, key: string, value: any) => {
-    setBomItems(bomItems.map(item => item.id === id ? { ...item, [key]: value } : item));
+  const addPhotos = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = [...photos, ...Array.from(e.target.files || [])];
+    e.target.value = '';
+    const problem = fileProblem(files);
+    if (problem) message.error(problem);
+    else setPhotos(files);
   };
 
-  const removeBOM = (id: number) => {
-    setBomItems(bomItems.filter(item => item.id !== id));
-  };
-
-  const submitSurvey = () => {
-    // POST /api/site-surveys
-    message.success("Site survey submitted successfully. BOM sent to Warehouse.");
-    // Navigate away...
-  };
-
-  const steps = [
-    { title: 'Roof Details', icon: <Home size={18} /> },
-    { title: 'System Sizing', icon: <Zap size={18} /> },
-    { title: 'BOM Builder', icon: <PackageOpen size={18} /> },
-    { title: 'Notes & Photos', icon: <Camera size={18} /> },
-  ];
-
-  const totalArea = (length || 0) * (width || 0);
-  const usableArea = totalArea - (shadowArea || 0);
+  const stockOptions = data.parts.map((p: any) => ({
+    value: p.sku,
+    label: (
+      <div className="flex justify-between gap-3">
+        <span className="truncate">{p.sku} · {p.name}</span>
+        <span className="text-[#6E6E73] tabular-nums">{p.quantity} {p.unit}</span>
+      </div>
+    ),
+    search: `${p.sku} ${p.name}`.toLowerCase(),
+  }));
 
   return (
-    <div className="p-6 bg-transparent min-h-screen">
-      <div className="max-w-4xl mx-auto">
-        <h1 className="text-2xl font-bold text-apple-textLight dark:text-apple-textDark mb-6">Site Survey - CUST-8891</h1>
-        
-        <Card className="shadow-sm mb-6 rounded-lg">
-          <Steps current={currentStep} className="px-4 py-2">
-            {steps.map(s => <Step key={s.title} title={s.title} icon={s.icon} />)}
-          </Steps>
-        </Card>
+    <div className="max-w-4xl mx-auto space-y-5">
+      <div>
+        <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] m-0">
+          Site Survey — {data.customer.name}
+        </h1>
+        <p className="text-[13.5px] text-[#6E6E73] mt-0.5 mb-0 tabular-nums">
+          {data.customer.customerCode} · {[data.customer.address, data.customer.city].filter(Boolean).join(', ')}
+          {data.proposal && ` · Sold: ${data.proposal.systemSizeKw} kW, ${data.proposal.panelCount} panels`}
+        </p>
+      </div>
 
-        <Card className="shadow-sm rounded-lg min-h-[400px]">
-          
-          {/* STEP 1: ROOF DETAILS */}
-          {currentStep === 0 && (
-            <div className="space-y-6 animate-fadeIn">
-              <h2 className="text-lg font-bold flex items-center mb-4"><Home className="mr-2 text-blue-500"/> Roof Information</h2>
-              
-              <Row gutter={[24, 24]}>
-                <Col span={12}>
-                  <label className="block text-apple-textMuted font-medium mb-1">Roof Type</label>
-                  <Select className="w-full" value={roofType} onChange={setRoofType}>
-                    <Option value="FLAT_RCC">Flat RCC</Option>
-                    <Option value="SLOPING_TIN">Sloping Tin Shed</Option>
-                    <Option value="TILED">Tiled Roof</Option>
-                  </Select>
+      {data.stage === 'MATERIAL' && (
+        <Alert type="info" showIcon message="This survey was already submitted. Edits remain open until the warehouse dispatches parts." />
+      )}
+
+      <Card>
+        <Stepper steps={STEPS} current={step} onChange={goTo} />
+      </Card>
+
+      <Card noPadding>
+        <div className="p-6 min-h-[360px]">
+          {step === 0 && (
+            <div className="space-y-5">
+              <h2 className="text-[15px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] m-0">Roof Information</h2>
+              <Row gutter={[16, 14]}>
+                <Col xs={24} sm={12}>
+                  <Field label="Roof Type">
+                    <Select className="w-full" placeholder="Choose roof type" value={form.roofType} options={ROOF_TYPES} onChange={(v) => set({ roofType: v })} />
+                  </Field>
                 </Col>
-                <Col span={12}>
-                   <label className="block text-apple-textMuted font-medium mb-1">Roof Age / Condition</label>
-                   <Select className="w-full" defaultValue="GOOD">
-                     <Option value="NEW">New (&lt; 2 yrs)</Option>
-                     <Option value="GOOD">Good (2-10 yrs)</Option>
-                     <Option value="NEEDS_REPAIR">Needs Repair</Option>
-                   </Select>
+                <Col xs={24} sm={12}>
+                  <Field label="Roof Age / Condition">
+                    <Select className="w-full" value={form.condition} options={ROOF_CONDITIONS} onChange={(v) => set({ condition: v })} />
+                  </Field>
                 </Col>
               </Row>
-
-              <Divider />
-              <h3 className="font-semibold text-apple-textLight dark:text-apple-textDark">Dimensions (Section 1)</h3>
-              
-              <Row gutter={[24, 24]}>
-                <Col span={8}>
-                  <label className="block text-apple-textMuted text-xs mb-1">Length (ft)</label>
-                  <InputNumber className="w-full" value={length} onChange={setLength} />
+              <Divider className="my-2" />
+              <Row gutter={[16, 14]}>
+                <Col xs={12} sm={8}>
+                  <Field label="Length (ft)">
+                    <InputNumber className="w-full tabular-nums" min={1} value={form.length} onChange={(v) => set({ length: v })} />
+                  </Field>
                 </Col>
-                <Col span={8}>
-                  <label className="block text-apple-textMuted text-xs mb-1">Width (ft)</label>
-                  <InputNumber className="w-full" value={width} onChange={setWidth} />
+                <Col xs={12} sm={8}>
+                  <Field label="Width (ft)">
+                    <InputNumber className="w-full tabular-nums" min={1} value={form.width} onChange={(v) => set({ width: v })} />
+                  </Field>
                 </Col>
-                <Col span={8}>
-                  <label className="block text-apple-textMuted text-xs mb-1">Total Area (sq.ft)</label>
-                  <Input value={totalArea} disabled className="bg-slate-100 font-bold" />
-                </Col>
-              </Row>
-
-              <Row gutter={[24, 24]} className="mt-2">
-                <Col span={8}>
-                   <label className="block text-apple-textMuted text-xs mb-1">Shadow Area (sq.ft)</label>
-                   <InputNumber className="w-full" value={shadowArea} onChange={setShadowArea} />
-                </Col>
-                <Col span={8} offset={8}>
-                   <label className="block text-apple-textMuted text-xs mb-1">Net Usable Area (sq.ft)</label>
-                   <Input value={usableArea} disabled className="bg-green-50 text-green-700 font-bold border-green-200" />
+                <Col xs={24} sm={8}>
+                  <Field label="Shadow Area (sq.ft)">
+                    <InputNumber className="w-full tabular-nums" min={0} value={form.shadowArea} onChange={(v) => set({ shadowArea: v ?? 0 })} />
+                  </Field>
                 </Col>
               </Row>
+              <div className="px-3.5 py-2.5 rounded-[8px] bg-[#F9FAFB] border border-[rgba(0,0,0,0.06)] text-[13px] tabular-nums">
+                Total area: <strong>{totalArea} sq.ft</strong> · Net usable area:{' '}
+                <strong className="text-[#157F3D]">{Math.max(0, totalArea - form.shadowArea)} sq.ft</strong>
+              </div>
+              <Field label="Shadow Source (optional)">
+                <Input
+                  maxLength={500}
+                  value={form.shadowAnalysis}
+                  onChange={(e) => set({ shadowAnalysis: e.target.value })}
+                  placeholder="e.g. Water tank on south parapet"
+                />
+              </Field>
             </div>
           )}
 
-          {/* STEP 2: SYSTEM SIZING */}
-          {currentStep === 1 && (
-            <div className="space-y-6 animate-fadeIn">
-               <h2 className="text-lg font-bold flex items-center mb-4"><Zap className="mr-2 text-amber-500"/> Sizing & Placement</h2>
-               
-               <Row gutter={[24, 24]}>
-                 <Col span={12}>
-                   <label className="block text-apple-textMuted font-medium mb-1">Panel Count (Suggested: 10)</label>
-                   <InputNumber className="w-full" value={panelCount} onChange={setPanelCount} />
-                 </Col>
-                 <Col span={12}>
-                   <label className="block text-apple-textMuted font-medium mb-1">String Configuration</label>
-                   <Input value={stringConfig} onChange={e => setStringConfig(e.target.value)} placeholder="e.g. 2 x 5" />
-                 </Col>
-               </Row>
-
-               <Row gutter={[24, 24]}>
-                 <Col span={12}>
-                   <label className="block text-apple-textMuted font-medium mb-1">Inverter Model</label>
-                   <Input value={inverterModel} onChange={e => setInverterModel(e.target.value)} />
-                 </Col>
-                 <Col span={12}>
-                   <div className="flex items-center justify-between h-full pt-6">
-                      <span className="text-apple-textMuted font-medium">Require Earthing Kit?</span>
-                      <Switch defaultChecked />
-                   </div>
-                 </Col>
-               </Row>
-
-               <Divider />
-               <h3 className="font-semibold text-apple-textLight dark:text-apple-textDark mb-2">Panel Placement Diagram Mock</h3>
-               <div className="bg-slate-100 border border-transparent w-full h-48 rounded flex items-center justify-center relative overflow-hidden">
-                  <div className="absolute inset-x-0 inset-y-0 grid grid-cols-10 grid-rows-5 gap-1 p-2 opacity-30">
-                     {Array.from({length: 50}).map((_, i) => <div key={i} className="bg-blue-400 rounded-sm"></div>)}
-                  </div>
-                  <span className="bg-apple-cardLight dark:bg-apple-cardDark/90 px-4 py-2 rounded shadow text-sm font-medium z-10 text-apple-textMuted border border-transparent cursor-pointer hover:bg-apple-cardLight dark:bg-apple-cardDark">
-                    Tap to mark panel locations
-                  </span>
-               </div>
+          {step === 1 && (
+            <div className="space-y-5">
+              <h2 className="text-[15px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] m-0">Sizing & Placement</h2>
+              <Row gutter={[16, 14]}>
+                <Col xs={24} sm={12}>
+                  <Field label={`Panel Count${data.proposal ? ` (Sold: ${data.proposal.panelCount})` : ''}`}>
+                    <InputNumber className="w-full tabular-nums" min={1} precision={0} value={form.panelCount} onChange={(v) => set({ panelCount: v })} />
+                  </Field>
+                </Col>
+                <Col xs={24} sm={12}>
+                  <Field label="String / Structure Details">
+                    <Input maxLength={500} value={form.structureDetails} onChange={(e) => set({ structureDetails: e.target.value })} placeholder="e.g. 2 strings of 5 panels, 10° tilt" />
+                  </Field>
+                </Col>
+                <Col xs={24} sm={12}>
+                  <Field label="Inverter Model">
+                    <Input maxLength={200} value={form.inverterModel} onChange={(e) => set({ inverterModel: e.target.value })} />
+                  </Field>
+                </Col>
+                <Col xs={24} sm={12}>
+                  <Field label="Number of Inverters">
+                    <InputNumber className="w-full tabular-nums" min={1} precision={0} value={form.inverterCount} onChange={(v) => set({ inverterCount: v })} />
+                  </Field>
+                </Col>
+                <Col xs={24} sm={12}>
+                  <Field label="Cable Length (m, optional)">
+                    <InputNumber className="w-full tabular-nums" min={0} value={form.cableLength} onChange={(v) => set({ cableLength: v })} />
+                  </Field>
+                </Col>
+                <Col xs={24} sm={12}>
+                  <Field label="Earthing Kit Required">
+                    <Switch checked={form.earthingRequired} onChange={(v) => set({ earthingRequired: v })} />
+                  </Field>
+                </Col>
+              </Row>
+              {data.proposal && form.panelCount && form.panelCount !== data.proposal.panelCount && (
+                <Alert
+                  type="warning"
+                  showIcon
+                  message={`The customer bought ${data.proposal.panelCount} panels. Notify the salesperson of this count delta since the invoice does not auto-adjust.`}
+                />
+              )}
             </div>
           )}
 
-          {/* STEP 3: BOM BUILDER */}
-          {currentStep === 2 && (
-            <div className="space-y-4 animate-fadeIn">
-               <div className="flex justify-between items-center mb-4">
-                 <h2 className="text-lg font-bold flex items-center m-0"><PackageOpen className="mr-2 text-emerald-500"/> Bill of Materials</h2>
-                 <Button type="dashed" icon={<Plus size={16} />} onClick={handleBOMAdd}>Add Item</Button>
-               </div>
-               
-               <Table 
-                 dataSource={bomItems}
-                 pagination={false}
-                 rowKey="id"
-                 size="small"
-                 columns={[
-                   {
-                     title: 'Category',
-                     dataIndex: 'category',
-                     width: 150,
-                     render: (val, record) => (
-                       <Select value={val} className="w-full" onChange={(v) => updateBOM(record.id, 'category', v)}>
-                         <Option value="PANEL">Panel</Option>
-                         <Option value="INVERTER">Inverter</Option>
-                         <Option value="STRUCTURE">Structure</Option>
-                         <Option value="CABLE">Cable</Option>
-                         <Option value="ACCESSORY">Accessory</Option>
-                         <Option value="OTHER">Other</Option>
-                       </Select>
-                     )
-                   },
-                   {
-                     title: 'Item Name / Spec',
-                     dataIndex: 'itemName',
-                     render: (val, record) => (
-                       <Input value={val} onChange={(e) => updateBOM(record.id, 'itemName', e.target.value)} placeholder="Item desc" />
-                     )
-                   },
-                   {
-                     title: 'SKU',
-                     dataIndex: 'sku',
-                     width: 120,
-                     render: (val, record) => (
-                       <Input value={val} onChange={(e) => updateBOM(record.id, 'sku', e.target.value)} placeholder="SKU" />
-                     )
-                   },
-                   {
-                     title: 'Qty',
-                     dataIndex: 'quantity',
-                     width: 80,
-                     render: (val, record) => (
-                       <InputNumber value={val} className="w-full" onChange={(v) => updateBOM(record.id, 'quantity', v)} />
-                     )
-                   },
-                   {
-                     title: '',
-                     key: 'action',
-                     width: 50,
-                     render: (_, record) => (
-                       <Button type="text" danger icon={<Trash2 size={16}/>} onClick={() => removeBOM(record.id)} />
-                     )
-                   }
-                 ]}
-               />
-               <div className="text-xs text-apple-textMuted mt-2 italic flex items-center">
-                 *This BOM will be cross-referenced with Warehouse Stock automatically upon submission.
-               </div>
-            </div>
-          )}
+          {step === 2 && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap justify-between items-center gap-2">
+                <div>
+                  <h2 className="text-[15px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] m-0">Bill of Materials</h2>
+                  <p className="text-[12.5px] text-[#6E6E73] mt-0.5 mb-0">
+                    Select SKUs from warehouse stock. Custom SKUs are flagged to warehouse as unstocked.
+                  </p>
+                </div>
+                <Button variant="secondary" size="compact" icon={<Plus size={14} />} onClick={() => set({ items: [...form.items, newPart()] })}>
+                  Add Item
+                </Button>
+              </div>
 
-          {/* STEP 4: NOTES & PHOTOS */}
-          {currentStep === 3 && (
-            <div className="space-y-6 animate-fadeIn">
-               <h2 className="text-lg font-bold flex items-center mb-4"><Camera className="mr-2 text-purple-500"/> Photos & Notes</h2>
-               
-               <div>
-                 <label className="block text-apple-textMuted font-medium mb-2">Site Photos (Required: Roof, Meter, DB Box)</label>
-                 <Upload action="/api/documents/upload" listType="picture-card" multiple maxCount={20}>
-                    <div>
-                      <UploadIcon size={24} className="mx-auto text-apple-gray mb-2"/>
-                      <div className="text-sm text-apple-textMuted">Upload</div>
+              {!form.items.length && <EmptyState title="No parts added" />}
+              {form.items.map((item: Part) => {
+                const unknown = item.sku.trim() && !data.parts.some((p: any) => p.sku.toLowerCase() === item.sku.trim().toLowerCase());
+                return (
+                  <div key={item.key} className="grid grid-cols-2 md:grid-cols-12 gap-2 items-start border-b border-[rgba(0,0,0,0.07)] pb-3">
+                    <div className="col-span-2 md:col-span-3">
+                      <AutoComplete
+                        className="w-full"
+                        aria-label="SKU"
+                        placeholder="SKU"
+                        status={unknown ? 'warning' : undefined}
+                        value={item.sku}
+                        options={stockOptions}
+                        popupMatchSelectWidth={360}
+                        filterOption={(text, option: any) => option.search.includes(text.trim().toLowerCase())}
+                        onChange={(sku) => setPart(item.key, { sku: sku || '' })}
+                        onSelect={(sku: string) => {
+                          const stock = data.parts.find((p: any) => p.sku === sku);
+                          setPart(item.key, { sku, itemName: stock.name, category: stock.category, unit: stock.unit });
+                        }}
+                      />
+                      {unknown && <div className="text-[11.5px] text-[#B45309] mt-1">Not in warehouse stock list</div>}
                     </div>
-                 </Upload>
-               </div>
-
-               <Divider />
-
-               <div>
-                 <label className="block text-apple-textMuted font-medium mb-1">Special Instructions for Installation Team / Warehouse</label>
-                 <TextArea 
-                   rows={4} 
-                   placeholder="E.g., Require long ladder, narrow staircase..."
-                   value={specialNotes}
-                   onChange={e => setSpecialNotes(e.target.value)}
-                 />
-               </div>
+                    <Input className="col-span-2 md:col-span-4" aria-label="Item name" maxLength={200} placeholder="Item name" value={item.itemName} onChange={(e) => setPart(item.key, { itemName: e.target.value })} />
+                    <Select className="md:col-span-2" aria-label="Category" value={item.category} options={CATEGORIES} onChange={(v) => setPart(item.key, { category: v })} />
+                    <InputNumber className="w-full tabular-nums" aria-label="Quantity" min={0.01} value={item.quantity} onChange={(v) => setPart(item.key, { quantity: v })} />
+                    <Input aria-label="Unit" maxLength={20} placeholder="Unit" value={item.unit} onChange={(e) => setPart(item.key, { unit: e.target.value })} />
+                    <Button variant="ghost" size="icon" aria-label="Remove part" icon={<Trash2 size={15} className="text-[#B91C1C]" />} onClick={() => set({ items: form.items.filter((i: Part) => i.key !== item.key) })} />
+                  </div>
+                );
+              })}
             </div>
           )}
 
-        </Card>
-
-        {/* STEP CONTROLS */}
-        <div className="flex justify-between mt-6">
-          <Button 
-            disabled={currentStep === 0} 
-            onClick={() => setCurrentStep(prev => prev - 1)}
-          >
-            Previous
-          </Button>
-          
-          {currentStep < steps.length - 1 ? (
-            <Button type="primary" onClick={() => setCurrentStep(prev => prev + 1)}>
-              Next Step
-            </Button>
-          ) : (
-            <Button type="primary" className="bg-green-600 hover:bg-green-700" onClick={submitSurvey}>
-              Submit Site Survey
-            </Button>
+          {step === 3 && (
+            <div className="space-y-5">
+              <h2 className="text-[15px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] m-0">Photos & Notes</h2>
+              <div>
+                <div className="text-[12px] font-semibold text-[#6E6E73] mb-2">Site Photos (roof, meter, DB box)</div>
+                <label className="inline-flex items-center gap-2 border border-dashed border-[#0071E3]/50 bg-[#EAF3FF]/40 text-[#0062C4] rounded-[8px] px-4 py-2 text-[13px] font-medium cursor-pointer hover:bg-[#EAF3FF] transition-colors">
+                  <Camera size={16} strokeWidth={1.5} /> Add Photos
+                  <input type="file" className="sr-only" multiple accept="image/jpeg,image/png,image/webp" onChange={addPhotos} />
+                </label>
+                <div className="mt-3 space-y-1.5">
+                  {photos.map((photo, i) => (
+                    <div key={`${photo.name}-${i}`} className="flex items-center justify-between gap-2 text-[13px] bg-[#F9FAFB] px-3 py-1.5 rounded-[8px]">
+                      <span className="truncate">{photo.name}</span>
+                      <Button variant="ghost" size="icon" aria-label={`Remove ${photo.name}`} icon={<Trash2 size={14} className="text-[#B91C1C]" />} onClick={() => setPhotos(photos.filter((_, n) => n !== i))} />
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <Field label="Special Instructions for Installation Team / Warehouse">
+                <Input.TextArea rows={4} maxLength={2000} placeholder="e.g. Needs long ladder, narrow staircase access..." value={form.specialNotes} onChange={(e) => set({ specialNotes: e.target.value })} />
+              </Field>
+            </div>
           )}
         </div>
 
-      </div>
+        <StickyStepFooter
+          onBack={() => setStep(step - 1)}
+          backDisabled={step === 0 || submit.isPending}
+          onNext={step < STEPS.length - 1 ? () => goTo(step + 1) : send}
+          nextLabel={step < STEPS.length - 1 ? 'Continue' : 'Submit Site Survey'}
+          nextLoading={submit.isPending}
+        />
+      </Card>
     </div>
   );
 };

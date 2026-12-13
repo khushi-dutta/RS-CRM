@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { authenticate, authorize } from '../middlewares/auth';
 import { UserRole } from '@slar-crm/shared';
+import { SALES_ROLES } from '../utils/access';
 import {
   createProposal,
   getProposalsByLead,
@@ -13,7 +14,7 @@ import {
 } from '../controllers/proposal.controller';
 
 const router = Router();
-router.use(authenticate);
+router.use(authenticate, authorize(...SALES_ROLES));
 
 // Analytics (Project Head + Admin only)
 router.get('/analytics', authorize(UserRole.ADMIN, UserRole.PROJECT_HEAD), getProposalAnalytics);

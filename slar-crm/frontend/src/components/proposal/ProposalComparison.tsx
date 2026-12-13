@@ -120,9 +120,9 @@ export default function ProposalComparison({ leadId, onAccepted }: Props) {
   return (
     <div className="space-y-4">
       <div className="flex justify-between items-center">
-        <Title level={4} className="!mb-0">
-          📋 Proposal Versions
-          <Tag className="ml-3" color="blue">{proposals.length} versions</Tag>
+        <Title level={4} className="!mb-0 flex items-center gap-2">
+          <span>Proposal Versions</span>
+          <Tag className="ml-1" color="blue">{proposals.length} versions</Tag>
         </Title>
         <div className="flex gap-2 items-center">
           <Select
@@ -156,6 +156,7 @@ export default function ProposalComparison({ leadId, onAccepted }: Props) {
           rowKey="id"
           pagination={false}
           size="small"
+          scroll={{ x: 'max-content' }}
           rowClassName={(r: any) => r.status === 'ACCEPTED' ? 'bg-green-50' : r.status === 'SUPERSEDED' ? 'opacity-50' : ''}
         />
       )}
@@ -192,8 +193,8 @@ export default function ProposalComparison({ leadId, onAccepted }: Props) {
                   <tr key={row.key} className={ri % 2 === 0 ? 'bg-apple-cardLight dark:bg-apple-cardDark' : 'bg-transparent'}>
                     <td className="p-3 font-medium text-apple-textLight dark:text-apple-textDark border-b border-transparent">{row.label}</td>
                     {row.values.map((cell, ci) => (
-                      <td key={ci} className={`p-3 text-center border-b border-transparent ${cell.isBest ? 'bg-green-50 font-bold text-green-700' : ''}`}>
-                        {cell.isBest && <span className="text-xs mr-1">✅</span>}
+                      <td key={ci} className={`p-3 text-center border-b border-transparent ${cell.isBest ? 'bg-[#E8F8EE] font-semibold text-[#157F3D]' : ''}`}>
+                        {cell.isBest && <span className="text-[11px] font-semibold uppercase tracking-wide mr-1.5 px-1.5 py-0.5 rounded bg-[#E8F8EE] text-[#157F3D]">Best</span>}
                         {typeof cell.raw === 'number' && (row.label.includes('₹') || row.unit === '₹' || row.unit === '₹/mo')
                           ? fmt(cell.raw)
                           : cell.formatted}
@@ -206,7 +207,7 @@ export default function ProposalComparison({ leadId, onAccepted }: Props) {
             </table>
           </div>
           <div className="mt-3 flex items-center gap-2 text-xs text-apple-gray">
-            <span className="bg-green-100 text-green-700 px-2 py-0.5 rounded font-medium">✅ Best value</span>
+            <span className="bg-[#E8F8EE] text-[#157F3D] px-2.5 py-0.5 rounded-full font-medium">Best value</span>
             highlighted for each metric
           </div>
         </Card>
@@ -216,8 +217,8 @@ export default function ProposalComparison({ leadId, onAccepted }: Props) {
       <Modal open={sendModalOpen} onCancel={() => setSendModalOpen(false)} title="Send Comparison to Customer" footer={null} width={480}>
         <div className="space-y-4 py-2">
           <Alert message="A comparison table will be sent showing all selected options side-by-side." type="info" showIcon />
-          <div className="bg-green-50 border border-green-200 rounded-xl p-4">
-            <div className="font-semibold text-green-800 mb-2">📱 WhatsApp Message Preview</div>
+          <div className="bg-[#E8F8EE] border border-[#157F3D]/15 rounded-xl p-4">
+            <div className="font-semibold text-[#157F3D] mb-2">WhatsApp Message Preview</div>
             <div className="text-sm text-green-700">
               Hi, here are {compareData?.proposals.length || 0} solar options tailored for you.<br />
               {compareData?.proposals.map((p, i) => (

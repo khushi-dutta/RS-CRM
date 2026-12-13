@@ -1,198 +1,406 @@
-import React, { useState } from 'react';
-import { Card, Table, Tag, Button, Input, Modal, Select, Form, Row, Col, message } from 'antd';
-import { Search, UserPlus, Key, EyeOff, Filter, Edit } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Modal, Select, Form, Input, Row, Col, message, Popconfirm } from 'antd';
+import { UserPlus, Key, EyeOff, Edit, Mail, Phone, MapPin, Shield } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import backendApi from '../../lib/axios';
+import TemporaryPasswordModal, { TemporaryPassword } from '../../components/TemporaryPasswordModal';
+import { Button } from '../../components/ui/Button';
+import { StatusBadge } from '../../components/ui/Badge';
+import { DataTable } from '../../components/ui/DataTable';
+import { SlideOverDrawer } from '../../components/ui/SlideOverDrawer';
+import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
 const { Option } = Select;
 
 const UserManagement: React.FC = () => {
   const [searchText, setSearchText] = useState('');
+  const [statusTab, setStatusTab] = useState('ALL');
+  const [roleFilter, setRoleFilter] = useState<string>('ALL');
   const [createModal, setCreateModal] = useState(false);
   const [deactivateModal, setDeactivateModal] = useState<any>(null);
+  const [selectedUser, setSelectedUser] = useState<any>(null);
   const [form] = Form.useForm();
   const [editForm] = Form.useForm();
   const [editingUser, setEditingUser] = useState<any>(null);
+  const [temporaryPassword, setTemporaryPassword] = useState<TemporaryPassword | null>(null);
+  const [saving, setSaving] = useState(false);
 
-  const { data: users, isLoading, refetch } = useQuery({
+  usePageHeader(
+    {
+      breadcrumbs: ['Admin', 'User Management'],
+      title: 'User Management',
+      primaryAction: (
+        <Button
+          variant="primary"
+          size="compact"
+          icon={<UserPlus size={15} strokeWidth={1.75} />}
+          onClick={() => setCreateModal(true)}
+        >
+          Provision Profile
+        </Button>
+      ),
+    },
+    []
+  );
+
+  const { data: users = [], isLoading, refetch } = useQuery({
     queryKey: ['admin-users'],
     queryFn: async () => {
       const res = await backendApi.get('/admin/users');
-      return res.data.data;
-    }
+      return res.data.data || [];
+    },
   });
+
+  const filteredUsers = useMemo(() => {
+    const q = searchText.trim().toLowerCase();
+    return users.filter((u: any) => {
+      const matchSearch =
+        !q ||
+        u.name?.toLowerCase().includes(q) ||
+        u.email?.toLowerCase().includes(q) ||
+        u.role?.toLowerCase().includes(q);
+      const matchStatus =
+        statusTab === 'ALL' ||
+        (statusTab === 'ACTIVE' && u.isActive) ||
+        (statusTab === 'INACTIVE' && !u.isActive);
+      const matchRole = roleFilter === 'ALL' || u.role === roleFilter;
+      return matchSearch && matchStatus && matchRole;
+    });
+  }, [users, searchText, statusTab, roleFilter]);
 
   const handleCreate = async () => {
     try {
       const values = await form.validateFields();
-      await backendApi.post('/admin/users', values);
-      message.success("User created. A temporary password was emailed securely.");
+      setSaving(true);
+      const { data: res } = await backendApi.post('/admin/users', values);
+      setTemporaryPassword({ name: res.data.name, email: res.data.email, password: res.temporaryPassword });
       setCreateModal(false);
       form.resetFields();
       refetch();
     } catch (error: any) {
-      message.error(error.response?.data?.error || "Failed to create user");
+      if (error.errorFields) return;
+      message.error(error.response?.data?.error || 'Failed to create user');
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleEdit = async () => {
     try {
       const values = await editForm.validateFields();
+      setSaving(true);
       await backendApi.put(`/admin/users/${editingUser.id}`, values);
-      message.success("User updated");
+      message.success('User profile updated');
       setEditingUser(null);
       refetch();
     } catch (error: any) {
-      message.error(error.response?.data?.error || "Failed to update user");
+      if (error.errorFields) return;
+      message.error(error.response?.data?.error || 'Failed to update user');
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleDeactivate = () => {
-    message.success(`User ${deactivateModal.name} deactivated and assignments fundamentally transferred.`);
+    message.success(`User ${deactivateModal.name} deactivated and assignments transferred.`);
     setDeactivateModal(null);
   };
 
-  const resetPassword = (record: any) => {
-    message.success(`Temporary reset key generated and dispatched to ${record.email}`);
+  const resetPassword = async (record: any) => {
+    try {
+      const { data: res } = await backendApi.post(`/admin/users/${record.id}/reset-password`);
+      setTemporaryPassword({ name: record.name, email: record.email, password: res.temporaryPassword });
+    } catch (error: any) {
+      message.error(error.response?.data?.error || 'Failed to reset the password');
+    }
   };
 
   const columns = [
-    { title: 'Name', dataIndex: 'name', key: 'name', render: (t: string) => <strong className="text-apple-textLight dark:text-apple-textDark">{t}</strong> },
-    { title: 'Email Address', dataIndex: 'email', key: 'email', render: (t: string) => <span className="text-apple-textMuted">{t}</span> },
-    { 
-      title: 'Global Role', 
-      dataIndex: 'role', 
-      key: 'role',
-      render: (t: string) => {
-        let color = 'default';
-        if (t === 'SALESPERSON') color = 'blue';
-        if (t === 'INSTALLATION') color = 'orange';
-        if (t === 'DOCUMENTATION') color = 'purple';
-        if (t === 'DEALER_ADMIN' || t === 'ADMIN') color = 'red';
-        return <Tag color={color}>{t.replace('_', ' ')}</Tag>;
-      }
+    {
+      title: 'Name',
+      dataIndex: 'name',
+      key: 'name',
+      render: (t: string, r: any) => (
+        <div>
+          <div className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">{t}</div>
+          <div className="text-[12px] text-[#6E6E73]">{r.email}</div>
+        </div>
+      ),
     },
-    { title: 'Operational Zone', dataIndex: 'zone', key: 'zone' },
-    { 
-      title: 'Status', 
-      dataIndex: 'isActive', 
+    {
+      title: 'Role',
+      dataIndex: 'role',
+      key: 'role',
+      render: (t: string) => <StatusBadge status={t} dot={false} />,
+    },
+    {
+      title: 'Zone',
+      dataIndex: 'zone',
+      key: 'zone',
+      render: (t: string) => <span className="text-[#6E6E73]">{t || '—'}</span>,
+    },
+    {
+      title: 'Status',
+      dataIndex: 'isActive',
       key: 'status',
-      render: (isActive: boolean) => <Badge color={isActive ? 'green' : 'red'} text={isActive ? 'ACTIVE' : 'INACTIVE'} /> 
+      render: (isActive: boolean) => (
+        <StatusBadge status={isActive ? 'ACTIVE' : 'INACTIVE'} label={isActive ? 'Active' : 'Inactive'} />
+      ),
     },
     {
       title: 'Monthly Salary',
       dataIndex: 'monthlySalary',
       key: 'monthlySalary',
-      render: (val: number) => `₹${val?.toLocaleString() || 0}`
+      align: 'right' as const,
+      render: (val: number) => (
+        <span className="tabular-nums font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
+          ₹{(val || 0).toLocaleString('en-IN')}
+        </span>
+      ),
     },
-    { title: 'Last Login', dataIndex: 'lastLogin', key: 'lastLogin' },
+    {
+      title: 'Last Login',
+      dataIndex: 'lastLogin',
+      key: 'lastLogin',
+      render: (t: string) => <span className="text-[#6E6E73] tabular-nums">{t || '—'}</span>,
+    },
     {
       title: 'Actions',
       key: 'actions',
+      align: 'right' as const,
       render: (_: unknown, r: any) => (
-        <div className="flex gap-2">
-          <Button size="small" type="text" className="text-blue-600" onClick={() => {
-            setEditingUser(r);
-            editForm.setFieldsValue(r);
-          }}><Edit size={14} /></Button>
-          <Button size="small" type="text" onClick={() => resetPassword(r)} icon={<Key size={14}/>}></Button>
+        <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Edit user"
+            onClick={() => {
+              setEditingUser(r);
+              editForm.setFieldsValue(r);
+            }}
+            icon={<Edit size={14} strokeWidth={1.5} />}
+          />
+          <Popconfirm
+            title={`Reset password for ${r.name}?`}
+            description="Their existing password will immediately stop working."
+            okText="Reset"
+            onConfirm={() => resetPassword(r)}
+          >
+            <Button variant="ghost" size="icon" aria-label="Reset password" icon={<Key size={14} strokeWidth={1.5} />} />
+          </Popconfirm>
           {r.isActive && (
-             <Button size="small" type="text" danger onClick={() => setDeactivateModal(r)} icon={<EyeOff size={14}/>}></Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Deactivate user"
+              onClick={() => setDeactivateModal(r)}
+              icon={<EyeOff size={14} strokeWidth={1.5} className="text-[#B91C1C]" />}
+            />
           )}
         </div>
-      )
-    }
+      ),
+    },
   ];
 
-  // Helper Custom Badge element equivalent to antd one missing import wrapper
-  const Badge = ({color, text}: {color:string, text:string}) => (
-     <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-${color}-100 text-${color}-800`}>
-        {text}
-     </span>
-  );
+  const activeCount = users.filter((u: any) => u.isActive).length;
+  const inactiveCount = users.length - activeCount;
 
   return (
-    <div className="p-6 bg-transparent min-h-screen">
-       <div className="flex justify-between items-center mb-6">
-        <h1 className="text-2xl font-bold text-apple-textLight dark:text-apple-textDark">User Configuration Console</h1>
-        <Button 
-          type="primary" 
-          icon={<UserPlus size={16} />} 
-          onClick={() => setCreateModal(true)}
-          className="bg-indigo-600 hover:bg-indigo-700 border-none shadow"
-        >
-          Provision New Profile
-        </Button>
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] m-0">
+            User Configuration Console
+          </h1>
+          <p className="text-[13.5px] text-[#6E6E73] mt-0.5 mb-0">
+            Manage employee access roles, operational zones, and credentials
+          </p>
+        </div>
       </div>
 
-      <Card className="shadow-sm rounded-lg" bodyStyle={{ padding: '16px 24px' }}>
-         <div className="flex gap-4 mb-6">
-           <Input 
-             placeholder="Search by name, email, or ID..." 
-             prefix={<Search size={16} className="text-apple-gray"/>} 
-             value={searchText}
-             onChange={e => setSearchText(e.target.value)}
-             style={{ width: 300 }}
-           />
-           <Select defaultValue="ALL" style={{ width: 150 }}>
-             <Option value="ALL"><Filter size={14} className="inline mr-2 text-apple-gray"/> All Roles</Option>
-             <Option value="SALESPERSON">Sales Team</Option>
-             <Option value="INSTALLATION">Installation</Option>
-           </Select>
-         </div>
+      <DataTable
+        columns={columns}
+        dataSource={filteredUsers}
+        loading={isLoading}
+        rowKey="id"
+        onRowClick={(record) => setSelectedUser(record)}
+        emptyTitle="No matching users"
+        emptyDescription="Adjust your search or role filters to view employee profiles."
+        toolbar={{
+          searchValue: searchText,
+          onSearchChange: setSearchText,
+          searchPlaceholder: 'Search name, email, or role...',
+          activeTab: statusTab,
+          onTabChange: setStatusTab,
+          tabs: [
+            { key: 'ALL', label: 'All', count: users.length },
+            { key: 'ACTIVE', label: 'Active', count: activeCount },
+            { key: 'INACTIVE', label: 'Inactive', count: inactiveCount },
+          ],
+          filters: (
+            <Select
+              value={roleFilter}
+              onChange={setRoleFilter}
+              style={{ minWidth: 160 }}
+              options={[
+                { value: 'ALL', label: 'All Roles' },
+                { value: 'ADMIN', label: 'Admin' },
+                { value: 'PROJECT_HEAD', label: 'Project Head' },
+                { value: 'SALESPERSON', label: 'Salesperson' },
+                { value: 'DOCUMENTATION', label: 'Documentation' },
+                { value: 'WAREHOUSE', label: 'Warehouse' },
+                { value: 'INSTALLATION', label: 'Installation' },
+                { value: 'ACCOUNTANT', label: 'Accountant' },
+                { value: 'CALLING_STAFF', label: 'Calling Staff' },
+              ]}
+            />
+          ),
+        }}
+      />
 
-         <Table 
-            columns={columns} 
-            dataSource={users || []} 
-            rowKey="id"
-            loading={isLoading}
-            pagination={{ pageSize: 15 }}
-         />
-      </Card>
+      {/* User Detail Slide-Over Drawer */}
+      <SlideOverDrawer
+        open={!!selectedUser}
+        onClose={() => setSelectedUser(null)}
+        title={selectedUser?.name || ''}
+        subtitle={selectedUser ? <StatusBadge status={selectedUser.isActive ? 'ACTIVE' : 'INACTIVE'} /> : null}
+        headerExtra={
+          selectedUser ? (
+            <Button
+              variant="secondary"
+              size="compact"
+              onClick={() => {
+                setEditingUser(selectedUser);
+                editForm.setFieldsValue(selectedUser);
+                setSelectedUser(null);
+              }}
+            >
+              Edit Profile
+            </Button>
+          ) : null
+        }
+        tabs={
+          selectedUser
+            ? [
+                {
+                  key: 'overview',
+                  label: 'Overview',
+                  content: (
+                    <div className="space-y-4">
+                      <div className="bg-[#F9FAFB] dark:bg-white/5 rounded-[10px] p-4 border border-[rgba(0,0,0,0.07)] dark:border-white/10 space-y-3">
+                        <div className="flex items-center gap-2.5 text-[13.5px]">
+                          <Mail size={15} strokeWidth={1.5} className="text-[#86868B]" />
+                          <span>{selectedUser.email}</span>
+                        </div>
+                        <div className="flex items-center gap-2.5 text-[13.5px] tabular-nums">
+                          <Phone size={15} strokeWidth={1.5} className="text-[#86868B]" />
+                          <span>{selectedUser.phone || 'Not provided'}</span>
+                        </div>
+                        <div className="flex items-center gap-2.5 text-[13.5px]">
+                          <MapPin size={15} strokeWidth={1.5} className="text-[#86868B]" />
+                          <span>Zone: {selectedUser.zone || 'Unassigned'}</span>
+                        </div>
+                        <div className="flex items-center gap-2.5 text-[13.5px]">
+                          <Shield size={15} strokeWidth={1.5} className="text-[#86868B]" />
+                          <span>Role: {selectedUser.role?.replace(/_/g, ' ')}</span>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3 tabular-nums">
+                        <div className="p-3.5 rounded-[10px] border border-[rgba(0,0,0,0.07)] dark:border-white/10">
+                          <div className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#6E6E73]">Monthly Salary</div>
+                          <div className="text-[18px] font-semibold mt-1">₹{(selectedUser.monthlySalary || 0).toLocaleString('en-IN')}</div>
+                        </div>
+                        <div className="p-3.5 rounded-[10px] border border-[rgba(0,0,0,0.07)] dark:border-white/10">
+                          <div className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#6E6E73]">Last Login</div>
+                          <div className="text-[14px] font-medium mt-1.5">{selectedUser.lastLogin || 'Never'}</div>
+                        </div>
+                      </div>
+                    </div>
+                  ),
+                },
+                {
+                  key: 'audit',
+                  label: 'Security',
+                  content: (
+                    <div className="space-y-3">
+                      <p className="text-[13px] text-[#6E6E73]">
+                        Resetting the password generates a one-time temporary credential and revokes the existing password immediately.
+                      </p>
+                      <Button variant="secondary" icon={<Key size={14} />} onClick={() => resetPassword(selectedUser)}>
+                        Generate Temporary Password
+                      </Button>
+                    </div>
+                  ),
+                },
+              ]
+            : undefined
+        }
+      />
 
       {/* CREATE MODAL */}
       <Modal
-        title="Provision New Employee Profile"
+        title="Provision Employee Profile"
         open={createModal}
-        onOk={handleCreate}
         onCancel={() => setCreateModal(false)}
-        width={700}
-        okText="Provision & Dispatch Welcome Key"
-        okButtonProps={{ className: 'bg-indigo-600 border-none' }}
+        footer={null}
+        width={640}
       >
-        <Form form={form} layout="vertical" className="mt-4">
-           <Row gutter={16}>
-              <Col span={12}><Form.Item label="Full Name"><Input placeholder="Legal name..."/></Form.Item></Col>
-              <Col span={12}><Form.Item label="Corporate Email"><Input type="email" placeholder="alias@lohia.com"/></Form.Item></Col>
-           </Row>
-           <Row gutter={16}>
-              <Col span={12}><Form.Item label="Phone Number"><Input placeholder="+91..."/></Form.Item></Col>
-              <Col span={12}>
-                 <Form.Item label="Global Authorization Role">
-                    <Select placeholder="Select generic permissions...">
-                       <Option value="SALESPERSON">Sales Associate</Option>
-                       <Option value="DOCUMENTATION">Documentation Officer</Option>
-                       <Option value="INSTALLATION">Installation Engineer</Option>
-                       <Option value="WAREHOUSE">Warehouse Admin</Option>
-                       <Option value="ACCOUNTANT">Financial Accountant</Option>
-                       <Option value="PROJECT_HEAD">Project Head</Option>
-                       <Option value="ADMIN">Super Administrator</Option>
-                    </Select>
-                 </Form.Item>
-              </Col>
-           </Row>
-            <Row gutter={16}>
-               <Col span={12}>
-                  <Form.Item label="Operational Zone Target" name="zoneId">
-                     <Select placeholder="Assign geographic bounds..."><Option value="N_DEL">North Delhi</Option></Select>
-                  </Form.Item>
-               </Col>
-               <Col span={12}>
-                  <Form.Item label="Monthly Salary (₹)" name="monthlySalary">
-                     <Input type="number" placeholder="0" />
-                  </Form.Item>
-               </Col>
-            </Row>
+        <Form form={form} layout="vertical" validateTrigger={['onBlur', 'onSubmit']} requiredMark={false}>
+          <Row gutter={16}>
+            <Col xs={24} sm={12}>
+              <Form.Item label="Full Name" name="name" rules={[{ required: true, message: 'Full name is required' }]}>
+                <Input placeholder="Legal name" />
+              </Form.Item>
+            </Col>
+            <Col xs={24} sm={12}>
+              <Form.Item label="Corporate Email" name="email" rules={[{ required: true, type: 'email', message: 'Valid email is required' }]}>
+                <Input type="email" placeholder="name@company.com" />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Row gutter={16}>
+            <Col xs={24} sm={12}>
+              <Form.Item label="Phone Number" name="phone">
+                <Input placeholder="+91 ..." className="tabular-nums" />
+              </Form.Item>
+            </Col>
+            <Col xs={24} sm={12}>
+              <Form.Item label="Authorization Role" name="role" rules={[{ required: true, message: 'Select a role' }]}>
+                <Select placeholder="Select role">
+                  <Option value="SALESPERSON">Sales Associate</Option>
+                  <Option value="DOCUMENTATION">Documentation Officer</Option>
+                  <Option value="INSTALLATION">Installation Engineer</Option>
+                  <Option value="WAREHOUSE">Warehouse Admin</Option>
+                  <Option value="ACCOUNTANT">Financial Accountant</Option>
+                  <Option value="PROJECT_HEAD">Project Head</Option>
+                  <Option value="ADMIN">Super Administrator</Option>
+                </Select>
+              </Form.Item>
+            </Col>
+          </Row>
+          <Row gutter={16}>
+            <Col xs={24} sm={12}>
+              <Form.Item label="Operational Zone" name="zoneId">
+                <Select placeholder="Assign zone">
+                  <Option value="N_DEL">North Delhi</Option>
+                </Select>
+              </Form.Item>
+            </Col>
+            <Col xs={24} sm={12}>
+              <Form.Item label="Monthly Salary (₹)" name="monthlySalary">
+                <Input type="number" placeholder="0" className="tabular-nums" />
+              </Form.Item>
+            </Col>
+          </Row>
+          <div className="flex justify-end gap-2 mt-4 pt-4 border-t border-[rgba(0,0,0,0.07)]">
+            <Button variant="secondary" onClick={() => setCreateModal(false)} disabled={saving}>
+              Cancel
+            </Button>
+            <Button variant="primary" loading={saving} onClick={handleCreate}>
+              Create Account
+            </Button>
+          </div>
         </Form>
       </Modal>
 
@@ -200,67 +408,82 @@ const UserManagement: React.FC = () => {
       <Modal
         title="Edit Employee Profile"
         open={!!editingUser}
-        onOk={handleEdit}
         onCancel={() => setEditingUser(null)}
-        width={700}
-        okText="Save Changes"
-        okButtonProps={{ className: 'bg-indigo-600 border-none' }}
+        footer={null}
+        width={640}
       >
-        <Form form={editForm} layout="vertical" className="mt-4">
-           <Row gutter={16}>
-              <Col span={12}><Form.Item label="Full Name" name="name"><Input /></Form.Item></Col>
-              <Col span={12}><Form.Item label="Corporate Email" name="email"><Input type="email" /></Form.Item></Col>
-           </Row>
-           <Row gutter={16}>
-              <Col span={12}><Form.Item label="Phone Number" name="phone"><Input /></Form.Item></Col>
-              <Col span={12}>
-                 <Form.Item label="Global Authorization Role" name="role">
-                    <Select>
-                       <Option value="SALESPERSON">Sales Associate</Option>
-                       <Option value="DOCUMENTATION">Documentation Officer</Option>
-                       <Option value="INSTALLATION">Installation Engineer</Option>
-                       <Option value="WAREHOUSE">Warehouse Admin</Option>
-                       <Option value="ACCOUNTANT">Financial Accountant</Option>
-                       <Option value="PROJECT_HEAD">Project Head</Option>
-                       <Option value="ADMIN">Super Administrator</Option>
-                    </Select>
-                 </Form.Item>
-              </Col>
-           </Row>
-           <Row gutter={16}>
-              <Col span={12}>
-                 <Form.Item label="Monthly Salary (₹)" name="monthlySalary">
-                    <Input type="number" />
-                 </Form.Item>
-              </Col>
-           </Row>
+        <Form form={editForm} layout="vertical" validateTrigger={['onBlur', 'onSubmit']} requiredMark={false}>
+          <Row gutter={16}>
+            <Col xs={24} sm={12}><Form.Item label="Full Name" name="name"><Input /></Form.Item></Col>
+            <Col xs={24} sm={12}><Form.Item label="Corporate Email" name="email"><Input type="email" /></Form.Item></Col>
+          </Row>
+          <Row gutter={16}>
+            <Col xs={24} sm={12}><Form.Item label="Phone Number" name="phone"><Input className="tabular-nums" /></Form.Item></Col>
+            <Col xs={24} sm={12}>
+              <Form.Item label="Authorization Role" name="role">
+                <Select>
+                  <Option value="SALESPERSON">Sales Associate</Option>
+                  <Option value="DOCUMENTATION">Documentation Officer</Option>
+                  <Option value="INSTALLATION">Installation Engineer</Option>
+                  <Option value="WAREHOUSE">Warehouse Admin</Option>
+                  <Option value="ACCOUNTANT">Financial Accountant</Option>
+                  <Option value="PROJECT_HEAD">Project Head</Option>
+                  <Option value="ADMIN">Super Administrator</Option>
+                </Select>
+              </Form.Item>
+            </Col>
+          </Row>
+          <Row gutter={16}>
+            <Col xs={24} sm={12}>
+              <Form.Item label="Monthly Salary (₹)" name="monthlySalary">
+                <Input type="number" className="tabular-nums" />
+              </Form.Item>
+            </Col>
+          </Row>
+          <div className="flex justify-end gap-2 mt-4 pt-4 border-t border-[rgba(0,0,0,0.07)]">
+            <Button variant="secondary" onClick={() => setEditingUser(null)} disabled={saving}>
+              Cancel
+            </Button>
+            <Button variant="primary" loading={saving} onClick={handleEdit}>
+              Save Changes
+            </Button>
+          </div>
         </Form>
       </Modal>
 
       {/* DEACTIVATE & REASSIGN MODAL */}
       <Modal
-         title={<span className="text-red-600 flex items-center"><EyeOff className="mr-2"/> Deactivate Active Agent ({deactivateModal?.name})</span>}
-         open={!!deactivateModal}
-         onOk={handleDeactivate}
-         onCancel={() => setDeactivateModal(null)}
-         okText="Confirm Structural Reassignment"
-         okType="danger"
+        title={`Deactivate Agent — ${deactivateModal?.name || ''}`}
+        open={!!deactivateModal}
+        onCancel={() => setDeactivateModal(null)}
+        footer={null}
+        width={480}
       >
-         <div className="bg-red-50 text-red-700 p-3 rounded text-sm mb-4 border border-red-200 shadow-sm">
-            <strong className="block mb-1">Warning: Operational Task Reassignment Required</strong>
-            Deactivating an active profile requires mapping all their currently uncompleted pipeline tasks to a new delegate automatically to prevent generic bottlenecks.
-         </div>
+        <div className="bg-[#FEECEC] text-[#B91C1C] px-3.5 py-2.5 rounded-[8px] text-[12.5px] mb-4">
+          <strong className="block mb-0.5">Operational Reassignment Required</strong>
+          Deactivating an active profile requires transferring all pending pipeline tasks to a fallback operator.
+        </div>
 
-         <Form layout="vertical">
-            <Form.Item label={`Select new fallback operator for all active ${deactivateModal?.role} tasks:`}>
-               <Select showSearch placeholder="Search fallback employee profile...">
-                  <Option value="EMP-NEW">Rahul S. (Available Load: 8)</Option>
-                  <Option value="EMP-OTH">Suresh K. (Available Load: 15)</Option>
-               </Select>
-            </Form.Item>
-         </Form>
+        <Form layout="vertical" requiredMark={false}>
+          <Form.Item label={`Fallback operator for ${deactivateModal?.role || ''} tasks`}>
+            <Select showSearch placeholder="Search fallback employee...">
+              <Option value="EMP-NEW">Rahul S. (Load: 8)</Option>
+              <Option value="EMP-OTH">Suresh K. (Load: 15)</Option>
+            </Select>
+          </Form.Item>
+        </Form>
+
+        <div className="flex justify-end gap-2 mt-4 pt-4 border-t border-[rgba(0,0,0,0.07)]">
+          <Button variant="secondary" onClick={() => setDeactivateModal(null)}>
+            Cancel
+          </Button>
+          <Button variant="destructive-solid" onClick={handleDeactivate}>
+            Confirm Reassignment
+          </Button>
+        </div>
       </Modal>
 
+      <TemporaryPasswordModal account={temporaryPassword} onClose={() => setTemporaryPassword(null)} />
     </div>
   );
 };

@@ -1,11 +1,16 @@
 import React, { useState, useMemo } from 'react';
-import { Card, Table, Tag, Button, Select, DatePicker, message, Modal, Typography, Space, Collapse } from 'antd';
-import { IndianRupee, MapPin, CheckCircle, XCircle, Trash2, User as UserIcon } from 'lucide-react';
+import { Table, Select, DatePicker, message, Modal, Collapse } from 'antd';
+import { CheckCircle2, XCircle, Trash2, User as UserIcon } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import backendApi from '../../lib/axios';
 import dayjs from 'dayjs';
+import { Card } from '../../components/ui/Card';
+import { Button } from '../../components/ui/Button';
+import { StatusBadge } from '../../components/ui/Badge';
+import { SegmentedTabs } from '../../components/ui/DataTable';
+import { EmptyState } from '../../components/ui/EmptyState';
+import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
-const { Title, Text } = Typography;
 const { Option } = Select;
 const { Panel } = Collapse;
 
@@ -28,7 +33,7 @@ const PetrolClaims: React.FC = () => {
       }
       const res = await backendApi.get('/travel-logs', { params });
       return res.data.data;
-    }
+    },
   });
 
   const { data: globalPetrolRateData } = useQuery({
@@ -37,55 +42,49 @@ const PetrolClaims: React.FC = () => {
       try {
         const res = await backendApi.get('/system-settings/PETROL_RATE_PER_KM');
         return parseFloat(res.data.data?.value || '5');
-      } catch (err) {
+      } catch {
         return 5;
       }
-    }
+    },
   });
 
   const globalPetrolRate = globalPetrolRateData ?? 5;
 
   const updateStatusMutation = useMutation({
-    mutationFn: async ({ id, status }: { id: string, status: string }) => {
-      return await backendApi.patch(`/travel-logs/${id}`, { status });
-    },
+    mutationFn: async ({ id, status }: { id: string; status: string }) =>
+      backendApi.patch(`/travel-logs/${id}`, { status }),
     onSuccess: () => {
-      message.success('Status updated successfully');
-      queryClient.invalidateQueries(['travel-logs'] as any);
-    }
+      message.success('Status updated');
+      queryClient.invalidateQueries({ queryKey: ['travel-logs'] });
+    },
   });
 
   const updateSegmentMutation = useMutation({
-    mutationFn: async ({ id, index, status }: { id: string, index: number, status: string }) => {
-      return await backendApi.patch(`/travel-logs/${id}/segment/${index}`, { status });
-    },
+    mutationFn: async ({ id, index, status }: { id: string; index: number; status: string }) =>
+      backendApi.patch(`/travel-logs/${id}/segment/${index}`, { status }),
     onSuccess: () => {
       message.success('Segment status updated');
-      queryClient.invalidateQueries(['travel-logs'] as any);
-    }
+      queryClient.invalidateQueries({ queryKey: ['travel-logs'] });
+    },
   });
 
   const bulkApproveMutation = useMutation({
-    mutationFn: async (logIds: string[]) => {
-      return await backendApi.post(`/travel-logs/bulk-approve`, { logIds, status: 'APPROVED' });
-    },
+    mutationFn: async (logIds: string[]) =>
+      backendApi.post('/travel-logs/bulk-approve', { logIds, status: 'APPROVED' }),
     onSuccess: () => {
-      message.success('Bulk approval successful');
-      queryClient.invalidateQueries(['travel-logs'] as any);
-    }
+      message.success('Bulk approval completed');
+      queryClient.invalidateQueries({ queryKey: ['travel-logs'] });
+    },
   });
 
   const deleteMutation = useMutation({
-    mutationFn: async (id: string) => {
-      return await backendApi.delete(`/travel-logs/${id}`);
-    },
+    mutationFn: async (id: string) => backendApi.delete(`/travel-logs/${id}`),
     onSuccess: () => {
       message.success('Travel log deleted');
-      queryClient.invalidateQueries(['travel-logs'] as any);
-    }
+      queryClient.invalidateQueries({ queryKey: ['travel-logs'] });
+    },
   });
 
-  // Unique users for the filter dropdown
   const uniqueUsers = useMemo(() => {
     if (!claimsData) return [];
     const usersMap = new Map();
@@ -97,32 +96,26 @@ const PetrolClaims: React.FC = () => {
     return Array.from(usersMap.values());
   }, [claimsData]);
 
-  // Group claims by User
   const groupedClaims = useMemo(() => {
     if (!claimsData) return {};
-    
+
     let filteredData = claimsData;
     if (userFilter !== 'ALL') {
       filteredData = claimsData.filter((c: any) => c.userId === userFilter);
     }
 
-    const groups: Record<string, { user: any, totalPendingAmount: number, claims: any[] }> = {};
-    
+    const groups: Record<string, { user: any; totalPendingAmount: number; claims: any[] }> = {};
+
     filteredData.forEach((claim: any) => {
       if (!claim.user) return;
       const uid = claim.user.id;
       if (!groups[uid]) {
-        groups[uid] = {
-          user: claim.user,
-          totalPendingAmount: 0,
-          claims: []
-        };
+        groups[uid] = { user: claim.user, totalPendingAmount: 0, claims: [] };
       }
       groups[uid].claims.push(claim);
-      
+
       let pendingAmountForLog = 0;
       let hasPending = false;
-      
       claim.routeDetails?.forEach((stop: any, idx: number) => {
         if (idx === 0) return;
         const segmentStatus = stop.status || 'PENDING';
@@ -142,7 +135,7 @@ const PetrolClaims: React.FC = () => {
 
   const handleGlobalBulkApprove = () => {
     if (!claimsData || claimsData.length === 0) return;
-    
+
     let pendingClaims = claimsData.filter((c: any) => c.status === 'PENDING');
     if (userFilter !== 'ALL') {
       pendingClaims = pendingClaims.filter((c: any) => c.userId === userFilter);
@@ -153,7 +146,6 @@ const PetrolClaims: React.FC = () => {
       return;
     }
 
-    // Get unique names of users being approved
     const affectedUserNames = Array.from(new Set(pendingClaims.map((c: any) => c.user?.name))).filter(Boolean);
     const pendingIds = pendingClaims.map((c: any) => c.id);
 
@@ -161,34 +153,53 @@ const PetrolClaims: React.FC = () => {
       title: 'Approve All Pending Claims?',
       content: (
         <div>
-          <p>Are you sure you want to approve <strong>{pendingIds.length}</strong> claims?</p>
-          <p className="mt-2 text-sm text-gray-500">This will approve payments for:</p>
-          <ul className="list-disc pl-5 mt-1 text-sm font-medium">
+          <p>Approve <strong>{pendingIds.length}</strong> pending travel claims?</p>
+          <ul className="list-disc pl-5 mt-1 text-[13px] text-[#6E6E73]">
             {affectedUserNames.map((name: any, idx) => (
               <li key={idx}>{name}</li>
             ))}
           </ul>
         </div>
       ),
-      okText: 'Yes, Approve All',
-      onOk: () => bulkApproveMutation.mutate(pendingIds)
+      okText: 'Approve All',
+      onOk: () => bulkApproveMutation.mutate(pendingIds),
     });
   };
 
-  const handleUserBulkApprove = (e: React.MouseEvent, userId: string, userName: string, pendingAmount: number, pendingIds: string[]) => {
-    e.stopPropagation(); // Prevent collapse toggle
+  usePageHeader(
+    {
+      breadcrumbs: ['Finance', 'Petrol Claims'],
+      title: 'Petrol Claims',
+      primaryAction: (
+        <Button
+          variant="primary"
+          size="compact"
+          disabled={(statusFilter !== 'PENDING' && statusFilter !== 'ALL') || isLoading}
+          onClick={handleGlobalBulkApprove}
+        >
+          Approve Displayed Pending
+        </Button>
+      ),
+    },
+    [statusFilter, isLoading, claimsData, userFilter]
+  );
+
+  const handleUserBulkApprove = (e: React.MouseEvent, userName: string, pendingAmount: number, pendingIds: string[]) => {
+    e.stopPropagation();
     if (pendingIds.length === 0) return;
 
     Modal.confirm({
       title: `Approve Claims for ${userName}?`,
       content: (
         <div>
-          <p>Are you sure you want to approve <strong>{pendingIds.length}</strong> pending claims for <strong>{userName}</strong>?</p>
-          <p className="mt-2">Total Amount to Approve: <strong className="text-green-600">₹{pendingAmount.toFixed(2)}</strong></p>
+          <p>Approve <strong>{pendingIds.length}</strong> pending claims for <strong>{userName}</strong>?</p>
+          <p className="mt-2 tabular-nums">
+            Total payout: <strong className="text-[#157F3D]">₹{pendingAmount.toFixed(2)}</strong>
+          </p>
         </div>
       ),
-      okText: 'Yes, Approve',
-      onOk: () => bulkApproveMutation.mutate(pendingIds)
+      okText: 'Approve',
+      onOk: () => bulkApproveMutation.mutate(pendingIds),
     });
   };
 
@@ -197,104 +208,105 @@ const PetrolClaims: React.FC = () => {
       title: 'Date',
       dataIndex: 'date',
       key: 'date',
-      render: (date: string) => dayjs(date).format('DD MMM YYYY')
+      render: (date: string) => <span className="tabular-nums">{dayjs(date).format('DD MMM YYYY')}</span>,
     },
     {
       title: 'Distance',
       dataIndex: 'totalDistanceKm',
       key: 'distance',
-      render: (km: number) => `${km.toFixed(2)} km`
+      render: (km: number) => <span className="tabular-nums font-medium">{km.toFixed(2)} km</span>,
     },
     {
-      title: 'Amount (₹)',
+      title: 'Amount',
       dataIndex: 'petrolAmount',
       key: 'amount',
       render: (amount: number, record: any) => {
-        const calculatedAmount = record.status === 'PENDING' ? (record.totalDistanceKm * globalPetrolRate) : amount;
-        return <Text strong>₹{calculatedAmount.toFixed(2)}</Text>;
-      }
+        const calculatedAmount = record.status === 'PENDING' ? record.totalDistanceKm * globalPetrolRate : amount;
+        return <span className="font-semibold tabular-nums">₹{calculatedAmount.toFixed(2)}</span>;
+      },
     },
     {
       title: 'Status',
       dataIndex: 'status',
       key: 'status',
-      render: (status: string) => {
-        const colors: any = { PENDING: 'warning', APPROVED: 'success', REJECTED: 'error' };
-        return <Tag color={colors[status] || 'default'}>{status}</Tag>;
-      }
+      render: (status: string) => <StatusBadge status={status} />,
     },
     {
       title: 'Actions',
       key: 'actions',
+      align: 'right' as const,
       render: (_: any, record: any) => (
-        <Space>
+        <div className="flex items-center justify-end gap-1">
           {record.status === 'PENDING' && (
             <>
-              <Button size="small" type="primary" className="bg-green-600" onClick={() => updateStatusMutation.mutate({ id: record.id, status: 'APPROVED' })} icon={<CheckCircle size={14} />} />
-              <Button size="small" danger onClick={() => updateStatusMutation.mutate({ id: record.id, status: 'REJECTED' })} icon={<XCircle size={14} />} />
+              <Button
+                variant="secondary"
+                size="compact"
+                icon={<CheckCircle2 size={13} className="text-[#157F3D]" />}
+                onClick={() => updateStatusMutation.mutate({ id: record.id, status: 'APPROVED' })}
+              >
+                Approve
+              </Button>
+              <Button
+                variant="destructive"
+                size="compact"
+                icon={<XCircle size={13} />}
+                onClick={() => updateStatusMutation.mutate({ id: record.id, status: 'REJECTED' })}
+              >
+                Reject
+              </Button>
             </>
           )}
-          <Button size="small" type="text" danger onClick={() => {
-            Modal.confirm({ title: 'Delete log?', onOk: () => deleteMutation.mutate(record.id) });
-          }} icon={<Trash2 size={14} />} />
-        </Space>
-      )
-    }
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Delete log"
+            onClick={() => Modal.confirm({ title: 'Delete log?', onOk: () => deleteMutation.mutate(record.id) })}
+            icon={<Trash2 size={14} className="text-[#B91C1C]" />}
+          />
+        </div>
+      ),
+    },
   ];
 
   return (
-    <div className="p-6 bg-transparent min-h-screen">
-      <div className="flex justify-between items-center mb-6">
-        <div>
-          <h1 className="text-2xl font-bold text-apple-textLight dark:text-apple-textDark flex items-center">
-            <IndianRupee className="mr-2 text-apple-textMuted" /> 
-            Petrol & Travel Claims
-          </h1>
-          <p className="text-apple-textMuted mt-1">Review and approve daily travel expenses grouped by team member.</p>
-        </div>
-        <Button 
-          type="primary" 
-          className="bg-apple-blue hover:bg-blue-600" 
-          onClick={handleGlobalBulkApprove}
-          disabled={(statusFilter !== 'PENDING' && statusFilter !== 'ALL') || isLoading}
-        >
-          Approve All Displayed Pending
-        </Button>
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] m-0">
+          Petrol & Travel Claims
+        </h1>
+        <p className="text-[13.5px] text-[#6E6E73] mt-0.5 mb-0">
+          Verify field visit route segments and approve reimbursement claims (₹{globalPetrolRate}/km)
+        </p>
       </div>
 
-      <Card className="shadow-sm rounded-lg mb-6 glass-panel" bodyStyle={{ padding: '24px' }}>
-        <div className="flex flex-wrap gap-4">
-          <div>
-            <Text className="block mb-1 text-xs text-gray-500">Month</Text>
-            <DatePicker 
-              picker="month" 
-              value={selectedMonth} 
-              onChange={setSelectedMonth} 
+      <Card>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <SegmentedTabs
+            value={statusFilter}
+            onChange={setStatusFilter}
+            options={[
+              { key: 'PENDING', label: 'Pending' },
+              { key: 'APPROVED', label: 'Approved' },
+              { key: 'REJECTED', label: 'Rejected' },
+              { key: 'ALL', label: 'All' },
+            ]}
+          />
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <DatePicker
+              picker="month"
+              value={selectedMonth}
+              onChange={setSelectedMonth}
               allowClear={false}
               className="w-40"
             />
-          </div>
-          <div>
-            <Text className="block mb-1 text-xs text-gray-500">Status</Text>
-            <Select value={statusFilter} onChange={setStatusFilter} className="w-40">
-              <Option value="ALL">All Statuses</Option>
-              <Option value="PENDING">Pending Only</Option>
-              <Option value="APPROVED">Approved Only</Option>
-              <Option value="REJECTED">Rejected Only</Option>
-            </Select>
-          </div>
-          <div>
-            <Text className="block mb-1 text-xs text-gray-500">Team Member</Text>
-            <Select 
-              showSearch
-              value={userFilter} 
-              onChange={setUserFilter} 
-              className="w-64"
-              optionFilterProp="children"
-            >
+            <Select showSearch value={userFilter} onChange={setUserFilter} className="w-56" optionFilterProp="children">
               <Option value="ALL">All Team Members</Option>
               {uniqueUsers.map((u: any) => (
-                <Option key={u.id} value={u.id}>{u.name}</Option>
+                <Option key={u.id} value={u.id}>
+                  {u.name}
+                </Option>
               ))}
             </Select>
           </div>
@@ -302,44 +314,48 @@ const PetrolClaims: React.FC = () => {
       </Card>
 
       {isLoading ? (
-        <div className="flex justify-center p-12">
-          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
+        <div className="space-y-3">
+          <div className="h-20 rounded-[12px] skeleton-shimmer" />
+          <div className="h-20 rounded-[12px] skeleton-shimmer" />
         </div>
       ) : Object.keys(groupedClaims).length === 0 ? (
-        <Card className="text-center py-12 text-gray-500 glass-panel">
-          No travel logs found for the selected filters.
+        <Card>
+          <EmptyState title="No travel logs found" description="No petrol claims match the selected month and status." />
         </Card>
       ) : (
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-3">
           {Object.entries(groupedClaims).map(([userId, group]) => {
-            const pendingIds = group.claims.filter(c => c.status === 'PENDING').map(c => c.id);
-            
+            const pendingIds = group.claims.filter((c) => c.status === 'PENDING').map((c) => c.id);
+
             const header = (
-              <div className="flex justify-between items-center w-full pr-4">
+              <div className="flex flex-wrap justify-between items-center gap-3 w-full pr-2">
                 <div className="flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center text-blue-600">
-                    <UserIcon size={16} />
+                  <div className="w-8 h-8 rounded-full bg-[#EAF3FF] flex items-center justify-center text-[#0071E3]">
+                    <UserIcon size={15} strokeWidth={1.5} />
                   </div>
                   <div>
-                    <Text strong className="text-base block leading-tight">{group.user.name}</Text>
-                    <Text type="secondary" className="text-xs uppercase">{group.user?.role?.replace('_', ' ') || 'EMPLOYEE'}</Text>
+                    <div className="text-[14px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] leading-tight">
+                      {group.user.name}
+                    </div>
+                    <div className="text-[11px] uppercase tracking-[0.04em] text-[#6E6E73]">
+                      {group.user?.role?.replace(/_/g, ' ') || 'EMPLOYEE'}
+                    </div>
                   </div>
                 </div>
-                <div className="flex items-center gap-6">
-                  <div className="text-right">
-                    <Text className="text-xs text-gray-500 block leading-tight">Total Pending Amount</Text>
-                    <Text strong className={group.totalPendingAmount > 0 ? "text-orange-500" : "text-gray-400"}>
+                <div className="flex items-center gap-4">
+                  <div className="text-right tabular-nums">
+                    <div className="text-[11px] uppercase tracking-[0.04em] text-[#6E6E73]">Pending</div>
+                    <div className={`text-[14px] font-semibold ${group.totalPendingAmount > 0 ? 'text-[#B45309]' : 'text-[#86868B]'}`}>
                       ₹{group.totalPendingAmount.toFixed(2)}
-                    </Text>
+                    </div>
                   </div>
                   {group.totalPendingAmount > 0 && (
-                    <Button 
-                      type="primary" 
-                      className="bg-green-600 hover:bg-green-700" 
-                      size="small"
-                      onClick={(e) => handleUserBulkApprove(e, userId, group.user.name, group.totalPendingAmount, pendingIds)}
+                    <Button
+                      variant="primary"
+                      size="compact"
+                      onClick={(e) => handleUserBulkApprove(e, group.user.name, group.totalPendingAmount, pendingIds)}
                     >
-                      Approve All for {group.user.name.split(' ')[0]}
+                      Approve All
                     </Button>
                   )}
                 </div>
@@ -347,7 +363,10 @@ const PetrolClaims: React.FC = () => {
             );
 
             return (
-              <Collapse key={userId} className="bg-white dark:bg-black/20 shadow-sm border-gray-200 dark:border-gray-800 rounded-lg overflow-hidden">
+              <Collapse
+                key={userId}
+                className="bg-white dark:bg-[#1C1C1E] shadow-card border-0 rounded-[12px] overflow-hidden"
+              >
                 <Panel header={header} key="1" className="border-b-0">
                   <Table
                     columns={columns}
@@ -355,54 +374,64 @@ const PetrolClaims: React.FC = () => {
                     rowKey="id"
                     pagination={false}
                     size="small"
+                    scroll={{ x: 'max-content' }}
                     expandable={{
                       expandedRowRender: (record: any) => (
-                        <div className="bg-gray-50 dark:bg-black/40 p-4 rounded-lg border border-gray-100 dark:border-gray-800 ml-8">
-                          <Text strong className="block mb-2">Route Segments:</Text>
-                          <div className="flex flex-col gap-2 mt-2">
-                            {record.routeDetails?.map((stop: any, idx: number) => {
-                              if (idx === 0) return null;
-                              const prevStop = record.routeDetails[idx - 1];
-                              return (
-                                <div key={idx} className={`flex items-center gap-3 p-3 bg-white dark:bg-black/20 rounded-lg border border-gray-100 dark:border-gray-800 shadow-sm ${stop.status === 'REJECTED' ? 'opacity-60' : ''}`}>
-                                  <div className="flex flex-col items-center justify-center">
-                                    <div className="w-2 h-2 rounded-full bg-blue-500"></div>
-                                    <div className="w-0.5 h-6 bg-gray-300 dark:bg-gray-700 my-1"></div>
-                                    <div className="w-2 h-2 rounded-full bg-green-500"></div>
+                        <div className="bg-[#F9FAFB] dark:bg-white/5 p-4 rounded-[10px] border border-[rgba(0,0,0,0.07)] ml-4 space-y-2">
+                          <div className="text-[11.5px] font-semibold uppercase tracking-[0.04em] text-[#6E6E73]">
+                            Route Segments
+                          </div>
+                          {record.routeDetails?.map((stop: any, idx: number) => {
+                            if (idx === 0) return null;
+                            const prevStop = record.routeDetails[idx - 1];
+                            return (
+                              <div
+                                key={idx}
+                                className={`flex flex-wrap items-center justify-between gap-3 p-3 bg-white dark:bg-[#1C1C1E] rounded-[8px] border border-[rgba(0,0,0,0.07)] ${
+                                  stop.status === 'REJECTED' ? 'opacity-50' : ''
+                                }`}
+                              >
+                                <div className={`text-[13px] ${stop.status === 'REJECTED' ? 'line-through' : ''}`}>
+                                  <div className="text-[#6E6E73]">
+                                    From: <span className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">{prevStop.name || `Lat: ${prevStop.lat.toFixed(4)}`}</span>
                                   </div>
-                                  <div className={`flex-1 text-sm ${stop.status === 'REJECTED' ? 'line-through' : ''}`}>
-                                    <div className="text-gray-500 dark:text-gray-400 mb-1">
-                                      From: <Text strong className="text-gray-700 dark:text-gray-200">{prevStop.name || `Lat: ${prevStop.lat.toFixed(4)}`}</Text>
-                                    </div>
-                                    <div className="text-gray-500 dark:text-gray-400">
-                                      To: <Text strong className="text-gray-700 dark:text-gray-200">{stop.name || `Lat: ${stop.lat.toFixed(4)}`}</Text>
-                                    </div>
-                                  </div>
-                                  <div className="text-right flex items-center gap-3">
-                                    {stop.status === 'APPROVED' && <Tag color="success">APPROVED</Tag>}
-                                    {stop.status === 'REJECTED' && <Tag color="error">REJECTED</Tag>}
-                                    {(!stop.status || stop.status === 'PENDING') && record.status === 'PENDING' && (
-                                      <Space>
-                                        <Button size="small" type="primary" className="bg-green-600" onClick={() => updateSegmentMutation.mutate({ id: record.id, index: idx, status: 'APPROVED' })} icon={<CheckCircle size={14} />} />
-                                        <Button size="small" danger onClick={() => updateSegmentMutation.mutate({ id: record.id, index: idx, status: 'REJECTED' })} icon={<XCircle size={14} />} />
-                                      </Space>
-                                    )}
-                                    <div className="bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 px-3 py-1 rounded-full text-xs font-semibold inline-block">
-                                      {stop.distanceFromPrev?.toFixed(2)} km
-                                    </div>
+                                  <div className="text-[#6E6E73]">
+                                    To: <span className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">{stop.name || `Lat: ${stop.lat.toFixed(4)}`}</span>
                                   </div>
                                 </div>
-                              );
-                            })}
-                          </div>
+                                <div className="flex items-center gap-2.5">
+                                  {stop.status === 'APPROVED' && <StatusBadge status="APPROVED" />}
+                                  {stop.status === 'REJECTED' && <StatusBadge status="REJECTED" />}
+                                  {(!stop.status || stop.status === 'PENDING') && record.status === 'PENDING' && (
+                                    <div className="flex gap-1">
+                                      <Button
+                                        variant="secondary"
+                                        size="icon"
+                                        onClick={() => updateSegmentMutation.mutate({ id: record.id, index: idx, status: 'APPROVED' })}
+                                        icon={<CheckCircle2 size={14} className="text-[#157F3D]" />}
+                                      />
+                                      <Button
+                                        variant="destructive"
+                                        size="icon"
+                                        onClick={() => updateSegmentMutation.mutate({ id: record.id, index: idx, status: 'REJECTED' })}
+                                        icon={<XCircle size={14} />}
+                                      />
+                                    </div>
+                                  )}
+                                  <span className="px-2.5 py-0.5 rounded-full bg-[#EAF3FF] text-[#0062C4] text-[12px] font-medium tabular-nums">
+                                    {stop.distanceFromPrev?.toFixed(2)} km
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })}
                           {record.notes && (
-                            <div className="mt-3 bg-white dark:bg-black p-2 rounded border border-gray-100 dark:border-gray-800 inline-block">
-                              <Text type="secondary" className="text-xs block mb-1">Notes:</Text>
-                              <p className="m-0 text-sm font-medium text-gray-700 dark:text-gray-200">{record.notes}</p>
+                            <div className="pt-1 text-[12.5px] text-[#6E6E73]">
+                              <strong className="text-[#1D1D1F]">Notes:</strong> {record.notes}
                             </div>
                           )}
                         </div>
-                      )
+                      ),
                     }}
                   />
                 </Panel>
