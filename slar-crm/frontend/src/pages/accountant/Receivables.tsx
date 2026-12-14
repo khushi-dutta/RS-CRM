@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Modal, Form, Select, InputNumber, Input, DatePicker, message, Row, Col } from 'antd';
+import { Modal, Form, Select, InputNumber, Input, DatePicker, message, Row, Col, Tooltip } from 'antd';
 import { MessageCircle, Mail, CheckCircle2 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import dayjs from 'dayjs';
@@ -23,8 +23,13 @@ interface ReceivableRow {
   amount: number;
   dueDate: string | null;
   daysOverdue: number;
+  isDraft: boolean;
   bucket: 'OVERDUE' | 'DUE_THIS_WEEK' | 'DUE_THIS_MONTH' | 'FUTURE';
 }
+
+/** Each tab counts and lists the same rows. */
+const inTab = (row: ReceivableRow, tab: string) =>
+  tab === 'ALL' || row.bucket === tab || (tab === 'DUE_THIS_MONTH' && row.bucket === 'FUTURE');
 
 const Receivables: React.FC = () => {
   const queryClient = useQueryClient();
@@ -54,6 +59,7 @@ const Receivables: React.FC = () => {
         amount: inv.dueAmount ?? inv.totalAmount ?? 0,
         dueDate: inv.dueDate || null,
         daysOverdue: inv.dueDate ? Math.max(0, now.diff(dayjs(inv.dueDate), 'day')) : 0,
+        isDraft: inv.status === 'DRAFT',
         bucket,
       }));
     return [
@@ -87,29 +93,26 @@ const Receivables: React.FC = () => {
     onError: (err) => message.error(errorText(err, 'Failed to record payment.')),
   });
 
-  const bulkSendReminders = () => {
-    if (selectedRowKeys.length === 0) return message.warning('Select customers first');
-    message.success(`Reminders dispatched to ${selectedRowKeys.length} customers.`);
-    setSelectedRowKeys([]);
-  };
-
   usePageHeader(
     {
       breadcrumbs: ['Finance', 'Receivables'],
       title: 'Accounts Receivable',
       primaryAction: (
-        <Button
-          variant="primary"
-          size="compact"
-          disabled={selectedRowKeys.length === 0}
-          icon={<Mail size={14} strokeWidth={1.75} />}
-          onClick={bulkSendReminders}
-        >
-          Send Reminders
-        </Button>
+        <Tooltip title="Automated email & WhatsApp reminders are coming soon">
+          <span>
+            <Button
+              variant="primary"
+              size="compact"
+              disabled
+              icon={<Mail size={14} strokeWidth={1.75} />}
+            >
+              Reminders (Coming soon)
+            </Button>
+          </span>
+        </Tooltip>
       ),
     },
-    [selectedRowKeys]
+    []
   );
 
   const handleRecordPayment = (record: ReceivableRow) => {
@@ -131,7 +134,7 @@ const Receivables: React.FC = () => {
     const q = searchText.trim().toLowerCase();
     return rows.filter(
       (m) =>
-        (activeTab === 'ALL' || m.bucket === activeTab) &&
+        inTab(m, activeTab) &&
         (!q ||
           m.customerName.toLowerCase().includes(q) ||
           m.invoiceNumber.toLowerCase().includes(q) ||
@@ -152,10 +155,13 @@ const Receivables: React.FC = () => {
       title: 'Invoice No.',
       dataIndex: 'invoiceNumber',
       key: 'invoiceNumber',
-      render: (t: string) => (
-        <span className="font-mono text-[12.5px] font-medium text-[#1D1D1F] dark:text-[#F5F5F7] tabular-nums">
-          {t}
-        </span>
+      render: (t: string, r: ReceivableRow) => (
+        <div>
+          <span className="font-mono text-[12.5px] font-medium text-[#1D1D1F] dark:text-[#F5F5F7] tabular-nums">
+            {t}
+          </span>
+          {r.isDraft && <div className="text-[11.5px] text-[#B45309]">Not marked as sent yet</div>}
+        </div>
       ),
     },
     {
@@ -198,13 +204,17 @@ const Receivables: React.FC = () => {
           <Button variant="primary" size="compact" onClick={() => handleRecordPayment(r)}>
             Record Payment
           </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Send reminder"
-            icon={<MessageCircle size={14} strokeWidth={1.5} />}
-            onClick={() => message.success(`Reminder sent to ${r.customerName}`)}
-          />
+          <Tooltip title="WhatsApp/Email reminders coming soon">
+            <span>
+              <Button
+                variant="ghost"
+                size="icon"
+                disabled
+                aria-label="Reminders coming soon"
+                icon={<MessageCircle size={14} strokeWidth={1.5} />}
+              />
+            </span>
+          </Tooltip>
         </div>
       ),
     },
@@ -240,16 +250,20 @@ const Receivables: React.FC = () => {
           activeTab,
           onTabChange: setActiveTab,
           tabs: [
-            { key: 'ALL', label: 'All', count: rows.length },
-            { key: 'OVERDUE', label: 'Overdue', count: rows.filter((m) => m.bucket === 'OVERDUE').length },
-            { key: 'DUE_THIS_WEEK', label: 'Due This Week', count: rows.filter((m) => m.bucket === 'DUE_THIS_WEEK').length },
-            { key: 'DUE_THIS_MONTH', label: 'Due Later', count: rows.filter((m) => m.bucket === 'DUE_THIS_MONTH' || m.bucket === 'FUTURE').length },
-          ],
+            { key: 'ALL', label: 'All' },
+            { key: 'OVERDUE', label: 'Overdue' },
+            { key: 'DUE_THIS_WEEK', label: 'Due This Week' },
+            { key: 'DUE_THIS_MONTH', label: 'Due Later' },
+          ].map((tab) => ({ ...tab, count: rows.filter((row) => inTab(row, tab.key)).length })),
           selectedCount: selectedRowKeys.length,
           bulkActions: (
-            <Button variant="ghost" size="compact" icon={<Mail size={13} />} onClick={bulkSendReminders}>
-              Send Reminders
-            </Button>
+            <Tooltip title="Automated reminders coming soon">
+              <span>
+                <Button variant="ghost" size="compact" disabled icon={<Mail size={13} />}>
+                  Reminders (Coming soon)
+                </Button>
+              </span>
+            </Tooltip>
           ),
         }}
       />

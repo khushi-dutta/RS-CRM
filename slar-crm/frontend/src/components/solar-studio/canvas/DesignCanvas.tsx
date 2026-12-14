@@ -667,13 +667,13 @@ export default function DesignCanvas() {
                   hitStrokeWidth={10}
                   onClick={() => {
                     store.setActiveTool('select');
-                    store.setSelectedIds([roof.id]);
-                    store.setSelectedType('roof');
+                    store.setSelectedIds?.([roof.id]);
+                    store.setSelectedType?.('roof');
                   }}
                   onTap={() => {
                     store.setActiveTool('select');
-                    store.setSelectedIds([roof.id]);
-                    store.setSelectedType('roof');
+                    store.setSelectedIds?.([roof.id]);
+                    store.setSelectedType?.('roof');
                   }}
                 />
                 {/* Setback lines */}

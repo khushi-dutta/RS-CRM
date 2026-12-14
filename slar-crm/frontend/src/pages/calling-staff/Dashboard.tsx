@@ -3,9 +3,11 @@ import { Progress } from 'antd';
 import { Phone, ArrowRight, Megaphone, Clock, Users, CheckCircle2 } from 'lucide-react';
 import dayjs from 'dayjs';
 import { useNavigate } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCampaigns, useRawLeads } from '../../api/queries';
+import { api } from '../../lib/api';
+import { errorText } from '../../lib/documents';
 import { FunnelChart, Funnel, Tooltip, ResponsiveContainer, LabelList, Cell } from 'recharts';
-import { io } from 'socket.io-client';
 import { message } from 'antd';
 import { Card, KpiCard, KpiStrip } from '../../components/ui/Card';
 import { DataTable } from '../../components/ui/DataTable';
@@ -18,7 +20,7 @@ const COLORS = ['#0071E3', '#388DF2', '#68A9F5', '#22C55E'];
 
 const Dashboard: React.FC = () => {
   const navigate = useNavigate();
-  const [liveCampaigns, setLiveCampaigns] = useState<any[]>([]);
+  const queryClient = useQueryClient();
 
   usePageHeader({
     breadcrumbs: ['Calling', 'Overview'],
@@ -30,32 +32,9 @@ const Dashboard: React.FC = () => {
     ),
   });
 
-  useEffect(() => {
-    const socket = io('http://localhost:3000', { autoConnect: false });
-    socket.on('CAMPAIGN_PROGRESS', (data: any) => {
-      setLiveCampaigns((prev) => {
-        const idx = prev.findIndex((c) => c.id === data.campaignId);
-        if (idx >= 0) {
-          const updated = [...prev];
-          updated[idx] = { ...updated[idx], sent: data.sent, delivered: data.delivered };
-          return updated;
-        }
-        return prev;
-      });
-    });
-    return () => {
-      socket.off('CAMPAIGN_PROGRESS');
-    };
-  }, []);
-
   const { data: campaignData, isLoading: campaignsLoading } = useCampaigns({ limit: 5 });
   const { data: activeCampaigns } = useCampaigns({ status: 'RUNNING', limit: 1 });
-
-  useEffect(() => {
-    if (campaignData?.campaigns) {
-      setLiveCampaigns(campaignData.campaigns);
-    }
-  }, [campaignData]);
+  const liveCampaigns = campaignData?.campaigns || [];
 
   const todayStart = dayjs().startOf('day').toISOString();
   const todayEnd = dayjs().endOf('day').toISOString();
@@ -66,18 +45,37 @@ const Dashboard: React.FC = () => {
     limit: 50,
   });
 
-  const { data: totalLeadsData } = useRawLeads({ limit: 1 });
-  const { data: convertedLeadsData } = useRawLeads({ status: 'CONVERTED', limit: 1 });
+  const { data: funnelStats, isLoading: funnelLoading } = useQuery({
+    queryKey: ['calling-dashboard-stats'],
+    queryFn: async () => (await api.get('/raw-leads/dashboard-stats')).data?.data,
+    refetchInterval: 30000,
+  });
 
-  const totalLeads = totalLeadsData?.total || 0;
-  const convertedLeads = convertedLeadsData?.total || 0;
+  const totalLeads = funnelStats?.total || 0;
+  const convertedLeads = funnelStats?.converted || 0;
 
   const funnelData = [
-    { value: totalLeads || 100, name: 'Total Contacted' },
-    { value: Math.floor((totalLeads || 100) * 0.6), name: 'Interested' },
-    { value: Math.floor((totalLeads || 100) * 0.4), name: 'Follow-up' },
-    { value: convertedLeads || Math.floor((totalLeads || 100) * 0.1), name: 'Converted' },
-  ];
+    { value: funnelStats?.contacted || 0, name: 'Contacted' },
+    { value: funnelStats?.interested || 0, name: 'Interested' },
+    { value: funnelStats?.followUp || 0, name: 'Follow-up' },
+    { value: convertedLeads, name: 'Converted' },
+  ].filter((d) => d.value > 0);
+
+  const logCallMutation = useMutation({
+    mutationFn: (rawLeadId: string) =>
+      api.post(`/raw-leads/${rawLeadId}/call-log`, {
+        callType: 'OUTBOUND',
+        disposition: 'OTHER',
+        notes: 'Dialed from Calling Overview',
+      }),
+    onSuccess: (_res, rawLeadId) => {
+      message.success('Outbound call logged.');
+      queryClient.invalidateQueries({ queryKey: ['calling-dashboard-stats'] });
+      queryClient.invalidateQueries({ queryKey: ['raw-leads'] });
+      return rawLeadId;
+    },
+    onError: (err) => message.error(errorText(err, 'Could not log call.')),
+  });
 
   const [nextFollowUp, setNextFollowUp] = useState<string>('--:--:--');
   useEffect(() => {
@@ -101,8 +99,12 @@ const Dashboard: React.FC = () => {
     return () => clearInterval(interval);
   }, [followUpsData]);
 
-  const handleStartCall = (record: any) => {
-    message.success(`Call started with ${record.name}. Call logged.`);
+  const handleStartCall = async (record: any) => {
+    try {
+      await logCallMutation.mutateAsync(record.id);
+    } catch {
+      // handled by mutation onError
+    }
   };
 
   const followUpColumns = [
@@ -231,20 +233,37 @@ const Dashboard: React.FC = () => {
         </div>
 
         <div className="space-y-4 min-w-0">
-          <Card title="Conversion Funnel" loading={totalLeadsData === undefined}>
-            <div className="h-52 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <FunnelChart>
-                  <Tooltip />
-                  <Funnel dataKey="value" data={funnelData} isAnimationActive>
-                    <LabelList position="right" fill="#6E6E73" stroke="none" dataKey="name" />
-                    {funnelData.map((_, index) => (
-                      <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                    ))}
-                  </Funnel>
-                </FunnelChart>
-              </ResponsiveContainer>
-            </div>
+          <Card title="Conversion Funnel" loading={funnelLoading}>
+            {funnelData.length === 0 ? (
+              <EmptyState title="No funnel activity yet" description="Raw lead call statuses will render here once calls are logged." />
+            ) : (
+              <div className="space-y-3">
+                <div className="h-52 w-full">
+                  <ResponsiveContainer width="100%" height={208}>
+                    <FunnelChart>
+                      <Tooltip />
+                      <Funnel dataKey="value" data={funnelData} isAnimationActive={false}>
+                        <LabelList position="right" fill="#6E6E73" stroke="none" dataKey="name" />
+                        {funnelData.map((_, index) => (
+                          <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                        ))}
+                      </Funnel>
+                    </FunnelChart>
+                  </ResponsiveContainer>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-[12px] pt-2 border-t border-[rgba(0,0,0,0.06)]">
+                  {funnelData.map((item, idx) => (
+                    <div key={item.name} className="flex items-center justify-between px-2 py-1 rounded bg-[#F9FAFB]">
+                      <span className="flex items-center gap-1.5 text-[#6E6E73]">
+                        <span className="w-2 h-2 rounded-full" style={{ backgroundColor: COLORS[idx % COLORS.length] }} />
+                        {item.name}
+                      </span>
+                      <span className="font-semibold tabular-nums text-[#1D1D1F]">{item.value}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </Card>
 
           <Card

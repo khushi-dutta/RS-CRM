@@ -1,6 +1,5 @@
-import { PrismaClient, User, RoleType } from '@prisma/client';
-
-const prisma = new PrismaClient();
+import { RoleType, User } from '@prisma/client';
+import { prisma } from '../lib/clients';
 
 /**
  * Assigns a documentation officer using round-robin logic.

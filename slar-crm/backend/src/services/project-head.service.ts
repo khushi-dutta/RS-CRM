@@ -3,12 +3,13 @@ import { JwtPayload } from '@slar-crm/shared';
 import { prisma } from '../lib/clients';
 import { HttpError, customerScope, findCustomerForUser, leadScope } from '../utils/access';
 import { STAGE_EVENTS, Stage, stageOf, stageSince } from './fulfilment.service';
+import { DEFAULT_SLA_SETTINGS, getSlaSettings, StageSlaLimit } from './settings.service';
 
 const DAY = 24 * 60 * 60 * 1000;
 const daysBetween = (from: Date, to: Date) => Math.floor((to.getTime() - from.getTime()) / DAY);
 
-/** More than 2 days in one stage is a warning, more than 4 days is critical. */
-const flagOf = (days: number) => (days > 4 ? 'RED' : days > 2 ? 'AMBER' : 'GREEN');
+const flagOf = (days: number, limit: StageSlaLimit = { warningDays: 2, criticalDays: 4 }) =>
+  days > limit.criticalDays ? 'RED' : days > limit.warningDays ? 'AMBER' : 'GREEN';
 const LEVELS = { CRITICAL: 2, WARNING: 1 };
 
 // ─── Board ────────────────────────────────────────────────────────────────────
@@ -16,30 +17,40 @@ const LEVELS = { CRITICAL: 2, WARNING: 1 };
 const person = { select: { id: true, name: true, phone: true } };
 
 export async function getBoard(user: JwtPayload) {
-  const customers = await prisma.customer.findMany({
-    where: customerScope(user),
-    select: {
-      id: true, name: true, customerCode: true, phone: true, city: true, status: true, createdAt: true, dealerId: true,
-      dealer: { select: { companyName: true } },
-      documentationUser: person,
-      installationUser: person,
-      accountantUser: person,
-      docChecklist: { select: { completedAt: true } },
-      siteSurveys: { select: { bomGenerated: true, completedAt: true } },
-      bomItems: { select: { status: true } },
-      dispatches: { select: { dispatchedAt: true } },
-      invoices: { select: { totalAmount: true, dueAmount: true } },
-      timelineEvents: { where: { eventType: { in: STAGE_EVENTS } }, select: { eventType: true, createdAt: true } },
-    },
-  });
+  const [slaSettings, customers, cancelledSettings] = await Promise.all([
+    getSlaSettings().catch(() => DEFAULT_SLA_SETTINGS),
+    prisma.customer.findMany({
+      where: customerScope(user),
+      select: {
+        id: true, name: true, customerCode: true, phone: true, city: true, status: true, createdAt: true, dealerId: true,
+        dealer: { select: { companyName: true } },
+        documentationUser: person,
+        installationUser: person,
+        accountantUser: person,
+        docChecklist: { select: { completedAt: true } },
+        siteSurveys: { select: { bomGenerated: true, completedAt: true } },
+        bomItems: { select: { status: true } },
+        dispatches: { select: { dispatchedAt: true } },
+        invoices: { select: { totalAmount: true, dueAmount: true } },
+        timelineEvents: { where: { eventType: { in: STAGE_EVENTS } }, select: { eventType: true, createdAt: true } },
+      },
+    }),
+    prisma.systemSetting.findMany({
+      where: { key: { startsWith: 'CANCELLED_CUSTOMER_' } },
+      select: { key: true },
+    }),
+  ]);
+  const cancelledIds = new Set(cancelledSettings.map((s) => s.key.replace('CANCELLED_CUSTOMER_', '')));
 
   const now = new Date();
   return customers
+    .filter((c) => !cancelledIds.has(c.id))
     .map((c) => {
       const stage = stageOf(c);
       const since = stageSince(stage, c);
       // A completed customer is not waiting for anything, so it cannot be late
       const daysInStage = stage === 'COMPLETED' ? 0 : daysBetween(since, now);
+      const limit = stage === 'COMPLETED' ? { warningDays: 9999, criticalDays: 9999 } : slaSettings.stageLimits[stage];
       // The person who has to act. Parts are the job of the whole warehouse, not of one person
       const assignees: Partial<Record<Stage, typeof c.documentationUser>> = {
         DOCUMENTS: c.documentationUser, SURVEY: c.installationUser, INSTALLATION: c.installationUser, PAYMENT: c.accountantUser,
@@ -49,7 +60,7 @@ export async function getBoard(user: JwtPayload) {
         dealerId: c.dealerId,
         dealer: user.dealerId ? null : c.dealer?.companyName ?? null, // a dealer knows who they are
         stage, since, daysInStage,
-        delayFlag: flagOf(daysInStage),
+        delayFlag: flagOf(daysInStage, limit),
         assignee: assignees[stage] ?? null,
         value: c.invoices.reduce((sum, i) => sum + i.totalAmount, 0),
         due: c.invoices.reduce((sum, i) => sum + i.dueAmount, 0),

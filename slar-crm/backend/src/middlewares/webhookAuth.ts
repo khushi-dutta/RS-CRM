@@ -1,6 +1,15 @@
 import { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
 
+function timingSafeEqualStrings(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 /**
  * Verify Meta WhatsApp webhook signature
  */
@@ -10,9 +19,7 @@ export const verifyWhatsAppWebhook = (req: Request, res: Response, next: NextFun
     return next();
   }
 
-  // For POST requests, verify the signature
   const signature = req.headers['x-hub-signature-256'] as string;
-  
   if (!signature) {
     return res.status(401).json({
       success: false,
@@ -29,14 +36,20 @@ export const verifyWhatsAppWebhook = (req: Request, res: Response, next: NextFun
     });
   }
 
-  // Calculate expected signature
+  const rawBody = (req as any).rawBody as Buffer | undefined;
+  if (!rawBody) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'MISSING_RAW_BODY', message: 'Raw request body unavailable for signature verification' }
+    });
+  }
+
   const expectedSignature = 'sha256=' + crypto
     .createHmac('sha256', appSecret)
-    .update(JSON.stringify(req.body))
+    .update(rawBody)
     .digest('hex');
 
-  // Compare signatures
-  if (signature !== expectedSignature) {
+  if (!timingSafeEqualStrings(signature, expectedSignature)) {
     return res.status(401).json({
       success: false,
       error: { code: 'INVALID_SIGNATURE', message: 'Invalid webhook signature' }
@@ -69,17 +82,22 @@ export const verifySendGridWebhook = (req: Request, res: Response, next: NextFun
     });
   }
 
-  // Construct the payload
-  const payload = timestamp + JSON.stringify(req.body);
+  const rawBody = (req as any).rawBody as Buffer | undefined;
+  if (!rawBody) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'MISSING_RAW_BODY', message: 'Raw request body unavailable for signature verification' }
+    });
+  }
 
-  // Calculate expected signature
+  const payload = Buffer.concat([Buffer.from(timestamp, 'utf8'), rawBody]);
+
   const expectedSignature = crypto
     .createHmac('sha256', verificationKey)
     .update(payload)
     .digest('base64');
 
-  // Compare signatures
-  if (signature !== expectedSignature) {
+  if (!timingSafeEqualStrings(signature, expectedSignature)) {
     return res.status(401).json({
       success: false,
       error: { code: 'INVALID_SIGNATURE', message: 'Invalid webhook signature' }
@@ -104,7 +122,7 @@ export const verifyApiKey = (req: Request, res: Response, next: NextFunction) =>
     });
   }
 
-  if (!apiKey || apiKey !== expectedKey) {
+  if (!apiKey || !timingSafeEqualStrings(apiKey, expectedKey)) {
     return res.status(401).json({
       success: false,
       error: { code: 'UNAUTHORIZED', message: 'Invalid API key' }

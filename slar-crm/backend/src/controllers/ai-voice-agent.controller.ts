@@ -1,11 +1,10 @@
 import { Request, Response } from 'express';
 import { AuthenticatedRequest } from '../middlewares/auth';
 import AIVoiceAgentService from '../services/ai-voice-agent.service';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../lib/clients';
 import multer from 'multer';
 import path from 'path';
 
-const prisma = new PrismaClient();
 const upload = multer({ dest: 'uploads/' });
 
 /**
@@ -30,20 +29,15 @@ export const uploadAndStartCampaign = async (req: AuthenticatedRequest, res: Res
       return res.status(400).json({ success: false, error: 'No valid leads found in Excel file' });
     }
 
-    // Create campaign
-    const campaign = await prisma.campaign.create({
+    // Create campaign (legacy AI voice draft schema)
+    const campaign = await (prisma.campaign as any).create({
       data: {
         name: campaignName || `AI Voice Campaign - ${new Date().toLocaleDateString()}`,
-        type: 'AI_VOICE',
-        status: 'ACTIVE',
-        totalLeads: leads.length,
+        type: 'WHATSAPP',
+        status: 'DRAFT',
         createdBy: userId,
+        templateId: 'default',
         dealerId: dealerId || undefined,
-        metadata: {
-          voiceProvider,
-          fileName: file.originalname,
-          uploadedAt: new Date().toISOString()
-        }
       }
     });
 
@@ -71,15 +65,8 @@ export const getCampaignStatus = async (req: AuthenticatedRequest, res: Response
   try {
     const { campaignId } = req.params;
 
-    const campaign = await prisma.campaign.findUnique({
+    const campaign = await (prisma.campaign as any).findUnique({
       where: { id: campaignId },
-      include: {
-        _count: {
-          select: {
-            callLogs: true
-          }
-        }
-      }
     });
 
     if (!campaign) {
@@ -87,21 +74,22 @@ export const getCampaignStatus = async (req: AuthenticatedRequest, res: Response
     }
 
     // Get call statistics
-    const callStats = await prisma.callLog.groupBy({
-      by: ['outcome'],
-      where: { campaignId },
+    const callStats: any[] = await (prisma.callLog as any).groupBy({
+      by: ['disposition'],
+      where: { entityId: campaignId },
       _count: true
     });
 
+    const total = Number(campaign.totalLeads ?? campaign.totalTargets ?? 0);
     const stats = {
-      total: campaign.totalLeads,
-      called: campaign._count.callLogs,
-      pending: campaign.totalLeads - campaign._count.callLogs,
-      interested: callStats.find(s => s.outcome === 'INTERESTED')?._count || 0,
-      notInterested: callStats.find(s => s.outcome === 'NOT_INTERESTED')?._count || 0,
-      callback: callStats.find(s => s.outcome === 'CALLBACK')?._count || 0,
-      noAnswer: callStats.find(s => s.outcome === 'NO_ANSWER')?._count || 0,
-      wrongNumber: callStats.find(s => s.outcome === 'WRONG_NUMBER')?._count || 0
+      total,
+      called: callStats.reduce((s, r) => s + Number(r._count || 0), 0),
+      pending: Math.max(0, total - callStats.reduce((s, r) => s + Number(r._count || 0), 0)),
+      interested: callStats.find(s => s.disposition === 'INTERESTED')?._count || 0,
+      notInterested: callStats.find(s => s.disposition === 'NOT_INTERESTED')?._count || 0,
+      callback: callStats.find(s => s.disposition === 'FOLLOW_UP')?._count || 0,
+      noAnswer: callStats.find(s => s.disposition === 'CALL_NOT_RECEIVED')?._count || 0,
+      wrongNumber: callStats.find(s => s.disposition === 'WRONG_NUMBER')?._count || 0
     };
 
     res.json({

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Form, Input, Select, message, Popconfirm } from 'antd';
 import { Plus, Edit, Trash2 } from 'lucide-react';
+import DOMPurify from 'dompurify';
 import ReactQuill from 'react-quill';
 import 'react-quill/dist/quill.snow.css';
 import { useTemplates, useCreateTemplate, useUpdateTemplate, useDeleteTemplate } from '../../api/queries';
@@ -253,7 +254,19 @@ const Templates: React.FC = () => {
               ) : (
                 <div
                   dangerouslySetInnerHTML={{
-                    __html: previewBody.replace(/{{(.*?)}}/g, '<span style="background:#FEF6E7;color:#B45309;padding:1px 4px;border-radius:4px;">{{$1}}</span>'),
+                    __html: DOMPurify.sanitize(
+                      previewBody.replace(
+                        /{{(.*?)}}/g,
+                        (_match, varName: string) => {
+                          const escaped = varName
+                            .replace(/&/g, '&amp;')
+                            .replace(/</g, '&lt;')
+                            .replace(/>/g, '&gt;')
+                            .replace(/"/g, '&quot;');
+                          return `<span style="background:#FEF6E7;color:#B45309;padding:1px 4px;border-radius:4px;">{{${escaped}}}</span>`;
+                        }
+                      )
+                    ),
                   }}
                 />
               )}

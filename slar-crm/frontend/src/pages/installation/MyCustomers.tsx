@@ -1,12 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { Alert } from 'antd';
-import { ArrowRight, ArrowUpRight, CheckCircle2, Clock, MapPin, Phone } from 'lucide-react';
+import { Alert, Checkbox, Input, Modal, Radio, message } from 'antd';
+import { ArrowRight, ArrowUpRight, CheckCircle2, Clock, MapPin, PackageCheck, Phone } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import CustomerLink from '../../components/CustomerLink';
 import { api } from '../../lib/api';
+import { errorText } from '../../lib/documents';
 import { DataTable } from '../../components/ui/DataTable';
 import { Button } from '../../components/ui/Button';
 import { StatusBadge } from '../../components/ui/Badge';
@@ -32,7 +33,12 @@ const MyCustomers: React.FC = () => {
   const [activeTab, setActiveTab] = useState('ALL');
   const [searchText, setSearchText] = useState('');
   const [drawerCustomer, setDrawerCustomer] = useState<any>(null);
+  const [dispatchModal, setDispatchModal] = useState<any>(null);
+  const [deliveryMode, setDeliveryMode] = useState<'DELIVERED' | 'SHORTAGE'>('DELIVERED');
+  const [missingItems, setMissingItems] = useState<string[]>([]);
+  const [deliveryNotes, setDeliveryNotes] = useState('');
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
   usePageHeader({
     breadcrumbs: ['Installation', 'Assigned Sites'],
@@ -44,6 +50,30 @@ const MyCustomers: React.FC = () => {
     queryFn: async () => (await api.get('/installation/my-customers')).data.data || [],
     refetchInterval: 30000,
   });
+
+  const confirmDispatchMutation = useMutation({
+    mutationFn: ({ dispatchId, payload }: { dispatchId: string; payload: any }) =>
+      api.post(`/installation/dispatches/${dispatchId}/confirm`, payload),
+    onSuccess: (_res, vars) => {
+      message.success(
+        vars.payload.delivered
+          ? 'Dispatch marked as Delivered.'
+          : 'Missing parts shortage reported to warehouse & project head.'
+      );
+      setDispatchModal(null);
+      setMissingItems([]);
+      setDeliveryNotes('');
+      queryClient.invalidateQueries({ queryKey: ['installation-my-customers'] });
+    },
+    onError: (err) => message.error(errorText(err, 'Could not update dispatch receipt.')),
+  });
+
+  const openDispatchReceipt = (customer: any) => {
+    setDispatchModal(customer);
+    setDeliveryMode('DELIVERED');
+    setMissingItems([]);
+    setDeliveryNotes('');
+  };
 
   const visibleCustomers = useMemo(() => {
     const q = searchText.trim().toLowerCase();
@@ -82,15 +112,28 @@ const MyCustomers: React.FC = () => {
       );
     }
     if (customer.stage === 'INSTALLATION') {
+      const dispatch = customer.latestDispatch;
       return (
-        <Button
-          variant="primary"
-          size="compact"
-          icon={<CheckCircle2 size={13} strokeWidth={1.75} />}
-          onClick={() => navigate(`/installation/complete/${customer.id}`)}
-        >
-          Complete Install
-        </Button>
+        <div className="flex items-center gap-1.5">
+          {dispatch && dispatch.status === 'DISPATCHED' && (
+            <Button
+              variant="secondary"
+              size="compact"
+              icon={<PackageCheck size={13} strokeWidth={1.75} />}
+              onClick={() => openDispatchReceipt(customer)}
+            >
+              Confirm Delivery
+            </Button>
+          )}
+          <Button
+            variant="primary"
+            size="compact"
+            icon={<CheckCircle2 size={13} strokeWidth={1.75} />}
+            onClick={() => navigate(`/installation/complete/${customer.id}`)}
+          >
+            Complete Install
+          </Button>
+        </div>
       );
     }
     return null;
@@ -256,6 +299,72 @@ const MyCustomers: React.FC = () => {
           </div>
         )}
       </SlideOverDrawer>
+
+      <Modal
+        open={!!dispatchModal}
+        onCancel={() => setDispatchModal(null)}
+        title={`Material Receipt — ${dispatchModal?.name || ''}`}
+        footer={null}
+      >
+        {dispatchModal?.latestDispatch && (
+          <div className="space-y-4">
+            <Radio.Group
+              value={deliveryMode}
+              onChange={(e) => setDeliveryMode(e.target.value)}
+              className="flex flex-col gap-2"
+            >
+              <Radio value="DELIVERED">All dispatched parts arrived undamaged (Mark Delivered)</Radio>
+              <Radio value="SHORTAGE">Parts missing or damaged — notify Warehouse</Radio>
+            </Radio.Group>
+
+            {deliveryMode === 'SHORTAGE' && Array.isArray(dispatchModal.latestDispatch.items) && (
+              <div className="p-3 rounded-[8px] bg-[#F9FAFB] border border-[rgba(0,0,0,0.08)]">
+                <div className="text-[12px] font-semibold text-[#6E6E73] mb-2">Select missing / short items:</div>
+                <Checkbox.Group
+                  value={missingItems}
+                  onChange={(vals) => setMissingItems(vals as string[])}
+                  className="flex flex-col gap-1.5"
+                >
+                  {dispatchModal.latestDispatch.items.map((it: any, i: number) => (
+                    <Checkbox key={i} value={`${it.itemName} (${it.quantity} ${it.unit})`}>
+                      {it.itemName} — {it.quantity} {it.unit}
+                    </Checkbox>
+                  ))}
+                </Checkbox.Group>
+              </div>
+            )}
+
+            <Input.TextArea
+              rows={2}
+              value={deliveryNotes}
+              onChange={(e) => setDeliveryNotes(e.target.value)}
+              placeholder={deliveryMode === 'SHORTAGE' ? 'Describe the missing parts or shortage...' : 'Optional site delivery remarks'}
+            />
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="secondary" onClick={() => setDispatchModal(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                loading={confirmDispatchMutation.isPending}
+                onClick={() =>
+                  confirmDispatchMutation.mutate({
+                    dispatchId: dispatchModal.latestDispatch.id,
+                    payload: {
+                      delivered: deliveryMode === 'DELIVERED',
+                      missingItems: deliveryMode === 'SHORTAGE' ? missingItems : [],
+                      notes: deliveryNotes,
+                    },
+                  })
+                }
+              >
+                {deliveryMode === 'DELIVERED' ? 'Confirm Delivered' : 'Report Missing Parts'}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 };

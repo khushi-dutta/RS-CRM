@@ -1,4 +1,5 @@
 import { PrismaClient, TeamHierarchy, User } from '@prisma/client';
+import { prisma as sharedPrisma } from '../lib/clients';
 import { getIO } from '../lib/socket';
 
 export interface HierarchyChange {
@@ -28,7 +29,7 @@ export class TeamHierarchyService {
   private prisma: PrismaClient;
 
   constructor(prismaInstance?: PrismaClient) {
-    this.prisma = prismaInstance || new PrismaClient();
+    this.prisma = prismaInstance || sharedPrisma;
   }
   /**
    * Create or update team hierarchy for a user
@@ -341,17 +342,26 @@ export class TeamHierarchyService {
       return [];
     }
 
-    // Get users in order of hierarchy
+    // Get users in order of hierarchy (never include password hashes)
     const users = await this.prisma.user.findMany({
       where: {
         id: {
           in: pathIds
         }
-      }
+      },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        dealerId: true,
+        zoneId: true,
+        isActive: true,
+      },
     });
 
     // Return in hierarchy order
-    return pathIds.map(id => users.find(user => user.id === id)!).filter(Boolean);
+    return pathIds.map(id => users.find(user => user.id === id)!).filter(Boolean) as unknown as User[];
   }
 
   /**
@@ -405,9 +415,12 @@ export class TeamHierarchyService {
   /**
    * Get full team tree as structured nodes for visualization
    */
-  async getFullTeamTree(): Promise<TeamNode[]> {
+  async getFullTeamTree(dealerId?: string): Promise<TeamNode[]> {
     const hierarchies = await this.prisma.teamHierarchy.findMany({
-      where: { isActive: true },
+      where: {
+        isActive: true,
+        ...(dealerId !== undefined ? { user: { dealerId } } : {}),
+      },
       include: {
         user: {
           select: { id: true, name: true, email: true, role: true }
@@ -446,11 +459,15 @@ export class TeamHierarchyService {
   broadcastHierarchyChange(change: HierarchyChange): void {
     try {
       const io = getIO();
-      io.emit('hierarchy_updated', {
+      const payload = {
         type: 'HIERARCHY_CHANGE',
         change,
         timestamp: new Date().toISOString()
-      });
+      };
+      io.to(`user_${change.userId}`).emit('hierarchy_updated', payload);
+      if (change.newSupervisorId) {
+        io.to(`user_${change.newSupervisorId}`).emit('hierarchy_updated', payload);
+      }
     } catch {
       // Socket not initialized — non-fatal
     }

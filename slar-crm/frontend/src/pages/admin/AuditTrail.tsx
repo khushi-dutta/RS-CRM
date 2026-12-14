@@ -1,6 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { Select, DatePicker } from 'antd';
 import { Download, User, Settings, Lock } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import dayjs, { Dayjs } from 'dayjs';
+import { api } from '../../lib/api';
 import { DataTable } from '../../components/ui/DataTable';
 import { Button } from '../../components/ui/Button';
 import { StatusBadge } from '../../components/ui/Badge';
@@ -10,48 +13,52 @@ import { saveCsv } from '../../lib/documents';
 
 const { RangePicker } = DatePicker;
 
-const mockAudit = [
-  { id: 'LOG-419992', ts: '2026-03-22 11:30:10', actor: 'Admin Master', action: 'DEACTIVATE_USER', target: 'suresh.m@lohia.com', ip: '102.45.11.2', status: 'REJECTED' },
-  { id: 'LOG-419991', ts: '2026-03-22 11:15:05', actor: 'System CRON', action: 'SLA_ESCALATE_CRITICAL', target: 'CUST-8007', ip: 'Localhost', status: 'CRITICAL' },
-  { id: 'LOG-419990', ts: '2026-03-22 10:45:00', actor: 'Vikram Singh', action: 'MARK_COMPLETED', target: 'CUST-8006 (Installation)', ip: '192.168.1.10', status: 'COMPLETED' },
-  { id: 'LOG-419989', ts: '2026-03-21 16:20:11', actor: 'Admin Master', action: 'MODIFY_CONFIG', target: 'Subsidy Parameters', ip: '102.45.11.2', status: 'WARNING' },
-  { id: 'LOG-419988', ts: '2026-03-21 14:10:00', actor: 'Priya Patel', action: 'REASSIGN_DEALER', target: 'DLR-902', ip: '45.10.88.1', status: 'WARNING' },
-  { id: 'LOG-419987', ts: '2026-03-20 09:00:15', actor: 'System CRON', action: 'GENERATE_BOM', target: 'CUST-8004', ip: 'Localhost', status: 'COMPLETED' },
-];
-
 const AuditTrail: React.FC = () => {
   const [searchText, setSearchText] = useState('');
   const [scopeTab, setScopeTab] = useState('ALL');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
+  const [dateRange, setDateRange] = useState<[Dayjs | null, Dayjs | null] | null>(null);
   const [selectedLog, setSelectedLog] = useState<any>(null);
+
+  const { data: logs = [], isLoading } = useQuery<any[]>({
+    queryKey: ['admin-audit', dateRange?.[0]?.toISOString(), dateRange?.[1]?.toISOString()],
+    queryFn: async () => {
+      const params: Record<string, string> = { limit: '200' };
+      if (dateRange?.[0]) params.from = dateRange[0].startOf('day').toISOString();
+      if (dateRange?.[1]) params.to = dateRange[1].endOf('day').toISOString();
+      const res = await api.get('/admin/audit', { params });
+      return res.data?.data || [];
+    },
+  });
 
   const filtered = useMemo(() => {
     const q = searchText.trim().toLowerCase();
-    return mockAudit.filter((row) => {
+    return logs.filter((row) => {
       const matchQ =
         !q ||
-        row.id.toLowerCase().includes(q) ||
-        row.actor.toLowerCase().includes(q) ||
-        row.action.toLowerCase().includes(q) ||
-        row.target.toLowerCase().includes(q);
+        String(row.id || '').toLowerCase().includes(q) ||
+        String(row.actor || '').toLowerCase().includes(q) ||
+        String(row.action || '').toLowerCase().includes(q) ||
+        String(row.target || '').toLowerCase().includes(q) ||
+        String(row.details || '').toLowerCase().includes(q);
       const matchTab =
         scopeTab === 'ALL' ||
         (scopeTab === 'CRITICAL' && (row.status === 'CRITICAL' || row.status === 'REJECTED')) ||
-        (scopeTab === 'CRON' && row.actor.includes('CRON'));
+        (scopeTab === 'CRON' && (String(row.actor).includes('CRON') || row.actor === 'System'));
       const matchCat =
         categoryFilter === 'ALL' ||
-        (categoryFilter === 'USER_MANAGEMENT' && row.action.includes('USER')) ||
-        (categoryFilter === 'CONFIG' && row.action.includes('CONFIG')) ||
-        (categoryFilter === 'DB_AUTO' && row.actor.includes('CRON'));
+        (categoryFilter === 'USER_MANAGEMENT' && (String(row.action).includes('USER') || String(row.action).includes('PASSWORD'))) ||
+        (categoryFilter === 'CONFIG' && String(row.action).includes('CONFIG')) ||
+        (categoryFilter === 'DB_AUTO' && (String(row.actor).includes('CRON') || row.actor === 'System'));
       return matchQ && matchTab && matchCat;
     });
-  }, [searchText, scopeTab, categoryFilter]);
+  }, [logs, searchText, scopeTab, categoryFilter]);
 
   const handleExport = () => {
     saveCsv(
       'audit-trail.csv',
-      ['Trace ID', 'Timestamp', 'Actor', 'Action', 'Target', 'Origin IP'],
-      filtered.map((r) => [r.id, r.ts, r.actor, r.action, r.target, r.ip])
+      ['Trace ID', 'Timestamp', 'Actor', 'Action', 'Target', 'Details', 'Origin'],
+      filtered.map((r) => [r.id, dayjs(r.ts).format('YYYY-MM-DD HH:mm:ss'), r.actor, r.action, r.target, r.details || '', r.ip])
     );
   };
 
@@ -85,7 +92,7 @@ const AuditTrail: React.FC = () => {
       dataIndex: 'ts',
       key: 'ts',
       width: 175,
-      render: (t: string) => <span className="tabular-nums text-[#6E6E73]">{t}</span>,
+      render: (t: string) => <span className="tabular-nums text-[#6E6E73]">{dayjs(t).format('YYYY-MM-DD HH:mm')}</span>,
     },
     {
       title: 'Actor',
@@ -93,7 +100,7 @@ const AuditTrail: React.FC = () => {
       key: 'actor',
       render: (t: string) => (
         <span className="inline-flex items-center gap-1.5 text-[#1D1D1F] dark:text-[#F5F5F7] font-medium">
-          {t.includes('CRON') ? (
+          {t.includes('CRON') || t === 'System' ? (
             <Settings size={14} strokeWidth={1.5} className="text-[#86868B]" />
           ) : (
             <User size={14} strokeWidth={1.5} className="text-[#86868B]" />
@@ -115,7 +122,7 @@ const AuditTrail: React.FC = () => {
       render: (t: string) => <span className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">{t}</span>,
     },
     {
-      title: 'Origin IP',
+      title: 'Origin',
       dataIndex: 'ip',
       key: 'ip',
       render: (t: string) => <span className="text-[12px] text-[#6E6E73] font-mono tabular-nums">{t}</span>,
@@ -129,7 +136,7 @@ const AuditTrail: React.FC = () => {
           Immutable Operations Ledger
         </h1>
         <p className="text-[13.5px] text-[#6E6E73] mt-0.5 mb-0">
-          Tamper-evident record of system mutations, escalations, and automated jobs
+          Database-backed log of workflow events, escalations, and automated jobs
         </p>
       </div>
 
@@ -137,25 +144,30 @@ const AuditTrail: React.FC = () => {
         columns={columns}
         dataSource={filtered}
         rowKey="id"
+        loading={isLoading}
         onRowClick={(record) => setSelectedLog(record)}
         toolbar={{
           searchValue: searchText,
           onSearchChange: setSearchText,
-          searchPlaceholder: 'Search IDs, actors, or actions...',
+          searchPlaceholder: 'Search IDs, actors, targets, or actions...',
           activeTab: scopeTab,
           onTabChange: setScopeTab,
           tabs: [
-            { key: 'ALL', label: 'All Events', count: mockAudit.length },
+            { key: 'ALL', label: 'All Events', count: logs.length },
             {
               key: 'CRITICAL',
               label: 'Flagged',
-              count: mockAudit.filter((r) => r.status === 'CRITICAL' || r.status === 'REJECTED').length,
+              count: logs.filter((r) => r.status === 'CRITICAL' || r.status === 'REJECTED').length,
             },
-            { key: 'CRON', label: 'Automated', count: mockAudit.filter((r) => r.actor.includes('CRON')).length },
+            {
+              key: 'CRON',
+              label: 'Automated',
+              count: logs.filter((r) => String(r.actor).includes('CRON') || r.actor === 'System').length,
+            },
           ],
           filters: (
             <div className="flex flex-wrap items-center gap-2">
-              <RangePicker />
+              <RangePicker value={dateRange} onChange={(vals) => setDateRange(vals as any)} />
               <Select
                 value={categoryFilter}
                 onChange={setCategoryFilter}
@@ -164,7 +176,7 @@ const AuditTrail: React.FC = () => {
                   { value: 'ALL', label: 'All Categories' },
                   { value: 'USER_MANAGEMENT', label: 'Identity & Access' },
                   { value: 'CONFIG', label: 'Configuration' },
-                  { value: 'DB_AUTO', label: 'CRON Jobs' },
+                  { value: 'DB_AUTO', label: 'Automated Jobs' },
                 ]}
               />
             </div>
@@ -174,7 +186,7 @@ const AuditTrail: React.FC = () => {
 
       <div className="text-center text-[12px] text-[#86868B] flex items-center justify-center gap-1.5">
         <Lock size={12} strokeWidth={1.5} />
-        <span>Audit logs are append-only at the database layer and cannot be modified or deleted.</span>
+        <span>Audit entries are recorded append-only in TimelineEvent &amp; EscalationLog.</span>
       </div>
 
       <SlideOverDrawer
@@ -192,10 +204,16 @@ const AuditTrail: React.FC = () => {
       >
         {selectedLog && (
           <div className="space-y-3 p-4 rounded-[10px] bg-[#F9FAFB] border border-[rgba(0,0,0,0.07)] text-[13.5px]">
-            <div className="flex justify-between"><span className="text-[#6E6E73]">Timestamp</span><span className="tabular-nums font-medium">{selectedLog.ts}</span></div>
-            <div className="flex justify-between"><span className="text-[#6E6E73]">Initiator</span><span className="font-medium">{selectedLog.actor}</span></div>
-            <div className="flex justify-between"><span className="text-[#6E6E73]">Target</span><span className="font-medium">{selectedLog.target}</span></div>
-            <div className="flex justify-between"><span className="text-[#6E6E73]">Origin IP</span><span className="font-mono tabular-nums">{selectedLog.ip}</span></div>
+            <div className="flex justify-between gap-2"><span className="text-[#6E6E73]">Timestamp</span><span className="tabular-nums font-medium">{dayjs(selectedLog.ts).format('YYYY-MM-DD HH:mm:ss')}</span></div>
+            <div className="flex justify-between gap-2"><span className="text-[#6E6E73]">Initiator</span><span className="font-medium">{selectedLog.actor}</span></div>
+            <div className="flex justify-between gap-2"><span className="text-[#6E6E73]">Target</span><span className="font-medium">{selectedLog.target}</span></div>
+            <div className="flex justify-between gap-2"><span className="text-[#6E6E73]">Origin</span><span className="font-mono tabular-nums">{selectedLog.ip}</span></div>
+            {selectedLog.details && (
+              <div className="pt-2 border-t border-[rgba(0,0,0,0.07)]">
+                <div className="text-[#6E6E73] mb-1">Details</div>
+                <div className="text-[#1D1D1F]">{selectedLog.details}</div>
+              </div>
+            )}
           </div>
         )}
       </SlideOverDrawer>

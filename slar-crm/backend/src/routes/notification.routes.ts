@@ -17,11 +17,11 @@ const router = Router();
 router.use(authenticate);
 
 router.get('/', getNotifications);
-router.patch('/:id/read', markAsRead);
 router.patch('/read-all', markAllAsRead);
+router.patch('/:id/read', markAsRead);
+router.delete('/clear', clearNotificationsController);
 router.delete('/:id', deleteNotification);
 router.post('/test', createTestNotification);
 router.post('/demo', createDemoNotificationsController);
-router.delete('/clear', clearNotificationsController);
 
 export default router;

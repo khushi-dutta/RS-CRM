@@ -56,7 +56,7 @@ export async function generateAgreementPDF(data: AgreementData): Promise<Buffer>
 
     // ── HEADER ──────────────────────────────────────────────────────────────
     doc.rect(0, 0, doc.page.width, 72).fill('#0f172a');
-    doc.fillColor('#ffffff').fontSize(18).font('Helvetica-Bold').text('⚡ SLAR SOLAR', PX, 16);
+    doc.fillColor('#ffffff').fontSize(18).font('Helvetica-Bold').text(data.companyName, PX, 16);
     doc.fontSize(8).font('Helvetica').fillColor('#94a3b8').text('Solar Installation Agreement', PX, 40);
     doc.fontSize(9).fillColor('#60a5fa').font('Helvetica-Bold')
        .text(`Agreement No: ${data.agreementNumber}`, PX, 52);

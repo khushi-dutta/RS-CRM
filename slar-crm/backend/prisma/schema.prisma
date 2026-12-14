@@ -418,6 +418,7 @@ model RawLead {
   @@index([status])
   @@index([assignedTo])
   @@index([dealerId])
+  @@index([phone])
 }
 
 // 7. Lead
@@ -463,6 +464,7 @@ model Lead {
   @@index([assignedCallingStaff])
   @@index([dealerId])
   @@index([customerId])
+  @@index([phone])
 }
 
 // 8. CallLog
@@ -516,6 +518,7 @@ model Visit {
   @@index([assignedTo])
   @@index([leadId])
   @@index([customerId])
+  @@index([scheduledAt])
 }
 
 // 10. SolarProposal
@@ -629,6 +632,7 @@ model Customer {
   @@index([status])
   @@index([dealerId])
   @@index([assignedSalesperson])
+  @@index([phone])
 }
 
 // 12. Document
@@ -694,6 +698,7 @@ model Payment {
 
   @@index([customerId])
   @@index([invoiceId])
+  @@index([paymentDate])
 }
 
 // 15. DocumentationChecklist
@@ -835,6 +840,7 @@ model Notification {
 
   @@index([userId])
   @@index([isRead])
+  @@index([userId, isRead, createdAt])
 }
 
 // 22. TimelineEvent

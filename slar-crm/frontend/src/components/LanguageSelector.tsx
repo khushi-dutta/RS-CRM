@@ -2,6 +2,8 @@ import React from 'react';
 import { Select } from 'antd';
 import { Globe } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { api } from '../lib/api';
+import { useAuthStore } from '../store/authStore';
 
 const { Option } = Select;
 
@@ -18,21 +20,14 @@ const languages: Language[] = [
 
 export const LanguageSelector: React.FC = () => {
   const { i18n } = useTranslation();
+  const accessToken = useAuthStore((s) => s.accessToken);
 
   const handleChange = async (languageCode: string) => {
     await i18n.changeLanguage(languageCode);
     // Save preference to backend if user is logged in
     try {
-      const token = localStorage.getItem('accessToken');
-      if (token) {
-        await fetch('/api/users/me/preferences', {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`,
-          },
-          body: JSON.stringify({ language: languageCode }),
-        });
+      if (accessToken) {
+        await api.put('/users/me/preferences', { language: languageCode });
       }
     } catch (error) {
       console.error('Failed to save language preference:', error);

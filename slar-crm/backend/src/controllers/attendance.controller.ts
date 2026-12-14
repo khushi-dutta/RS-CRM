@@ -1,8 +1,7 @@
-import { Request, Response } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { Response } from 'express';
 import dayjs from 'dayjs';
-
-const prisma = new PrismaClient();
+import { prisma } from '../lib/clients';
+import { AuthenticatedRequest } from '../middlewares/auth';
 
 // Haversine formula to calculate distance between two lat/lng points in meters
 function getDistanceInMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -20,11 +19,11 @@ function getDistanceInMeters(lat1: number, lon1: number, lat2: number, lon2: num
   return R * c;
 }
 
-export const markAttendance = async (req: Request, res: Response) => {
+export const markAttendance = async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { lat, lng } = req.body;
-    const userId = (req as any).user?.id;
-    const userRole = (req as any).user?.role;
+    const userId = req.user?.id;
+    const userRole = req.user?.role;
 
     if (!userId || lat === undefined || lng === undefined) {
       return res.status(400).json({ success: false, message: 'Missing required fields' });
@@ -52,14 +51,14 @@ export const markAttendance = async (req: Request, res: Response) => {
     if (lngSetting && !isNaN(parseFloat(lngSetting.value))) officeLng = parseFloat(lngSetting.value);
 
     let locationType = '';
-    let distanceToOffice = getDistanceInMeters(lat, lng, officeLat, officeLng);
+    const distanceToOffice = getDistanceInMeters(lat, lng, officeLat, officeLng);
 
     if (distanceToOffice <= 200) {
       locationType = 'OFFICE';
     } else {
       // 2. Check Sites if not near office
       // User requested Salesperson AND Installation to be able to mark at sites.
-      if (['SALESPERSON', 'INSTALLATION', 'DOCUMENTATION'].includes(userRole)) {
+      if (userRole && ['SALESPERSON', 'INSTALLATION', 'DOCUMENTATION'].includes(userRole)) {
         // Find visits scheduled for today for this user
         const startOfDay = dayjs().startOf('day').toDate();
         const endOfDay = dayjs().endOf('day').toDate();
@@ -122,7 +121,7 @@ export const markAttendance = async (req: Request, res: Response) => {
   }
 };
 
-export const getAttendanceMatrix = async (req: Request, res: Response) => {
+export const getAttendanceMatrix = async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { month, year } = req.query; // optional
 
@@ -132,19 +131,25 @@ export const getAttendanceMatrix = async (req: Request, res: Response) => {
     // YYYY-MM prefix
     const monthPrefix = `${y}-${m.toString().padStart(2, '0')}`;
 
-    // Get all users (maybe filter out Admin?)
+    const dealerFilter = req.user?.dealerId ? { dealerId: req.user.dealerId } : {};
+
+    // Get active users in scope
     const users = await prisma.user.findMany({
-      where: { isActive: true },
+      where: { isActive: true, ...dealerFilter },
       select: { id: true, name: true, role: true }
     });
 
-    const attendances = await prisma.dailyAttendance.findMany({
-      where: {
-        date: {
-          startsWith: monthPrefix
-        }
-      }
-    });
+    const userIds = users.map((u) => u.id);
+    const attendances = userIds.length
+      ? await prisma.dailyAttendance.findMany({
+          where: {
+            userId: { in: userIds },
+            date: {
+              startsWith: monthPrefix
+            }
+          }
+        })
+      : [];
 
     // Group by User
     const matrix: any = {};
@@ -166,6 +171,39 @@ export const getAttendanceMatrix = async (req: Request, res: Response) => {
     res.json({ success: true, data: Object.values(matrix) });
   } catch (error: any) {
     console.error('Error fetching matrix:', error);
+    res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+};
+
+const ALLOWED_MANUAL_STATUSES = new Set(['PRESENT', 'HALF_DAY', 'LEAVE', 'PAID_LEAVE', 'ABSENT']);
+
+export const recordAttendanceStatus = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { userId, date, status } = req.body;
+    if (!userId || !date || !status || !ALLOWED_MANUAL_STATUSES.has(status)) {
+      return res.status(400).json({ success: false, message: 'Valid userId, date (YYYY-MM-DD), and status are required' });
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date))) {
+      return res.status(400).json({ success: false, message: 'date must be YYYY-MM-DD' });
+    }
+
+    const target = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, dealerId: true, isActive: true } });
+    if (!target || !target.isActive) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+    if (req.user?.dealerId && target.dealerId !== req.user.dealerId) {
+      return res.status(403).json({ success: false, message: 'Cannot record attendance outside your dealer' });
+    }
+
+    const record = await prisma.dailyAttendance.upsert({
+      where: { userId_date: { userId, date } },
+      update: { status, locationType: 'MANUAL' },
+      create: { userId, date, status, locationType: 'MANUAL' },
+    });
+
+    res.json({ success: true, data: record });
+  } catch (error: any) {
+    console.error('Error recording attendance status:', error);
     res.status(500).json({ success: false, message: 'Internal server error' });
   }
 };

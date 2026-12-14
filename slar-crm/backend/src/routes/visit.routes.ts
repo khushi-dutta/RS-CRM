@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { checkInVisit, checkInStatus, listVisits, scheduleVisit, getVisit, rescheduleVisit, cancelVisit, getMyRoute, getCalendar, getVisitForm, updateVisitForm, completeVisit, recordVisitOutcome, uploadDocuments } from '../controllers/visit.controller';
+import { checkInVisit, checkInStatus, listVisits, scheduleVisit, getVisit, rescheduleVisit, cancelVisit, getMyRoute, getCalendar, getVisitForm, updateVisitForm, completeVisit, recordVisitOutcome, uploadDocuments, getSalesDashboardStats } from '../controllers/visit.controller';
 import { authenticate, authorize } from '../middlewares/auth';
 import { VISIT_SCHEDULERS } from '../utils/access';
 import { validate } from '../middlewares/validate';
@@ -16,6 +16,7 @@ router.use(authenticate);
 router.get('/', listVisits);
 router.post('/', authorize(...VISIT_SCHEDULERS), scheduleVisit);
 router.get('/my-route', authorize(UserRole.SALESPERSON), getMyRoute);
+router.get('/dashboard-stats', getSalesDashboardStats);
 router.get('/calendar', getCalendar);
 
 // Single Visit Operations

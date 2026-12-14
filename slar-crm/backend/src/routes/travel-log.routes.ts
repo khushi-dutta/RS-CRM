@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { UserRole } from '@slar-crm/shared';
 import { 
   submitTravelLog, 
   getTravelLogs, 
@@ -7,7 +8,7 @@ import {
   deleteTravelLog,
   updateSegmentStatus
 } from '../controllers/travel-log.controller';
-import { authenticate } from '../middlewares/auth';
+import { authenticate, authorize } from '../middlewares/auth';
 
 const router = Router();
 
@@ -17,12 +18,12 @@ router.route('/')
   .post(submitTravelLog)
   .get(getTravelLogs);
 
-router.post('/bulk-approve', bulkUpdateStatus);
+router.post('/bulk-approve', authorize(UserRole.ADMIN, UserRole.ACCOUNTANT), bulkUpdateStatus);
 
 router.route('/:id')
-  .patch(updateTravelLogStatus)
+  .patch(authorize(UserRole.ADMIN, UserRole.ACCOUNTANT), updateTravelLogStatus)
   .delete(deleteTravelLog);
 
-router.patch('/:id/segment/:index', updateSegmentStatus);
+router.patch('/:id/segment/:index', authorize(UserRole.ADMIN, UserRole.ACCOUNTANT), updateSegmentStatus);
 
 export default router;

@@ -1,18 +1,26 @@
 import { Router } from 'express';
+import { UserRole } from '@slar-crm/shared';
 import { teamHierarchyController } from '../controllers/team-hierarchy.controller';
 import { authenticate, authorize } from '../middlewares/auth';
-import { UserRole } from '@slar-crm/shared';
 
 const router = Router();
 
 // Apply authentication middleware to all routes
 router.use(authenticate);
 
-// Full team tree (for visualization)
-router.get('/hierarchy/tree', teamHierarchyController.getFullTree.bind(teamHierarchyController));
+// Full team tree (managers only; dealer-scoped in controller)
+router.get(
+  '/hierarchy/tree',
+  authorize(UserRole.ADMIN, UserRole.PROJECT_HEAD, UserRole.DEALER_ADMIN),
+  teamHierarchyController.getFullTree.bind(teamHierarchyController)
+);
 
-// Check supervision relationship
-router.get('/hierarchy/check-supervision', teamHierarchyController.checkSupervision.bind(teamHierarchyController));
+// Check supervision relationship (managers only; dealer-scoped in controller)
+router.get(
+  '/hierarchy/check-supervision',
+  authorize(UserRole.ADMIN, UserRole.PROJECT_HEAD, UserRole.DEALER_ADMIN),
+  teamHierarchyController.checkSupervision.bind(teamHierarchyController)
+);
 
 // Team hierarchy management routes
 router.post(

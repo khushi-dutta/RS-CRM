@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Spin, Tooltip, message, Modal, Select, Input, InputNumber, DatePicker, Image, Form } from 'antd';
+import { Alert, Checkbox, Spin, Tooltip, message, Modal, Select, Input, InputNumber, DatePicker, Image, Form } from 'antd';
 import {
   Phone,
   Mail,
@@ -135,6 +135,8 @@ export const CustomerPage: React.FC = () => {
   const [teamRole, setTeamRole] = useState<TeamRole | null>(null);
   const [newAssignee, setNewAssignee] = useState<string>();
   const [downloading, setDownloading] = useState<string | null>(null);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelForm] = Form.useForm();
 
   const { data: customer, isLoading, error, refetch } = useQuery({
     queryKey: ['customer', id],
@@ -158,6 +160,23 @@ export const CustomerPage: React.FC = () => {
   );
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['customer', id] });
+
+  const cancelCustomerMutation = useMutation({
+    mutationFn: (values: { reason: string; refundAmount?: number; returnStock?: boolean }) =>
+      api.post(`/customers/${id}/cancel`, values),
+    onSuccess: () => {
+      message.success('Customer cancelled and records updated.');
+      setCancelOpen(false);
+      cancelForm.resetFields();
+      refresh();
+      queryClient.invalidateQueries({ queryKey: ['project-head-board'] });
+    },
+    onError: (err) => message.error(errorText(err, 'Could not cancel customer.')),
+  });
+
+  const canCancelCustomer = Boolean(
+    role && ['ADMIN', 'PROJECT_HEAD', 'DEALER_ADMIN'].includes(role) && !customer?.isCancelled
+  );
 
   const { data: candidates, isFetching: loadingCandidates, isError: candidatesFailed } = useQuery({
     queryKey: ['users', teamRole?.role],
@@ -254,7 +273,17 @@ export const CustomerPage: React.FC = () => {
     );
   }
 
-  const { can, proposal, invoices, payments, documents, activity, bomItems, docChecklist, stage } = customer;
+  const {
+    can = {},
+    proposal,
+    invoices = [],
+    payments = [],
+    documents = [],
+    activity = [],
+    bomItems = [],
+    docChecklist,
+    stage,
+  } = customer;
 
   const copyToClipboard = async (text: string, what: string) => {
     try {
@@ -290,7 +319,7 @@ export const CustomerPage: React.FC = () => {
   const steps = [
     { title: 'Deal Closed', done: true },
     { title: 'Documentation', done: !!docChecklist?.completedAt },
-    { title: 'Site Survey', done: customer.siteSurveys.some((s: any) => s.bomGenerated) },
+    { title: 'Site Survey', done: (customer.siteSurveys || []).some((s: any) => s.bomGenerated) },
     { title: 'Parts Dispatched', done: bomItems.length > 0 && bomItems.every((i: any) => i.status === 'DISPATCHED') },
     { title: 'Installation', done: customer.status !== 'ACTIVE' },
     { title: 'Completed', done: customer.status === 'COMPLETED' },
@@ -299,7 +328,7 @@ export const CustomerPage: React.FC = () => {
   const needsInstaller = !customer.installationUser && ['SURVEY', 'MATERIAL', 'INSTALLATION'].includes(stage);
   const currentStep = steps.findIndex((s) => !s.done);
 
-  const nextVisit = customer.visits.find(
+  const nextVisit = (customer.visits || []).find(
     (v: any) => v.status === 'SCHEDULED' && dayjs(v.scheduledAt).isAfter(dayjs().startOf('day'))
   );
 
@@ -351,7 +380,10 @@ export const CustomerPage: React.FC = () => {
                 <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] m-0">
                   {customer.name}
                 </h1>
-                <StatusBadge status={customer.status} label={STATUS_LABELS[customer.status] || customer.status} />
+                <StatusBadge
+                  status={customer.isCancelled ? 'REJECTED' : customer.status}
+                  label={customer.isCancelled ? 'Cancelled' : STATUS_LABELS[customer.status] || customer.status}
+                />
               </div>
 
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1.5 text-[13px] text-[#6E6E73]">
@@ -405,9 +437,35 @@ export const CustomerPage: React.FC = () => {
             <Button variant="secondary" size="compact" icon={<Printer size={14} />} onClick={() => window.print()}>
               Print
             </Button>
+            {canCancelCustomer && (
+              <Button
+                variant="destructive"
+                size="compact"
+                icon={<UserX size={14} />}
+                onClick={() => setCancelOpen(true)}
+              >
+                Cancel Customer
+              </Button>
+            )}
           </div>
         </div>
       </Card>
+
+      {customer.isCancelled && (
+        <Alert
+          type="error"
+          showIcon
+          message="Customer Cancelled"
+          description={
+            <>
+              Reason: <strong>{customer.cancellationInfo?.reason || 'Not recorded'}</strong>
+              {Number(customer.cancellationInfo?.refundAmount || 0) > 0 &&
+                ` · Planned Refund: ${formatCurrency(Number(customer.cancellationInfo.refundAmount))}`}
+              {customer.cancellationInfo?.returnStock ? ' · Dispatched stock returned to warehouse' : ''}
+            </>
+          }
+        />
+      )}
 
       {/* KPI Summary Strip */}
       <KpiStrip cols={can.viewFinance ? 4 : 3}>
@@ -910,6 +968,43 @@ export const CustomerPage: React.FC = () => {
             </div>
           </div>
         )}
+      </Modal>
+
+      <Modal
+        title="Cancel Customer Order"
+        open={cancelOpen}
+        onCancel={() => setCancelOpen(false)}
+        footer={null}
+        width={480}
+      >
+        <Form
+          form={cancelForm}
+          layout="vertical"
+          initialValues={{ refundAmount: 0, returnStock: true }}
+          onFinish={(vals) => cancelCustomerMutation.mutate(vals)}
+        >
+          <Form.Item
+            name="reason"
+            label="Cancellation Reason"
+            rules={[{ required: true, message: 'Enter cancellation reason' }]}
+          >
+            <Input.TextArea rows={3} placeholder="Customer cancelled project due to..." />
+          </Form.Item>
+          <Form.Item name="refundAmount" label="Planned Refund Amount (₹)">
+            <InputNumber min={0} className="w-full" />
+          </Form.Item>
+          <Form.Item name="returnStock" valuePropName="checked">
+            <Checkbox>Return dispatched BOM items back into warehouse inventory</Checkbox>
+          </Form.Item>
+          <div className="flex justify-end gap-2 pt-3 border-t border-[rgba(0,0,0,0.07)]">
+            <Button variant="secondary" onClick={() => setCancelOpen(false)}>
+              Keep Active
+            </Button>
+            <Button variant="destructive" type="submit" loading={cancelCustomerMutation.isPending}>
+              Confirm Cancellation
+            </Button>
+          </div>
+        </Form>
       </Modal>
     </div>
   );

@@ -3,13 +3,20 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api as backendApi } from '../../lib/api';
 import { Card, Button, Form, Input, Select, InputNumber, Upload, message, Tabs, Typography, Spin, Popconfirm } from 'antd';
+import type { UploadFile } from 'antd';
 import { EnvironmentOutlined, CheckCircleOutlined, UploadOutlined, ClearOutlined, SaveOutlined, CarOutlined } from '@ant-design/icons';
 import SignatureCanvas from 'react-signature-canvas';
 import VisitOutcomeModal from '../../components/VisitOutcomeModal';
+import { ACCEPTED_FILES, fileProblem } from '../../lib/documents';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
 const { TextArea } = Input;
+
+const VISIT_FILES = [
+  { field: 'aadhaar_front', title: 'Aadhaar Front' },
+  { field: 'electricity_bill', title: 'Electricity Bill' },
+];
 
 export default function VisitDetail() {
   const { id } = useParams();
@@ -22,6 +29,7 @@ export default function VisitDetail() {
   const [checkInStatus, setCheckInStatus] = useState<any>(null);
   
   const [outcomeOpen, setOutcomeOpen] = useState(false);
+  const [files, setFiles] = useState<Record<string, UploadFile[]>>({});
   const [form] = Form.useForm();
   const showError = (fallback: string) => (err: any) => message.error(err.response?.data?.error?.message || fallback);
   
@@ -99,7 +107,11 @@ export default function VisitDetail() {
     mutationFn: async (formData: FormData) => backendApi.post(`/visits/${id}/documents`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' }
     }),
-    onSuccess: () => message.success('Documents & Signature uploaded successfully.'),
+    onSuccess: () => {
+      message.success('Documents & Signature uploaded successfully.');
+      setFiles({});
+      sigPad.current?.clear();
+    },
     onError: showError('The documents were not uploaded. Please try again.')
   });
 
@@ -144,10 +156,17 @@ export default function VisitDetail() {
   const submitDocForm = async () => {
     if (sigPad.current?.isEmpty()) return message.error('Signature is required to complete documentation.');
     
-    // Simulate dummy files if none selected, or capture from state (simplified here)
+    const chosen = VISIT_FILES.flatMap(({ field }) => {
+      const file = files[field]?.[0]?.originFileObj;
+      return file ? [{ field, file }] : [];
+    });
+    const problem = fileProblem(chosen.map((c) => c.file));
+    if (problem) return message.error(problem);
+
     const formData = new FormData();
-    formData.append('signature', sigPad.current?.getTrimmedCanvas().toDataURL('image/png'));
-    // we would append File blocks here for the actual images.
+    // getTrimmedCanvas() crashes in Vite builds, so the whole canvas is sent
+    formData.append('signature', sigPad.current.getCanvas().toDataURL('image/png'));
+    chosen.forEach(({ field, file }) => formData.append(field, file));
     uploadDocsMutation.mutate(formData);
   };
 
@@ -200,16 +219,21 @@ export default function VisitDetail() {
               children: (
                 <div className="space-y-6">
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <Card size="small" title="Aadhaar Front">
-                      <Upload maxCount={1} beforeUpload={() => false} listType="picture" capture="environment">
-                        <Button icon={<UploadOutlined />}>Camera/Upload</Button>
-                      </Upload>
-                    </Card>
-                    <Card size="small" title="Electricity Bill">
-                      <Upload maxCount={1} beforeUpload={() => false} listType="picture" capture="environment">
-                        <Button icon={<UploadOutlined />}>Camera/Upload</Button>
-                      </Upload>
-                    </Card>
+                    {VISIT_FILES.map(({ field, title }) => (
+                      <Card key={field} size="small" title={title}>
+                        <Upload
+                          maxCount={1}
+                          accept={ACCEPTED_FILES}
+                          beforeUpload={() => false}
+                          fileList={files[field] || []}
+                          onChange={({ fileList }) => setFiles((prev) => ({ ...prev, [field]: fileList }))}
+                          listType="picture"
+                          capture="environment"
+                        >
+                          <Button icon={<UploadOutlined />}>Camera/Upload</Button>
+                        </Upload>
+                      </Card>
+                    ))}
                   </div>
                   
                   <div>
@@ -236,7 +260,7 @@ export default function VisitDetail() {
         </Card>
       )}
 
-      {(visit.status === 'CHECKED_IN' || (visit.status === 'SCHEDULED' && isLeadVisit && !hasPosition)) && (
+      {(visit.status === 'CHECKED_IN' || (visit.status === 'SCHEDULED' && !hasPosition)) && (
         <div className="fixed bottom-0 left-0 right-0 p-4 bg-apple-cardLight dark:bg-apple-cardDark border-t lg:static lg:bg-transparent lg:p-0 lg:border-0 lg:mt-6 z-50">
           {isLeadVisit ? (
             <Button type="primary" size="large" className="w-full h-12 bg-emerald-600 hover:bg-emerald-500" icon={<CheckCircleOutlined />} onClick={() => setOutcomeOpen(true)}>

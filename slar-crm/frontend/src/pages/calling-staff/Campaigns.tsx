@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Form, Input, Select, DatePicker, Table, message } from 'antd';
+import { Alert, Form, Input, Select, DatePicker, Table, message } from 'antd';
 import { Plus, Upload, Eye } from 'lucide-react';
 import { useDropzone } from 'react-dropzone';
 import { useNavigate } from 'react-router-dom';
@@ -108,11 +108,7 @@ const Campaigns: React.FC = () => {
         await bulkUpload.mutateAsync(records);
       }
 
-      if (values.scheduleType === 'NOW') {
-        await updateStatus.mutateAsync({ id: newCamp.id, status: 'RUNNING' });
-      }
-
-      message.success('Campaign created successfully');
+      message.info('Campaign saved as draft. Automated WhatsApp & Email dispatch is coming soon.');
       setDrawerOpen(false);
       setCurrentStep(0);
       form.resetFields();
@@ -259,7 +255,7 @@ const Campaigns: React.FC = () => {
             layout="vertical"
             validateTrigger={['onBlur', 'onSubmit']}
             requiredMark={false}
-            initialValues={{ scheduleType: 'NOW' }}
+            initialValues={{ scheduleType: 'DRAFT' }}
           >
             <div className={currentStep === 0 ? 'block' : 'hidden'}>
               <Form.Item name="name" label="Campaign Name" rules={[{ required: true, message: 'Campaign name is required' }]}>
@@ -317,25 +313,17 @@ const Campaigns: React.FC = () => {
             </div>
 
             <div className={currentStep === 2 ? 'block' : 'hidden'}>
-              <Form.Item name="scheduleType" label="Delivery Schedule">
-                <Select>
-                  <Select.Option value="NOW">Send Immediately</Select.Option>
-                  <Select.Option value="LATER">Schedule for Later</Select.Option>
+              <Alert
+                type="info"
+                showIcon
+                className="mb-4"
+                message="Automated Email & WhatsApp sending is coming soon"
+                description="Campaign drafts and uploaded contact lists are saved to the database. Background sending workers will be enabled in a future release."
+              />
+              <Form.Item name="scheduleType" label="Delivery Status">
+                <Select disabled>
+                  <Select.Option value="DRAFT">Save as Draft (Automated Dispatch Coming Soon)</Select.Option>
                 </Select>
-              </Form.Item>
-
-              <Form.Item noStyle shouldUpdate={(prev, curr) => prev.scheduleType !== curr.scheduleType}>
-                {({ getFieldValue }) =>
-                  getFieldValue('scheduleType') === 'LATER' ? (
-                    <Form.Item name="scheduledAt" label="Date & Time" rules={[{ required: true, message: 'Select schedule time' }]}>
-                      <DatePicker
-                        showTime
-                        className="w-full"
-                        disabledDate={(d) => d && d.valueOf() < dayjs().startOf('day').valueOf()}
-                      />
-                    </Form.Item>
-                  ) : null
-                }
               </Form.Item>
             </div>
           </Form>

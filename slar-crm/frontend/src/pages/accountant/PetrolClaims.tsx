@@ -6,7 +6,7 @@ import backendApi from '../../lib/axios';
 import dayjs from 'dayjs';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
-import { StatusBadge } from '../../components/ui/Badge';
+import { Badge, StatusBadge } from '../../components/ui/Badge';
 import { SegmentedTabs } from '../../components/ui/DataTable';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
@@ -395,8 +395,36 @@ const PetrolClaims: React.FC = () => {
                                   <div className="text-[#6E6E73]">
                                     From: <span className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">{prevStop.name || `Lat: ${prevStop.lat.toFixed(4)}`}</span>
                                   </div>
-                                  <div className="text-[#6E6E73]">
-                                    To: <span className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">{stop.name || `Lat: ${stop.lat.toFixed(4)}`}</span>
+                                  <div className="text-[#6E6E73] flex flex-wrap items-center gap-2">
+                                    <span>
+                                      To: <span className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">{stop.name || `Lat: ${stop.lat.toFixed(4)}`}</span>
+                                    </span>
+                                    {stop.verificationStatus && (
+                                      <Badge
+                                        variant={
+                                          stop.verificationStatus === 'VERIFIED'
+                                            ? 'success'
+                                            : stop.verificationStatus === 'OFFICE'
+                                            ? 'info'
+                                            : stop.verificationStatus === 'SCHEDULED_ONLY'
+                                            ? 'warning'
+                                            : 'danger'
+                                        }
+                                      >
+                                        {stop.verificationStatus === 'VERIFIED'
+                                          ? `Visit Verified${stop.matchedVisitName ? `: ${stop.matchedVisitName}` : ''}`
+                                          : stop.verificationStatus === 'OFFICE'
+                                          ? 'Office Location'
+                                          : stop.verificationStatus === 'SCHEDULED_ONLY'
+                                          ? `Scheduled Only${stop.matchedVisitName ? ` (${stop.matchedVisitName})` : ''}`
+                                          : 'Unverified Stop'}
+                                      </Badge>
+                                    )}
+                                    {typeof stop.distanceFromVisitMeters === 'number' && (
+                                      <span className="text-[11px] text-[#86868B] tabular-nums">
+                                        ({stop.distanceFromVisitMeters} m from visit)
+                                      </span>
+                                    )}
                                   </div>
                                 </div>
                                 <div className="flex items-center gap-2.5">

@@ -134,7 +134,33 @@ export function requireCustomerPermission(user: JwtPayload, permission: keyof Re
   }
 }
 
-/** Documents that state the price stay with the roles that may see it. */
+const AADHAAR_VIEWERS: string[] = [
+  UserRole.ADMIN,
+  UserRole.PROJECT_HEAD,
+  UserRole.DOCUMENTATION,
+  UserRole.SALESPERSON,
+  UserRole.DEALER_ADMIN,
+];
+
+/** Documents that state the price or Aadhaar KYC stay with the roles that need them. */
 export function documentScope(user: JwtPayload) {
-  return customerPermissions(user.role).viewFinance ? {} : { type: { notIn: ['INVOICE', 'AGREEMENT'] as any[] } };
+  const excluded: string[] = [];
+  if (!customerPermissions(user.role).viewFinance) {
+    excluded.push('INVOICE', 'AGREEMENT');
+  }
+  if (!AADHAAR_VIEWERS.includes(user.role)) {
+    excluded.push('AADHAAR_FRONT', 'AADHAAR_BACK');
+  }
+  return excluded.length ? { type: { notIn: excluded as any[] } } : {};
+}
+
+export function parsePageParams(query: Record<string, any>, defaultLimit = 50, maxLimit = 200) {
+  const pageRaw = Number(query?.page);
+  const limitRaw = Number(query?.limit);
+  const page = Number.isFinite(pageRaw) && pageRaw >= 1 ? Math.floor(pageRaw) : 1;
+  const limit = Number.isFinite(limitRaw) && limitRaw >= 1
+    ? Math.min(maxLimit, Math.floor(limitRaw))
+    : defaultLimit;
+  const skip = (page - 1) * limit;
+  return { page, limit, skip };
 }

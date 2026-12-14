@@ -36,6 +36,7 @@ import { initSocket } from './lib/socket';
 import { errorHandler } from './middlewares/errorHandler';
 import { requestLogger } from './middlewares/logger';
 import { apiLimiter } from './middlewares/rateLimiter';
+import { isAllowedOrigin } from './utils/cors';
 import userRoutes from './routes/user.routes';
 import taskRoutes from './routes/task.routes';
 import notificationRoutes from './routes/notification.routes';
@@ -58,6 +59,9 @@ const logger = winston.createLogger({
 });
 
 export const app = express();
+const trustProxy = process.env.TRUST_PROXY;
+app.set('trust proxy', trustProxy ? (Number.isNaN(Number(trustProxy)) ? trustProxy : Number(trustProxy)) : 1);
+
 const httpServer = createServer(app);
 export const io = initSocket(httpServer);
 
@@ -85,16 +89,9 @@ app.use(helmet({
 }));
 
 // Security: Strict CORS configuration
-const allowedOrigins = process.env.FRONTEND_URL 
-  ? process.env.FRONTEND_URL.split(',').map(url => url.trim())
-  : ['http://localhost:5173'];
-
 app.use(cors({
   origin: (origin, callback) => {
-    // Allow requests with no origin (mobile apps, Postman, etc.)
-    if (!origin) return callback(null, true);
-    
-    if (allowedOrigins.includes(origin) || /^http:\/\/localhost:\d+$/.test(origin)) {
+    if (isAllowedOrigin(origin)) {
       callback(null, true);
     } else {
       callback(new Error('Not allowed by CORS'));
@@ -105,7 +102,12 @@ app.use(cors({
   allowedHeaders: ['Content-Type', 'Authorization']
 }));
 
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({
+  limit: '10mb',
+  verify: (req: any, _res, buf) => {
+    req.rawBody = buf;
+  },
+}));
 app.use(requestLogger);
 app.use('/api', apiLimiter);
 

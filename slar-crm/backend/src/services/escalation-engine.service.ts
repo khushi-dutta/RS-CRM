@@ -1,11 +1,9 @@
-import { PrismaClient, TaskStatus, EscalationStatus } from '@prisma/client';
+import { TaskStatus, EscalationStatus } from '@prisma/client';
 import { JwtPayload } from '@slar-crm/shared';
+import { prisma } from '../lib/clients';
 import { getIO } from '../lib/socket';
-import { teamHierarchyService } from './team-hierarchy.service';
 import { sendNotification } from './notification.service';
 import { HttpError, escalationScope } from '../utils/access';
-
-const prisma = new PrismaClient();
 
 export interface EscalationEvent {
   taskId: string;
@@ -44,20 +42,21 @@ export class EscalationEngineService {
   /**
    * Main entry point: check all overdue tasks and escalate as needed
    */
-  async checkOverdueTasks(): Promise<EscalationEvent[]> {
+  async checkOverdueTasks(actor?: JwtPayload): Promise<EscalationEvent[]> {
     const now = new Date();
     const escalations: EscalationEvent[] = [];
 
-    // Find all overdue tasks (past due date, not completed/cancelled)
+    // Find all overdue tasks (past due date, not completed/cancelled), scoped to actor's dealer if applicable
     const overdueTasks = await prisma.task.findMany({
       where: {
         status: { notIn: [TaskStatus.COMPLETED, TaskStatus.CANCELLED] },
         dueDate: { lt: now },
         assignedTo: { not: null },
+        ...(actor?.dealerId ? { assignee: { dealerId: actor.dealerId } } : {}),
       },
       include: {
         assignee: {
-          select: { id: true, name: true, email: true, phone: true },
+          select: { id: true, name: true, email: true, phone: true, dealerId: true },
         },
       },
     });
@@ -143,16 +142,27 @@ export class EscalationEngineService {
    * Get the direct supervisor for a user
    */
   private async getSupervisor(userId: string): Promise<{ id: string; name: string; email: string; phone: string | null } | null> {
-    const hierarchy = await prisma.teamHierarchy.findUnique({
-      where: { userId },
-    });
+    const [hierarchy, assignee] = await Promise.all([
+      prisma.teamHierarchy.findUnique({ where: { userId } }),
+      prisma.user.findUnique({ where: { id: userId }, select: { dealerId: true } }),
+    ]);
 
     if (!hierarchy?.supervisorId) {
-      // Fall back to PROJECT_HEAD if no hierarchy supervisor
-      return prisma.user.findFirst({
-        where: { role: 'PROJECT_HEAD', isActive: true },
+      const dealerScope = assignee?.dealerId ?? null;
+      // Fall back to PROJECT_HEAD in the same dealer (or main company if assignee has no dealer)
+      const projectHead = await prisma.user.findFirst({
+        where: { role: 'PROJECT_HEAD', isActive: true, dealerId: dealerScope },
         select: { id: true, name: true, email: true, phone: true },
       });
+      if (projectHead) return projectHead;
+
+      if (dealerScope) {
+        return prisma.user.findFirst({
+          where: { role: 'DEALER_ADMIN', isActive: true, dealerId: dealerScope },
+          select: { id: true, name: true, email: true, phone: true },
+        });
+      }
+      return null;
     }
 
     return prisma.user.findUnique({
@@ -242,19 +252,23 @@ export class EscalationEngineService {
   /**
    * Manually escalate a specific task
    */
-  async escalateTask(taskId: string, reason: string = 'MANUAL_ESCALATION'): Promise<void> {
+  async escalateTask(taskId: string, reason: string = 'MANUAL_ESCALATION', actor?: JwtPayload): Promise<void> {
     const task = await prisma.task.findUnique({
       where: { id: taskId },
-      include: { assignee: true },
+      include: { assignee: { select: { id: true, name: true, email: true, phone: true, dealerId: true } } },
     });
 
     if (!task || !task.assignedTo) {
-      throw new Error('Task not found or not assigned');
+      throw new HttpError(404, 'NOT_FOUND', 'Task not found or not assigned');
+    }
+
+    if (actor?.dealerId && task.assignee?.dealerId !== actor.dealerId) {
+      throw new HttpError(403, 'FORBIDDEN', 'You cannot escalate tasks belonging to another dealer');
     }
 
     const supervisor = await this.getSupervisor(task.assignedTo);
     if (!supervisor) {
-      throw new Error('No supervisor found for task assignee');
+      throw new HttpError(400, 'NO_SUPERVISOR', 'No supervisor found for task assignee');
     }
 
     const daysPastDue = task.dueDate

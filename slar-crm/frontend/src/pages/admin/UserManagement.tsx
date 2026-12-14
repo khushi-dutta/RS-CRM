@@ -3,6 +3,7 @@ import { Modal, Select, Form, Input, Row, Col, message, Popconfirm } from 'antd'
 import { UserPlus, Key, EyeOff, Edit, Mail, Phone, MapPin, Shield } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import backendApi from '../../lib/axios';
+import { errorText } from '../../lib/documents';
 import TemporaryPasswordModal, { TemporaryPassword } from '../../components/TemporaryPasswordModal';
 import { Button } from '../../components/ui/Button';
 import { StatusBadge } from '../../components/ui/Badge';
@@ -24,6 +25,8 @@ const UserManagement: React.FC = () => {
   const [editingUser, setEditingUser] = useState<any>(null);
   const [temporaryPassword, setTemporaryPassword] = useState<TemporaryPassword | null>(null);
   const [saving, setSaving] = useState(false);
+  const [reassignUserId, setReassignUserId] = useState<string | undefined>(undefined);
+  const [deactivating, setDeactivating] = useState(false);
 
   usePageHeader(
     {
@@ -50,6 +53,17 @@ const UserManagement: React.FC = () => {
       return res.data.data || [];
     },
   });
+
+  const { data: zones = [] } = useQuery({
+    queryKey: ['zones'],
+    queryFn: async () => {
+      const res = await backendApi.get('/zones');
+      return res.data.data || [];
+    },
+  });
+
+  const createRole = Form.useWatch('role', form);
+  const editRole = Form.useWatch('role', editForm);
 
   const filteredUsers = useMemo(() => {
     const q = searchText.trim().toLowerCase();
@@ -101,9 +115,50 @@ const UserManagement: React.FC = () => {
     }
   };
 
-  const handleDeactivate = () => {
-    message.success(`User ${deactivateModal.name} deactivated and assignments transferred.`);
-    setDeactivateModal(null);
+  const needsReassignment =
+    deactivateModal?.role === 'SALESPERSON' ||
+    deactivateModal?.role === 'DOCUMENTATION' ||
+    deactivateModal?.role === 'INSTALLATION';
+
+  const fallbackCandidates = useMemo(() => {
+    if (!deactivateModal || !needsReassignment) return [];
+    return users.filter(
+      (u: any) =>
+        u.isActive &&
+        u.id !== deactivateModal.id &&
+        u.role === deactivateModal.role &&
+        (deactivateModal.dealerId ? u.dealerId === deactivateModal.dealerId : !u.dealerId)
+    );
+  }, [users, deactivateModal, needsReassignment]);
+
+  const handleDeactivate = async () => {
+    if (!deactivateModal) return;
+    if (needsReassignment && fallbackCandidates.length > 0 && !reassignUserId) {
+      message.warning('Select a fallback operator to transfer open pipeline customers');
+      return;
+    }
+
+    const payload: Record<string, string | undefined> = {};
+    if (deactivateModal.role === 'SALESPERSON' && reassignUserId) {
+      payload.reassignSalespersonId = reassignUserId;
+    } else if (deactivateModal.role === 'DOCUMENTATION' && reassignUserId) {
+      payload.reassignDocId = reassignUserId;
+    } else if (deactivateModal.role === 'INSTALLATION' && reassignUserId) {
+      payload.reassignInstallerId = reassignUserId;
+    }
+
+    try {
+      setDeactivating(true);
+      await backendApi.delete(`/admin/users/${deactivateModal.id}`, { data: payload });
+      message.success(`User ${deactivateModal.name} deactivated`);
+      setDeactivateModal(null);
+      setReassignUserId(undefined);
+      refetch();
+    } catch (error: any) {
+      message.error(errorText(error, 'Failed to deactivate user'));
+    } finally {
+      setDeactivating(false);
+    }
   };
 
   const resetPassword = async (record: any) => {
@@ -137,7 +192,7 @@ const UserManagement: React.FC = () => {
       title: 'Zone',
       dataIndex: 'zone',
       key: 'zone',
-      render: (t: string) => <span className="text-[#6E6E73]">{t || '—'}</span>,
+      render: (z: any) => <span className="text-[#6E6E73]">{z?.name || (typeof z === 'string' ? z : '—')}</span>,
     },
     {
       title: 'Status',
@@ -193,7 +248,10 @@ const UserManagement: React.FC = () => {
               variant="ghost"
               size="icon"
               aria-label="Deactivate user"
-              onClick={() => setDeactivateModal(r)}
+              onClick={() => {
+                setReassignUserId(undefined);
+                setDeactivateModal(r);
+              }}
               icon={<EyeOff size={14} strokeWidth={1.5} className="text-[#B91C1C]" />}
             />
           )}
@@ -298,7 +356,7 @@ const UserManagement: React.FC = () => {
                         </div>
                         <div className="flex items-center gap-2.5 text-[13.5px]">
                           <MapPin size={15} strokeWidth={1.5} className="text-[#86868B]" />
-                          <span>Zone: {selectedUser.zone || 'Unassigned'}</span>
+                          <span>Zone: {selectedUser.zone?.name || (typeof selectedUser.zone === 'string' ? selectedUser.zone : 'Unassigned')}</span>
                         </div>
                         <div className="flex items-center gap-2.5 text-[13.5px]">
                           <Shield size={15} strokeWidth={1.5} className="text-[#86868B]" />
@@ -381,9 +439,17 @@ const UserManagement: React.FC = () => {
           </Row>
           <Row gutter={16}>
             <Col xs={24} sm={12}>
-              <Form.Item label="Operational Zone" name="zoneId">
-                <Select placeholder="Assign zone">
-                  <Option value="N_DEL">North Delhi</Option>
+              <Form.Item
+                label="Operational Zone"
+                name="zoneId"
+                rules={createRole === 'SALESPERSON' ? [{ required: true, message: 'Zone is required for salespeople' }] : undefined}
+              >
+                <Select allowClear placeholder="Assign zone">
+                  {zones.map((z: any) => (
+                    <Option key={z.id} value={z.id}>
+                      {z.name}{z.city ? ` (${z.city})` : ''}
+                    </Option>
+                  ))}
                 </Select>
               </Form.Item>
             </Col>
@@ -435,6 +501,21 @@ const UserManagement: React.FC = () => {
           </Row>
           <Row gutter={16}>
             <Col xs={24} sm={12}>
+              <Form.Item
+                label="Operational Zone"
+                name="zoneId"
+                rules={editRole === 'SALESPERSON' ? [{ required: true, message: 'Zone is required for salespeople' }] : undefined}
+              >
+                <Select allowClear placeholder="Assign zone">
+                  {zones.map((z: any) => (
+                    <Option key={z.id} value={z.id}>
+                      {z.name}{z.city ? ` (${z.city})` : ''}
+                    </Option>
+                  ))}
+                </Select>
+              </Form.Item>
+            </Col>
+            <Col xs={24} sm={12}>
               <Form.Item label="Monthly Salary (₹)" name="monthlySalary">
                 <Input type="number" className="tabular-nums" />
               </Form.Item>
@@ -453,32 +534,55 @@ const UserManagement: React.FC = () => {
 
       {/* DEACTIVATE & REASSIGN MODAL */}
       <Modal
-        title={`Deactivate Agent — ${deactivateModal?.name || ''}`}
+        title={`Deactivate User — ${deactivateModal?.name || ''}`}
         open={!!deactivateModal}
-        onCancel={() => setDeactivateModal(null)}
+        onCancel={() => {
+          if (deactivating) return;
+          setDeactivateModal(null);
+          setReassignUserId(undefined);
+        }}
         footer={null}
         width={480}
       >
         <div className="bg-[#FEECEC] text-[#B91C1C] px-3.5 py-2.5 rounded-[8px] text-[12.5px] mb-4">
-          <strong className="block mb-0.5">Operational Reassignment Required</strong>
-          Deactivating an active profile requires transferring all pending pipeline tasks to a fallback operator.
+          <strong className="block mb-0.5">Session & Access Revocation</strong>
+          {needsReassignment
+            ? 'Deactivating this user will immediately end their active sessions and transfer their open customers to the selected operator.'
+            : 'Deactivating this user will immediately end their active sessions and block sign-in.'}
         </div>
 
-        <Form layout="vertical" requiredMark={false}>
-          <Form.Item label={`Fallback operator for ${deactivateModal?.role || ''} tasks`}>
-            <Select showSearch placeholder="Search fallback employee...">
-              <Option value="EMP-NEW">Rahul S. (Load: 8)</Option>
-              <Option value="EMP-OTH">Suresh K. (Load: 15)</Option>
-            </Select>
-          </Form.Item>
-        </Form>
+        {needsReassignment && (
+          <Form layout="vertical" requiredMark={false}>
+            <Form.Item label={`Fallback operator for ${deactivateModal?.role || ''} customers`}>
+              <Select
+                showSearch
+                optionFilterProp="label"
+                placeholder={fallbackCandidates.length ? 'Select fallback employee...' : 'No active operator with same role available'}
+                value={reassignUserId}
+                onChange={(val) => setReassignUserId(val)}
+                disabled={fallbackCandidates.length === 0}
+                options={fallbackCandidates.map((u: any) => ({
+                  value: u.id,
+                  label: `${u.name} (${u.email})`,
+                }))}
+              />
+            </Form.Item>
+          </Form>
+        )}
 
         <div className="flex justify-end gap-2 mt-4 pt-4 border-t border-[rgba(0,0,0,0.07)]">
-          <Button variant="secondary" onClick={() => setDeactivateModal(null)}>
+          <Button
+            variant="secondary"
+            disabled={deactivating}
+            onClick={() => {
+              setDeactivateModal(null);
+              setReassignUserId(undefined);
+            }}
+          >
             Cancel
           </Button>
-          <Button variant="destructive-solid" onClick={handleDeactivate}>
-            Confirm Reassignment
+          <Button variant="destructive-solid" loading={deactivating} onClick={handleDeactivate}>
+            Confirm Deactivation
           </Button>
         </div>
       </Modal>

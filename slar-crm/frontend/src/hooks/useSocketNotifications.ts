@@ -9,19 +9,16 @@ let socket: Socket | null = null;
 
 export function useSocketNotifications() {
   const user = useAuthStore((s) => s.user);
+  const accessToken = useAuthStore((s) => s.accessToken);
   const addNotification = useNotificationStore((s) => s.addNotification);
   const queryClient = useQueryClient();
 
   useEffect(() => {
-    if (!user?.id) return;
+    if (!user?.id || !accessToken) return;
 
     socket = io(import.meta.env.VITE_API_URL?.replace('/api', '') || 'http://localhost:4000', {
       transports: ['websocket'],
-    });
-
-    socket.on('connect', () => {
-      socket?.emit('join_user_room', user.id);
-      // Join global company-wide broadcast room for generic state syncs if needed, though we can stick to user rooms
+      auth: { token: accessToken },
     });
 
     socket.on('notification', (payload: AppNotification) => {
@@ -61,5 +58,5 @@ export function useSocketNotifications() {
       socket?.disconnect();
       socket = null;
     };
-  }, [user?.id, queryClient]);
+  }, [user?.id, accessToken, queryClient, addNotification]);
 }

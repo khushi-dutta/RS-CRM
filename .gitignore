@@ -12,6 +12,5 @@ graphify-out/
 .kiro/
 .claude/
 .vscode/
-.github/
 *.out
 

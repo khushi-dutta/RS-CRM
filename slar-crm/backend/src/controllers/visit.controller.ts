@@ -4,7 +4,7 @@ import { haversineDistance, getAddressCoordinates } from '../utils/geo';
 import { optimizeRoute } from '../services/route.service';
 import { getIO } from '../lib/socket';
 import { uploadBufferToS3, uploadBase64ToS3 } from '../utils/s3';
-import { HttpError, assertNotCustomer, findLeadForUser, findSalesperson, findVisitForUser, visitScope } from '../utils/access';
+import { HttpError, assertNotCustomer, findLeadForUser, findSalesperson, findVisitForUser, parsePageParams, visitScope } from '../utils/access';
 import { followUpEvent, splitAddress } from '../utils/lead';
 
 const ONE_HOUR = 60 * 60 * 1000;
@@ -55,17 +55,23 @@ export const listVisits = async (req: Request, res: Response, next: NextFunction
       where.scheduledAt = { gte: start, lte: end };
     }
 
-    const visits = await prisma.visit.findMany({
-      where,
-      include: {
-        lead: { select: { name: true, phone: true } },
-        customer: { select: { name: true, phone: true } },
-        assignee: { select: { name: true } }
-      },
-      orderBy: { scheduledAt: 'asc' }
-    });
+    const { page, limit, skip } = parsePageParams(req.query, 100);
+    const [visits, total] = await Promise.all([
+      prisma.visit.findMany({
+        where,
+        include: {
+          lead: { select: { name: true, phone: true } },
+          customer: { select: { name: true, phone: true } },
+          assignee: { select: { name: true } }
+        },
+        orderBy: { scheduledAt: 'asc' },
+        skip,
+        take: limit,
+      }),
+      prisma.visit.count({ where }),
+    ]);
 
-    res.json({ success: true, data: visits });
+    res.json({ success: true, data: visits, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } });
   } catch (err) { next(err); }
 };
 
@@ -212,11 +218,21 @@ export const rescheduleVisit = async (req: Request, res: Response, next: NextFun
 
 export const cancelVisit = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const visit = await findVisitForUser((req as any).user, req.params.id);
+    const user = (req as any).user;
+    const visit = await findVisitForUser(user, req.params.id);
     assertActiveVisit(visit);
-    const updated = await prisma.visit.update({
-      where: { id: visit.id },
-      data: { status: 'CANCELLED' }
+    const { leadId, customerId } = visit;
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const cancelled = await tx.visit.update({ where: { id: visit.id }, data: { status: 'CANCELLED' } });
+      // Without another visit the lead is no longer "visit scheduled", and somebody has to call the customer again
+      if (leadId && !(await tx.visit.count({ where: { leadId, status: { in: ['SCHEDULED', 'CHECKED_IN'] } } }))) {
+        await tx.lead.updateMany({ where: { id: leadId, status: 'VISIT_SCHEDULED' }, data: { status: 'FOLLOW_UP' } });
+      }
+      await tx.timelineEvent.create({
+        data: { leadId, customerId, eventType: 'VISIT_CANCELLED', description: 'Visit cancelled', performedBy: user.id },
+      });
+      return cancelled;
     });
     res.json({ success: true, data: updated });
   } catch(err) { next(err); }
@@ -518,5 +534,115 @@ export const checkInStatus = async (req: Request, res: Response, next: NextFunct
     const canCheckIn = distance <= 200;
 
     res.json({ success: true, data: { canCheckIn, distance: Math.round(distance), required: 200 } });
+  } catch (err) { next(err); }
+};
+
+export const getSalesDashboardStats = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const user = (req as any).user;
+    const now = new Date();
+    const startOfToday = new Date(now);
+    startOfToday.setHours(0, 0, 0, 0);
+    const twoWeeksAgo = new Date(now);
+    twoWeeksAgo.setDate(now.getDate() - 13);
+    twoWeeksAgo.setHours(0, 0, 0, 0);
+
+    const visitWhere: any = user.role === 'SALESPERSON' ? { assignedTo: user.id } : visitScope(user);
+    const leadWhere: any = user.role === 'SALESPERSON' ? { assignedSalesperson: user.id } : {};
+    if (user.dealerId) leadWhere.dealerId = user.dealerId;
+
+    const [todayVisits, recentVisits, recentLeads, unvisitedLeads] = await Promise.all([
+      prisma.visit.findMany({
+        where: { ...visitWhere, scheduledAt: { gte: startOfToday } },
+        orderBy: [{ checkInAt: 'asc' }, { scheduledAt: 'asc' }],
+        select: { id: true, status: true, lat: true, lng: true, checkInLat: true, checkInLng: true, scheduledAt: true, checkInAt: true },
+      }),
+      prisma.visit.findMany({
+        where: { ...visitWhere, scheduledAt: { gte: twoWeeksAgo } },
+        select: { scheduledAt: true, status: true },
+      }),
+      prisma.lead.findMany({
+        where: { ...leadWhere, createdAt: { gte: twoWeeksAgo } },
+        select: { createdAt: true },
+      }),
+      prisma.lead.findMany({
+        where: { ...leadWhere, status: { in: ['NEW', 'FOLLOW_UP'] } },
+        select: { id: true, name: true, lat: true, lng: true },
+        orderBy: { createdAt: 'asc' },
+        take: 25,
+      }),
+    ]);
+
+    // Real consecutive Haversine distance across today's checked-in / completed stops
+    const doneStops = todayVisits.filter((v) => v.status === 'CHECKED_IN' || v.status === 'COMPLETED');
+    let metersToday = 0;
+    for (let i = 1; i < doneStops.length; i++) {
+      const a = doneStops[i - 1];
+      const b = doneStops[i];
+      const aLat = a.checkInLat ?? a.lat;
+      const aLng = a.checkInLng ?? a.lng;
+      const bLat = b.checkInLat ?? b.lat;
+      const bLng = b.checkInLng ?? b.lng;
+      if (aLat != null && aLng != null && bLat != null && bLng != null) {
+        metersToday += haversineDistance(aLat, aLng, bLat, bLng);
+      }
+    }
+    const distanceTodayKm = Math.round((metersToday / 1000) * 10) / 10;
+
+    // Weekly activity comparison (last 7 days vs previous 7 days)
+    const weeklyActivity = [];
+    for (let offset = 6; offset >= 0; offset--) {
+      const currDate = new Date(now);
+      currDate.setDate(now.getDate() - offset);
+      const currKey = currDate.toISOString().slice(0, 10);
+
+      const prevDate = new Date(currDate);
+      prevDate.setDate(currDate.getDate() - 7);
+      const prevKey = prevDate.toISOString().slice(0, 10);
+
+      const countFor = (key: string) =>
+        recentVisits.filter((v) => new Date(v.scheduledAt).toISOString().slice(0, 10) === key).length +
+        recentLeads.filter((l) => new Date(l.createdAt).toISOString().slice(0, 10) === key).length;
+
+      weeklyActivity.push({
+        day: currDate.toLocaleDateString('en-US', { weekday: 'short' }),
+        current: countFor(currKey),
+        prev: countFor(prevKey),
+      });
+    }
+
+    // Closest unvisited lead based on real coordinates (from last checked-in visit or first visit with coords)
+    const refStop = [...doneStops].reverse().find((s) => (s.checkInLat ?? s.lat) != null)
+      || todayVisits.find((s) => s.lat != null);
+    const refLat = refStop ? (refStop.checkInLat ?? refStop.lat) : null;
+    const refLng = refStop ? (refStop.checkInLng ?? refStop.lng) : null;
+
+    let closestLead: { id: string; name: string; distanceKm: number | null } | null = null;
+    if (unvisitedLeads.length > 0) {
+      if (refLat != null && refLng != null) {
+        let bestDist = Infinity;
+        for (const lead of unvisitedLeads) {
+          if (lead.lat != null && lead.lng != null) {
+            const dist = haversineDistance(refLat, refLng, lead.lat, lead.lng) / 1000;
+            if (dist < bestDist) {
+              bestDist = dist;
+              closestLead = { id: lead.id, name: lead.name, distanceKm: Math.round(dist * 10) / 10 };
+            }
+          }
+        }
+      }
+      if (!closestLead) {
+        closestLead = { id: unvisitedLeads[0].id, name: unvisitedLeads[0].name, distanceKm: null };
+      }
+    }
+
+    res.json({
+      success: true,
+      data: {
+        distanceTodayKm,
+        weeklyActivity,
+        closestLead,
+      },
+    });
   } catch (err) { next(err); }
 };

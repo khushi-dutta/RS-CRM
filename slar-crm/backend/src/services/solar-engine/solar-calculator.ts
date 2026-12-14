@@ -175,9 +175,9 @@ export function calculateAnnualGeneration(input: {
   
   const baseLossFactor = (1 - soilingLoss) * (1 - dcCableLoss) * (1 - acCableLoss) * (1 - lidLoss) * (1 - mismatchLoss);
   
-  const tempCoeffPmax = panelSpec ? panelSpec.tempCoeffVoc : -0.0035; // approx -0.35%/C if missing
-  const invEfficiency = inverterSpec ? inverterSpec.efficiency : 0.97;
-  const invCapacityKw = inverterSpec ? inverterSpec.capacityKw : systemKw; // assume 1 DC:AC if missing
+  const tempCoeffPmax = panelSpec?.tempCoeffVoc ?? -0.0035; // approx -0.35%/C if missing
+  const invEfficiency = inverterSpec?.efficiency ?? 0.97;
+  const invCapacityKw = inverterSpec?.capacityKw ?? systemKw; // assume 1 DC:AC if missing
 
   const generateMonthlyPSH = (monthIdx: number, lat: number) => {
     const basePsh = [4.8, 5.2, 5.8, 6.2, 6.5, 5.5, 4.5, 4.8, 5.2, 5.5, 5.0, 4.6];

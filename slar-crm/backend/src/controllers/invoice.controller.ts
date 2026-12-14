@@ -3,6 +3,7 @@ import { prisma } from '../lib/clients';
 import { HttpError, customerScope, findCustomerForUser, requireCustomerPermission } from '../utils/access';
 import { closeDeal, previewDeal } from '../services/deal.service';
 import { generateInvoicePDF, InvoiceLineItem } from '../services/invoice.service';
+import { requireCompanyProfile } from '../services/settings.service';
 
 /** Throws unless the user may see money and the invoice belongs to one of their customers. */
 async function assertInvoiceAccess(user: any, id: string) {
@@ -95,19 +96,24 @@ export const sendInvoice = async (req: Request, res: Response, next: NextFunctio
     });
     if (!invoice) return res.status(404).json({ success: false, error: { message: 'Invoice not found' } });
 
-    await prisma.invoice.update({ where: { id: invoice.id }, data: { status: 'SENT', sentAt: new Date() } });
+    // Only a draft becomes SENT: an invoice that is paid, part-paid or overdue keeps that status
+    await prisma.invoice.updateMany({ where: { id: invoice.id, status: 'DRAFT' }, data: { status: 'SENT' } });
+    await prisma.invoice.update({ where: { id: invoice.id }, data: { sentAt: new Date() } });
 
-    // TODO: integrate WhatsApp/email with actual message broker
     await prisma.timelineEvent.create({
       data: {
         customerId: invoice.customerId,
         eventType: 'INVOICE_SENT',
-        description: `Invoice ${invoice.invoiceNumber} resent to ${invoice.customer.phone} / ${invoice.customer.email || 'email N/A'}`,
+        description: `Invoice ${invoice.invoiceNumber} marked as sent (manual delivery — automated Email/WhatsApp delivery is coming soon)`,
         performedBy: (req as any).user.id,
       },
     });
 
-    res.json({ success: true, message: 'Invoice resent to customer.' });
+    res.json({
+      success: true,
+      deliveryStatus: 'COMING_SOON',
+      message: 'Invoice marked as sent. Automated email and WhatsApp delivery is coming soon — please download and share the PDF manually.',
+    });
   } catch (err) { next(err); }
 };
 
@@ -116,10 +122,13 @@ export const sendInvoice = async (req: Request, res: Response, next: NextFunctio
 export const downloadInvoicePDF = async (req: Request, res: Response, next: NextFunction) => {
   try {
     await assertInvoiceAccess((req as any).user, req.params.id);
-    const invoice = await prisma.invoice.findUnique({
-      where: { id: req.params.id },
-      include: { customer: true },
-    });
+    const [invoice, company] = await Promise.all([
+      prisma.invoice.findUnique({
+        where: { id: req.params.id },
+        include: { customer: true },
+      }),
+      requireCompanyProfile(),
+    ]);
     if (!invoice) return res.status(404).json({ success: false, error: { message: 'Invoice not found' } });
 
     const lineItems = (invoice.items as any[]).map((item: any) => ({
@@ -138,13 +147,16 @@ export const downloadInvoicePDF = async (req: Request, res: Response, next: Next
     const buffer = await generateInvoicePDF({
       invoiceNumber: invoice.invoiceNumber,
       invoiceDate: invoice.createdAt,
-      companyName: 'Slar Solar Private Limited',
-      companyAddress: '123 Solar Tower, Connaught Place, New Delhi – 110001',
-      companyGSTIN: '07AAXCS1234P1Z5',
-      companyPAN: 'AAXCS1234P',
-      companyPhone: '+91-98765-43210',
-      companyEmail: 'info@slarsolar.com',
-      upiId: 'slarsolar@hdfcbank',
+      companyName: company.name,
+      companyAddress: company.address,
+      companyGSTIN: company.gstin,
+      companyPAN: company.pan,
+      companyPhone: company.phone,
+      companyEmail: company.email,
+      upiId: company.upiId,
+      bankName: company.bankName,
+      accountNo: company.accountNo,
+      ifsc: company.ifsc,
       customerName: invoice.customer.name,
       customerAddress: invoice.customer.address,
       customerPhone: invoice.customer.phone,

@@ -11,7 +11,7 @@ export class EscalationController {
    */
   async checkEscalations(req: AuthenticatedRequest, res: Response) {
     try {
-      const escalations = await escalationEngineService.checkOverdueTasks();
+      const escalations = await escalationEngineService.checkOverdueTasks(req.user!);
       res.json({
         success: true,
         message: `Processed ${escalations.length} escalations`,
@@ -32,10 +32,11 @@ export class EscalationController {
       const { taskId } = req.params;
       const { reason } = req.body;
 
-      await escalationEngineService.escalateTask(taskId, reason || 'MANUAL_ESCALATION');
+      await escalationEngineService.escalateTask(taskId, reason || 'MANUAL_ESCALATION', req.user!);
 
       res.json({ success: true, message: 'Task escalated successfully' });
     } catch (error: any) {
+      if (error instanceof HttpError) return res.status(error.statusCode).json({ success: false, error: error.message });
       console.error('Error in escalateTask:', error);
       res.status(400).json({ success: false, error: error.message || 'Failed to escalate task' });
     }

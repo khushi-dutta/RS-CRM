@@ -1,5 +1,5 @@
 import { Parser } from "json2csv";
-import * as XLSX from "xlsx";
+import { parseSpreadsheetBuffer } from "../utils/spreadsheet";
 
 import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../lib/clients';
@@ -15,6 +15,24 @@ const toCoordinate = (value: any, label: string) => {
 
 // WON is missing on purpose: a lead is won only by closing the deal, which creates the customer.
 const MANUAL_STATUSES = ['NEW', 'FOLLOW_UP', 'VISIT_SCHEDULED', 'PROPOSAL_SENT', 'NEGOTIATION', 'LOST'];
+
+const ALLOWED_LEAD_TRANSITIONS: Record<string, string[]> = {
+  NEW: ['FOLLOW_UP', 'VISIT_SCHEDULED', 'LOST'],
+  FOLLOW_UP: ['VISIT_SCHEDULED', 'PROPOSAL_SENT', 'LOST'],
+  VISIT_SCHEDULED: ['FOLLOW_UP', 'PROPOSAL_SENT', 'LOST'],
+  PROPOSAL_SENT: ['FOLLOW_UP', 'NEGOTIATION', 'LOST'],
+  NEGOTIATION: ['FOLLOW_UP', 'PROPOSAL_SENT', 'LOST'],
+  LOST: ['NEW', 'FOLLOW_UP'],
+  WON: [],
+};
+
+const normalizePhone = (raw: any): string => String(raw ?? '').replace(/[\s\-()]/g, '').trim();
+const phoneVariantsFor = (raw: any): string[] => {
+  const n = normalizePhone(raw);
+  if (!n) return [];
+  const digits = n.replace(/^\+?91/, '');
+  return [...new Set([String(raw).trim(), n, digits, `+91${digits}`, `91${digits}`])];
+};
 
 export const listLeads = async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -117,6 +135,10 @@ export const updateLead = async (req: Request, res: Response, next: NextFunction
         throw new HttpError(409, 'USE_CLOSE_DEAL', 'A lead is won by closing the deal on one of its proposals');
       }
       if (!MANUAL_STATUSES.includes(status)) throw new HttpError(400, 'VALIDATION_ERROR', `Unknown status ${status}`);
+      const allowedNext = ALLOWED_LEAD_TRANSITIONS[existing.status] ?? [];
+      if (!allowedNext.includes(status)) {
+        throw new HttpError(400, 'INVALID_STATUS_TRANSITION', `Cannot change status directly from ${existing.status} to ${status}`);
+      }
       if (status === 'LOST' && !lostReason?.trim()) {
         throw new HttpError(400, 'LOST_REASON_REQUIRED', 'Please give the reason this lead was lost');
       }
@@ -211,9 +233,20 @@ async function resolveAssignment(user: any, requested: { assignedSalesperson?: s
 /** Creates a lead and its raw lead together, so the raw lead can no longer be converted a second time. */
 async function createDirectLead(user: any, input: any, leadCode: string, source: 'MANUAL' | 'EXCEL_UPLOAD') {
   const dealerId = user.dealerId ?? null;
-  const phone = String(input.phone).trim();
-  const duplicate = await prisma.lead.findFirst({ where: { phone, dealerId }, select: { id: true } });
-  if (duplicate) throw new HttpError(400, 'DUPLICATE', 'Lead with this phone number already exists');
+  const phone = normalizePhone(input.phone);
+  if (!phone || phone.replace(/\D/g, '').length < 10) {
+    throw new HttpError(400, 'VALIDATION_ERROR', 'A valid phone number (at least 10 digits) is required');
+  }
+  const variants = phoneVariantsFor(phone);
+
+  const [dupLead, dupCustomer, dupRaw] = await Promise.all([
+    prisma.lead.findFirst({ where: { phone: { in: variants }, dealerId }, select: { id: true } }),
+    prisma.customer.findFirst({ where: { phone: { in: variants }, dealerId }, select: { id: true } }),
+    prisma.rawLead.findFirst({ where: { phone: { in: variants }, dealerId }, select: { id: true, status: true } }),
+  ]);
+  if (dupLead || dupCustomer || dupRaw) {
+    throw new HttpError(400, 'DUPLICATE', `Phone number ${phone} already exists in CRM`);
+  }
 
   const { salespersonId, zoneId } = await resolveAssignment(user, input);
   const contact = {
@@ -227,12 +260,9 @@ async function createDirectLead(user: any, input: any, leadCode: string, source:
   const lng = toCoordinate(input.lng ?? null, 'Longitude');
 
   return prisma.$transaction(async (tx) => {
-    const existingRaw = await tx.rawLead.findFirst({ where: { phone, dealerId } });
-    const rawLead = existingRaw
-      ? await tx.rawLead.update({ where: { id: existingRaw.id }, data: { status: 'CONVERTED' } })
-      : await tx.rawLead.create({
-          data: { ...contact, address: input.address || null, source, status: 'CONVERTED', dealerId },
-        });
+    const rawLead = await tx.rawLead.create({
+      data: { ...contact, address: input.address || null, source, status: 'CONVERTED', dealerId },
+    });
 
     const lead = await tx.lead.create({
       data: {
@@ -270,8 +300,7 @@ export const createLead = async (req: Request, res: Response, next: NextFunction
 export const bulkUploadLeads = async (req: Request, res: Response, next: NextFunction) => {
   try {
     if (!req.file) throw new HttpError(400, 'NO_FILE', 'No file uploaded');
-    const workbook = XLSX.read(req.file.buffer, { type: "buffer" });
-    const rows = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]]) as any[];
+    const { rows } = await parseSpreadsheetBuffer(req.file.buffer, req.file.originalname);
     if (rows.length === 0) throw new HttpError(400, 'EMPTY', 'Empty file');
 
     let inserted = 0;

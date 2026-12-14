@@ -2,25 +2,39 @@ import { NextFunction, Response } from 'express';
 import { prisma } from '../lib/clients';
 import { AuthenticatedRequest } from '../middlewares/auth';
 import { UserRole } from '@slar-crm/shared';
-import { stageOf } from '../services/fulfilment.service';
-import { HttpError, customerPermissions, customerScope, documentScope } from '../utils/access';
+import { stageOf, cancelCustomer as runCancelCustomer } from '../services/fulfilment.service';
+import { HttpError, customerPermissions, customerScope, documentScope, parsePageParams } from '../utils/access';
+import { canViewAadhaar, maskAadhaar } from '../utils/aadhaar';
 
 export const listCustomers = async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const customers = await prisma.customer.findMany({
-      where: customerScope(req.user!),
-      include: {
-        salesperson: { select: { name: true } },
-        documentationUser: { select: { name: true } },
-        installationUser: { select: { name: true } },
-        accountantUser: { select: { name: true } },
-        zone: { select: { name: true } },
-        docChecklist: true,
-      },
-      orderBy: { createdAt: 'desc' },
-    });
+    const showMaskedAadhaar = canViewAadhaar(req.user!.role);
+    const { page, limit, skip } = parsePageParams(req.query, 100);
+    const where = customerScope(req.user!);
+    const [customers, total] = await Promise.all([
+      prisma.customer.findMany({
+        where,
+        include: {
+          salesperson: { select: { name: true } },
+          documentationUser: { select: { name: true } },
+          installationUser: { select: { name: true } },
+          accountantUser: { select: { name: true } },
+          zone: { select: { name: true } },
+          docChecklist: true,
+        },
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take: limit,
+      }),
+      prisma.customer.count({ where }),
+    ]);
 
-    res.json({ success: true, data: customers });
+    const sanitized = customers.map(({ aadhaarNumber, ...c }) => ({
+      ...c,
+      ...(showMaskedAadhaar && aadhaarNumber ? { aadhaarMasked: maskAadhaar(aadhaarNumber) } : {}),
+    }));
+
+    res.json({ success: true, data: sanitized, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
@@ -112,9 +126,27 @@ export const getCustomerById = async (req: AuthenticatedRequest, res: Response, 
       })),
     ].sort((a, b) => b.at.getTime() - a.at.getTime()).slice(0, 50);
 
+    const cancellationSetting = await prisma.systemSetting.findUnique({ where: { key: `CANCELLED_CUSTOMER_${customer.id}` } });
+    let cancellationInfo: any = null;
+    if (cancellationSetting?.value) {
+      try { cancellationInfo = JSON.parse(cancellationSetting.value); } catch { cancellationInfo = { cancelledAt: true }; }
+    }
+
     res.json({
       success: true,
-      data: { ...customer, stage: stageOf(customer), proposal: proposals[0] ?? null, invoices, payments, documents, activity, can },
+      data: {
+        ...customer,
+        ...(canViewAadhaar(user.role) && aadhaarNumber ? { aadhaarMasked: maskAadhaar(aadhaarNumber) } : {}),
+        isCancelled: Boolean(cancellationInfo),
+        cancellationInfo,
+        stage: stageOf(customer),
+        proposal: proposals[0] ?? null,
+        invoices,
+        payments,
+        documents,
+        activity,
+        can,
+      },
     });
   } catch (err) { next(err); }
 };
@@ -162,5 +194,14 @@ export const assignDocumentation = async (req: AuthenticatedRequest, res: Respon
     res.json({ success: true, data: updatedCustomer });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
+  }
+};
+
+export const handleCancelCustomer = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const result = await runCancelCustomer(req.user!, req.params.id, req.body);
+    res.json({ success: true, data: result });
+  } catch (err) {
+    next(err);
   }
 };

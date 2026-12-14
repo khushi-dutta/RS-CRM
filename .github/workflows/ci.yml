@@ -1,0 +1,53 @@
+name: Slar CRM CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: slar-crm
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: slar-crm/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npx prisma generate --schema=backend/prisma/schema.prisma
+
+      - name: Build shared workspace
+        run: npm run build --workspace=shared
+
+      - name: Type-check backend and frontend
+        run: |
+          npx tsc -p backend/tsconfig.json --noEmit
+          npx tsc -p frontend/tsconfig.json --noEmit
+
+      - name: Run mocked security, access, money, workflow & lifecycle tests
+        env:
+          JWT_SECRET: ci-test-jwt-secret-min-32-characters-long
+          DISABLE_REDIS: 'true'
+        run: |
+          cd backend
+          npx jest src/__tests__/phase1-security.test.ts src/__tests__/phase2-access.test.ts src/__tests__/phase3-money.test.ts src/__tests__/phase4-workflows.test.ts src/__tests__/phase6-lifecycle.test.ts --runInBand --forceExit
+
+      - name: Build all workspaces
+        run: npm run build --workspaces --if-present
+
+      - name: Lint backend
+        run: npm run lint --workspace=backend

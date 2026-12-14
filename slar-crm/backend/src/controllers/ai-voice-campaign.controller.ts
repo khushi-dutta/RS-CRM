@@ -1,15 +1,14 @@
 import { Request, Response } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { AuthenticatedRequest } from '../middlewares/auth';
+import { prisma } from '../lib/clients';
 import aiVoiceService from '../services/ai-voice.service';
-import xlsx from 'xlsx';
-
-const prisma = new PrismaClient();
+import { parseSpreadsheetBuffer } from '../utils/spreadsheet';
 
 export class AIVoiceCampaignController {
   /**
    * Create a new AI voice campaign
    */
-  async createCampaign(req: Request, res: Response) {
+  async createCampaign(req: AuthenticatedRequest, res: Response) {
     try {
       const { name, description, scriptTemplate } = req.body;
       const userId = req.user?.id;
@@ -23,7 +22,7 @@ export class AIVoiceCampaignController {
         description,
         scriptTemplate,
         createdBy: userId,
-        dealerId: req.user?.dealerId,
+        dealerId: req.user?.dealerId ?? undefined,
       });
 
       res.json(campaign);
@@ -36,7 +35,7 @@ export class AIVoiceCampaignController {
   /**
    * Get all campaigns
    */
-  async getCampaigns(req: Request, res: Response) {
+  async getCampaigns(req: AuthenticatedRequest, res: Response) {
     try {
       const userId = req.user?.id;
       const dealerId = req.user?.dealerId;
@@ -119,11 +118,8 @@ export class AIVoiceCampaignController {
         return res.status(400).json({ error: 'No file uploaded' });
       }
 
-      // Parse Excel file
-      const workbook = xlsx.read(file.buffer, { type: 'buffer' });
-      const sheetName = workbook.SheetNames[0];
-      const sheet = workbook.Sheets[sheetName];
-      const data = xlsx.utils.sheet_to_json(sheet);
+      // Parse spreadsheet file
+      const { rows: data } = await parseSpreadsheetBuffer(file.buffer, file.originalname);
 
       // Validate and transform data
       const contacts = data.map((row: any) => ({

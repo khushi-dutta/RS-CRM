@@ -65,7 +65,7 @@ function numToWords(n: number): string {
   const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
     'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
   const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
-  if (n === 0) return 'Zero';
+  if (!Number.isFinite(n) || n <= 0) return 'Zero Rupees Only';
   const convert = (num: number): string => {
     if (num < 20) return ones[num];
     if (num < 100) return tens[Math.floor(num / 10)] + (num % 10 !== 0 ? ' ' + ones[num % 10] : '');
@@ -79,7 +79,13 @@ function numToWords(n: number): string {
 }
 
 export async function generateInvoicePDF(data: InvoiceData): Promise<Buffer> {
-  return new Promise(async (resolve, reject) => {
+  const upiString = `upi://pay?pa=${data.upiId}&pn=${encodeURIComponent(data.companyName)}&am=${data.netPayable}&cu=INR&tn=${encodeURIComponent(`Invoice ${data.invoiceNumber}`)}`;
+  let qrBuffer: Buffer | null = null;
+  try {
+    qrBuffer = await QRCode.toBuffer(upiString, { type: 'png', width: 80, margin: 1 });
+  } catch { /* QR generation failed, skip */ }
+
+  return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ size: 'A4', margin: 36, info: { Title: `Invoice ${data.invoiceNumber}`, Author: data.companyName } });
     const buffers: Buffer[] = [];
     doc.on('data', (chunk: Buffer) => buffers.push(chunk));
@@ -91,7 +97,7 @@ export async function generateInvoicePDF(data: InvoiceData): Promise<Buffer> {
 
     // ── HEADER ──────────────────────────────────────────────────────────────
     doc.rect(0, 0, doc.page.width, 80).fill('#0f172a');
-    doc.fillColor('#ffffff').fontSize(20).font('Helvetica-Bold').text('⚡ SLAR SOLAR', 36, 18);
+    doc.fillColor('#ffffff').fontSize(20).font('Helvetica-Bold').text(data.companyName, 36, 18);
     doc.fontSize(8).font('Helvetica').fillColor('#94a3b8')
        .text(data.companyAddress, 36, 45)
        .text(`GSTIN: ${data.companyGSTIN}  |  PAN: ${data.companyPAN}  |  ${data.companyPhone}`, 36, 57);
@@ -204,12 +210,10 @@ export async function generateInvoicePDF(data: InvoiceData): Promise<Buffer> {
     doc.fillColor('#0f172a').fontSize(9).font('Helvetica-Bold').text('Payment Information', PX, qrY);
     doc.moveTo(PX, qrY + 12).lineTo(PX + W, qrY + 12).stroke('#e2e8f0');
 
-    // Generate QR code for UPI
-    const upiString = `upi://pay?pa=${data.upiId}&pn=${encodeURIComponent(data.companyName)}&am=${data.netPayable}&cu=INR&tn=${encodeURIComponent(`Invoice ${data.invoiceNumber}`)}`;
-    try {
-      const qrBuffer = await QRCode.toBuffer(upiString, { type: 'png', width: 80, margin: 1 });
+    // Generate QR code for UPI (precomputed before PDF stream promise)
+    if (qrBuffer) {
       doc.image(qrBuffer, PX, qrY + 18, { width: 80, height: 80 });
-    } catch { /* QR generation failed, skip */ }
+    }
 
     doc.fontSize(8).font('Helvetica').fillColor('#475569')
        .text('Scan to Pay via UPI', PX, qrY + 100, { width: 80, align: 'center' });
@@ -217,7 +221,7 @@ export async function generateInvoicePDF(data: InvoiceData): Promise<Buffer> {
     const payX = PX + 96;
     const payDetails: [string, string][] = [
       ['UPI ID', data.upiId],
-      ['Bank', data.bankName || 'HDFC Bank'],
+      ['Bank', data.bankName || '—'],
       ['Account No.', data.accountNo || '—'],
       ['IFSC', data.ifsc || '—'],
     ];

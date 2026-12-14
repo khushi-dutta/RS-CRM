@@ -1,8 +1,7 @@
-import { PrismaClient, TaskStatus } from '@prisma/client';
+import { TaskStatus } from '@prisma/client';
+import { prisma } from '../lib/clients';
 import { getIO } from '../lib/socket';
 import { teamHierarchyService } from './team-hierarchy.service';
-
-const prisma = new PrismaClient();
 
 export interface TimeFrame {
   startDate: Date;

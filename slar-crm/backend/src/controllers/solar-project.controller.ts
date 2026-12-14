@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import prisma from '../index';
+import { prisma } from '../lib/clients';
 
 export const saveProject = async (req: Request, res: Response) => {
   try {

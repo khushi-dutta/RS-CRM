@@ -13,28 +13,13 @@ import { checklistFromProposal } from './fulfilment.service';
 import { HttpError, assertNotCustomer, findLeadForUser, findProposalForUser } from '../utils/access';
 import { nextCode, withUniqueRetry } from '../utils/codes';
 import { splitAddress } from '../utils/lead';
-
-// ─── Constants ─────────────────────────────────────────────────────────────────
-
-const COMPANY = {
-  name: 'Slar Solar Private Limited',
-  address: '123 Solar Tower, Connaught Place, New Delhi – 110001',
-  gstin: '07AAXCS1234P1Z5',
-  pan: 'AAXCS1234P',
-  phone: '+91-98765-43210',
-  email: 'info@slarsolar.com',
-  upiId: 'slarsolar@hdfcbank',
-  bankName: 'HDFC Bank',
-  accountNo: '50200012345678',
-  ifsc: 'HDFC0001234',
-};
-
-const MILESTONE_DEFAULTS = [
-  { label: 'Booking Advance', pct: 10 },
-  { label: 'Material Procurement', pct: 40 },
-  { label: 'Installation Commencement', pct: 30 },
-  { label: 'Commissioning & Handover', pct: 20 },
-];
+import {
+  DEFAULT_FINANCE_SETTINGS,
+  FinanceSettings,
+  getFinanceSettings,
+  requireCompanyProfile,
+} from './settings.service';
+import { getPersistedPricing } from '../controllers/solar-config.controller';
 
 // HSN codes per item type
 const HSN = {
@@ -57,27 +42,39 @@ const SUBSIDY_LABELS: Record<string, string> = {
  * The customer pays what the proposal quoted. A proposal stores only its totals, so standard rates
  * decide how the quoted total is shared between the lines, and the lines always add up to it exactly.
  */
-export function buildInvoice(proposal: any) {
+export function buildInvoice(
+  proposal: any,
+  financeSettings: FinanceSettings = DEFAULT_FINANCE_SETTINGS,
+  pricing: { panelRatePerW?: number; inverterRatePerKw?: number; mountingRatePerKw?: number; cablesRatePerKw?: number; installRatePerKw?: number } = {},
+) {
   const total = Math.round(proposal.totalCost);
-  const netPayable = Math.round(proposal.netCost);
-  if (!(total > 0) || netPayable < 0 || netPayable > total) {
+  const netFromProposal = Math.round(proposal.netCost);
+  if (!(total > 0) || netFromProposal < 0 || netFromProposal > total) {
     throw new HttpError(409, 'INVALID_PROPOSAL_PRICE', 'This proposal has no valid price. Revise it before closing the deal');
   }
 
+  const netPayable = financeSettings.deductSubsidyOnInvoice ? netFromProposal : total;
+
   const kw = proposal.systemSizeKw;
+  const panelRatePerW = pricing.panelRatePerW ?? 28;
+  const inverterRatePerKw = pricing.inverterRatePerKw ?? 9000;
+  const mountingRatePerKw = pricing.mountingRatePerKw ?? 7000;
+  const cablesRatePerKw = pricing.cablesRatePerKw ?? 3500;
+  const installRatePerKw = pricing.installRatePerKw ?? 4000;
+
   const parts = [
     {
       description: `${proposal.panelBrand} ${proposal.panelModel} ${proposal.panelWattage}Wp Solar Panel`,
-      hsn: HSN.panel, qty: proposal.panelCount, unit: 'Nos', gstPct: 12,
-      base: proposal.panelWattage * 28 * proposal.panelCount,
+      hsn: HSN.panel, qty: proposal.panelCount, unit: 'Nos', gstPct: financeSettings.gstPanelPct,
+      base: proposal.panelWattage * panelRatePerW * proposal.panelCount,
     },
     {
       description: `${proposal.inverterBrand} ${proposal.inverterModel} ${proposal.inverterCapacity}kW On-Grid Inverter`,
-      hsn: HSN.inverter, qty: 1, unit: 'Nos', gstPct: 18, base: proposal.inverterCapacity * 9000,
+      hsn: HSN.inverter, qty: 1, unit: 'Nos', gstPct: financeSettings.gstInverterPct, base: proposal.inverterCapacity * inverterRatePerKw,
     },
-    { description: 'MS/GI Mounting Structure with Hardware', hsn: HSN.structure, qty: kw, unit: 'kW', gstPct: 12, base: kw * 7000 },
-    { description: 'DC/AC Cables, MC4 Connectors, Cable Trays', hsn: HSN.cable, qty: kw, unit: 'kW', gstPct: 18, base: kw * 3500 },
-    { description: 'Installation, Commissioning & Net Meter Application', hsn: HSN.install, qty: 1, unit: 'Job', gstPct: 18, base: kw * 4000 },
+    { description: 'MS/GI Mounting Structure with Hardware', hsn: HSN.structure, qty: kw, unit: 'kW', gstPct: financeSettings.gstStructurePct, base: kw * mountingRatePerKw },
+    { description: 'DC/AC Cables, MC4 Connectors, Cable Trays', hsn: HSN.cable, qty: kw, unit: 'kW', gstPct: financeSettings.gstCablePct, base: kw * cablesRatePerKw },
+    { description: 'Installation, Commissioning & Net Meter Application', hsn: HSN.install, qty: 1, unit: 'Job', gstPct: financeSettings.gstInstallPct, base: kw * installRatePerKw },
   ].filter((part) => part.base > 0);
 
   const withGst = (part: { base: number; gstPct: number }) => part.base * (1 + part.gstPct / 100);
@@ -101,7 +98,7 @@ export function buildInvoice(proposal: any) {
 
   const subtotal = lineItems.reduce((sum, item) => sum + item.amount, 0);
   const totalGST = lineItems.reduce((sum, item) => sum + item.gstAmount, 0);
-  const subsidyDeduction = total - netPayable;
+  const subsidyDeduction = financeSettings.deductSubsidyOnInvoice ? (total - netPayable) : 0;
 
   if (subsidyDeduction > 0) {
     lineItems.push({
@@ -158,26 +155,34 @@ async function loadDeal(user: JwtPayload, leadId: string, proposalId: string) {
   if (!['DRAFT', 'SENT', 'ACCEPTED'].includes(proposal.status)) {
     throw new HttpError(409, 'PROPOSAL_NOT_OPEN', `A proposal that is ${proposal.status.toLowerCase()} cannot be used to close a deal`);
   }
-  return { lead, proposal, invoice: buildInvoice(proposal) };
+
+  const [company, financeSettings, pricing] = await Promise.all([
+    requireCompanyProfile(),
+    getFinanceSettings(),
+    getPersistedPricing().catch(() => ({})),
+  ]);
+
+  return { lead, proposal, company, financeSettings, invoice: buildInvoice(proposal, financeSettings, pricing) };
 }
 
 export async function previewDeal(user: JwtPayload, leadId: string, proposalId: string) {
-  const { lead, invoice } = await loadDeal(user, leadId, proposalId);
+  const { lead, company, invoice } = await loadDeal(user, leadId, proposalId);
   return {
     ...invoice,
     customerName: lead.name,
     customerAddress: [splitAddress(lead.address).address, lead.city, lead.pincode].filter(Boolean).join(', '),
-    companyName: COMPANY.name,
-    companyGSTIN: COMPANY.gstin,
+    companyName: company.name,
+    companyGSTIN: company.gstin,
   };
 }
 
 /** The only way a lead becomes a customer. */
 export async function closeDeal(user: JwtPayload, leadId: string, proposalId: string) {
-  const { lead, proposal, invoice: { lineItems, subtotal, totalGST, subsidyDeduction, netPayable } } =
+  const { lead, proposal, company, financeSettings, invoice: { lineItems, subtotal, totalGST, subsidyDeduction, netPayable } } =
     await loadDeal(user, leadId, proposalId);
   const userId = user.id;
   const now = new Date();
+  const dueDate = new Date(now.getTime() + financeSettings.invoiceDueDays * 24 * 60 * 60 * 1000);
   const year = now.getFullYear();
   const amountText = `₹${netPayable.toLocaleString('en-IN')}`;
 
@@ -251,6 +256,7 @@ export async function closeDeal(user: JwtPayload, leadId: string, proposalId: st
           totalAmount: netPayable,
           paidAmount: 0,
           dueAmount: netPayable,
+          dueDate,
           status: 'DRAFT',
           generatedBy: userId,
         },
@@ -298,16 +304,16 @@ export async function closeDeal(user: JwtPayload, leadId: string, proposalId: st
     generateInvoicePDF({
       invoiceNumber,
       invoiceDate: now,
-      companyName: COMPANY.name,
-      companyAddress: COMPANY.address,
-      companyGSTIN: COMPANY.gstin,
-      companyPAN: COMPANY.pan,
-      companyPhone: COMPANY.phone,
-      companyEmail: COMPANY.email,
-      upiId: COMPANY.upiId,
-      bankName: COMPANY.bankName,
-      accountNo: COMPANY.accountNo,
-      ifsc: COMPANY.ifsc,
+      companyName: company.name,
+      companyAddress: company.address,
+      companyGSTIN: company.gstin,
+      companyPAN: company.pan,
+      companyPhone: company.phone,
+      companyEmail: company.email,
+      upiId: company.upiId,
+      bankName: company.bankName,
+      accountNo: company.accountNo,
+      ifsc: company.ifsc,
       customerName: customer.name,
       customerAddress: customer.address,
       customerPhone: customer.phone,
@@ -322,9 +328,9 @@ export async function closeDeal(user: JwtPayload, leadId: string, proposalId: st
     generateAgreementPDF({
       agreementNumber: `AGR-${now.getFullYear()}-${customerCode.split('-').pop()}`,
       date: now,
-      companyName: COMPANY.name,
-      companyAddress: COMPANY.address,
-      companyGSTIN: COMPANY.gstin,
+      companyName: company.name,
+      companyAddress: company.address,
+      companyGSTIN: company.gstin,
       companyRep: 'Authorised Signatory',
       customerName: customer.name,
       customerAddress: customer.address,
@@ -344,9 +350,9 @@ export async function closeDeal(user: JwtPayload, leadId: string, proposalId: st
       totalCost: proposal.totalCost,
       subsidyAmount: proposal.subsidyAmount || 0,
       netCost: netPayable,
-      milestones: MILESTONE_DEFAULTS.map(m => ({
+      milestones: financeSettings.paymentMilestones.map((m) => ({
         ...m,
-        amount: Math.round(netPayable * m.pct / 100),
+        amount: Math.round((netPayable * m.pct) / 100),
       })),
     }));
 

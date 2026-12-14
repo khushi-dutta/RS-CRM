@@ -1,8 +1,7 @@
 import { Server as SocketIOServer } from 'socket.io';
 import { VoicePipeline } from '../services/voice/VoicePipeline';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from './clients';
 
-const prisma = new PrismaClient();
 const activePipelines = new Map<string, VoicePipeline>();
 
 export const initVoiceSocket = (io: SocketIOServer) => {

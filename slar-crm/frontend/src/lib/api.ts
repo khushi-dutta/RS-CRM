@@ -26,6 +26,11 @@ api.interceptors.response.use(
       return Promise.reject(error);
     }
 
+    if (error.response?.status === 403 && error.response?.data?.error?.code === 'PASSWORD_CHANGE_REQUIRED') {
+      useAuthStore.getState().setMustChangePassword(true);
+      return Promise.reject(error);
+    }
+
     if (error.response?.status === 401 && !originalRequest._retry) {
       originalRequest._retry = true;
       try {
@@ -40,7 +45,7 @@ api.interceptors.response.use(
             headers: currentAccessToken ? { Authorization: `Bearer ${currentAccessToken}` } : undefined,
           }
         );
-        useAuthStore.getState().setTokens(data.accessToken, data.refreshToken);
+        useAuthStore.getState().setTokens(data.accessToken, data.refreshToken, data.user);
         
         if (originalRequest.headers) {
           originalRequest.headers.Authorization = `Bearer ${data.accessToken}`;

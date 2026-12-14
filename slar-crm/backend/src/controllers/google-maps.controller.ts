@@ -179,19 +179,42 @@ export async function downloadGeoTiff(req: Request, res: Response) {
       return res.status(400).json({ error: 'Missing or invalid url parameter' });
     }
 
-    // Append API key if not already present
-    const fullUrl = url.includes('key=') ? url : `${url}&key=${GOOGLE_API_KEY}`;
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(url);
+    } catch {
+      return res.status(400).json({ error: 'Invalid URL' });
+    }
 
-    const response = await axios.get(fullUrl, {
+    if (
+      parsedUrl.protocol !== 'https:' ||
+      parsedUrl.hostname !== 'solar.googleapis.com' ||
+      parsedUrl.port !== '' ||
+      parsedUrl.username !== '' ||
+      parsedUrl.password !== ''
+    ) {
+      return res.status(403).json({ error: 'Only HTTPS URLs on solar.googleapis.com are allowed' });
+    }
+
+    if (!parsedUrl.searchParams.has('key')) {
+      parsedUrl.searchParams.set('key', GOOGLE_API_KEY);
+    }
+
+    const response = await axios.get(parsedUrl.toString(), {
       responseType: 'arraybuffer',
+      maxRedirects: 0,
+      timeout: 15000,
     });
 
     res.set('Content-Type', 'image/tiff');
     res.send(Buffer.from(response.data));
   } catch (error: any) {
     console.error('GeoTIFF download error:', error.response?.data || error.message);
-    res.status(error.response?.status || 500).json({
-      error: { message: 'Failed to download GeoTIFF' },
+    const status = error.response?.status && error.response.status >= 300 && error.response.status < 400
+      ? 403
+      : (error.response?.status || 500);
+    res.status(status).json({
+      error: { message: status === 403 ? 'Redirects are not allowed for GeoTIFF downloads' : 'Failed to download GeoTIFF' },
     });
   }
 }

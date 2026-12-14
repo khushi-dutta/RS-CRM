@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { JwtPayload, UserRole } from '@slar-crm/shared';
+import { getUserSecurityState } from '../services/user-security.service';
 
 // Security: Use the same JWT_SECRET validation as jwt.ts
 const JWT_SECRET = process.env.JWT_SECRET;
@@ -12,7 +13,9 @@ export interface AuthenticatedRequest extends Request {
   user?: JwtPayload;
 }
 
-export const authenticate = (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+const ALLOWED_WITH_TEMP_PASSWORD = new Set(['/change-password', '/logout', '/me', '/refresh']);
+
+export const authenticate = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   const authHeader = req.headers.authorization;
   if (!authHeader?.startsWith('Bearer ')) {
     return res.status(401).json({ success: false, error: { code: 'UNAUTHORIZED', message: 'Missing token' } });
@@ -22,6 +25,28 @@ export const authenticate = (req: AuthenticatedRequest, res: Response, next: Nex
   
   try {
     const decoded = jwt.verify(token, JWT_SECRET) as JwtPayload;
+    const security = await getUserSecurityState(decoded.id);
+
+    if (security.isDeactivated || (decoded.tokenVersion ?? 0) !== security.tokenVersion) {
+      return res.status(401).json({
+        success: false,
+        error: { code: 'SESSION_REVOKED', message: 'Session has been invalidated. Please sign in again.' }
+      });
+    }
+
+    if (security.mustChangePassword) {
+      const isAllowedAuthRoute = req.baseUrl === '/api/auth' && ALLOWED_WITH_TEMP_PASSWORD.has(req.path);
+      if (!isAllowedAuthRoute) {
+        return res.status(403).json({
+          success: false,
+          error: {
+            code: 'PASSWORD_CHANGE_REQUIRED',
+            message: 'You must change your temporary password before continuing.'
+          }
+        });
+      }
+    }
+
     req.user = decoded;
     next();
   } catch (err: any) {

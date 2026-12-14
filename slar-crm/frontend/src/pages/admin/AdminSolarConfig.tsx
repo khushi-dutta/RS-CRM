@@ -53,8 +53,31 @@ function PanelsTab() {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['admin-panels'] }); setModalOpen(false); message.success('Panel saved!'); },
   });
 
+  const deleteMutation = useMutation({
+    mutationFn: (r: any) => api.delete(`/admin/solar-config/panels/${encodeURIComponent(r.id || `${r.brand}-${r.model}`)}`),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['admin-panels'] }); qc.invalidateQueries({ queryKey: ['proposal-config'] }); message.success('Panel deleted'); },
+    onError: () => message.error('Could not delete panel'),
+  });
+
   const openEdit = (row: any) => { setEditing(row); form.setFieldsValue(row); setModalOpen(true); };
   const openAdd = () => { setEditing(null); form.resetFields(); setModalOpen(true); };
+
+  const handleExcelUpload = async (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    try {
+      const res = await api.post('/admin/solar-config/panels/import', fd, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      const count = res.data?.data?.imported ?? 0;
+      message.success(`Imported ${count} panel(s) from spreadsheet.`);
+      qc.invalidateQueries({ queryKey: ['admin-panels'] });
+      qc.invalidateQueries({ queryKey: ['proposal-config'] });
+    } catch (err: any) {
+      message.error(err?.response?.data?.error?.message || 'Spreadsheet import failed.');
+    }
+    return false;
+  };
 
   const columns = [
     { title: 'Brand', dataIndex: 'brand', width: 120, sorter: (a: any, b: any) => a.brand.localeCompare(b.brand) },
@@ -64,8 +87,19 @@ function PanelsTab() {
     { title: 'Efficiency', dataIndex: 'efficiency', width: 90, render: (v: number) => `${(v * 100).toFixed(1)}%` },
     { title: 'Size (mm)', key: 'size', width: 110, render: (_: any, r: any) => `${r.length_mm}×${r.width_mm}` },
     { title: 'DCR', dataIndex: 'isDCR', width: 60, render: (v: boolean) => v ? <Tag color="green">DCR</Tag> : <Tag>Non-DCR</Tag> },
-    { title: 'Active', dataIndex: 'isActive', width: 70, render: (v: boolean) => <Switch defaultChecked={v !== false} size="small" /> },
-    editDeleteCols(openEdit, () => message.warning('Delete not yet seeded in DB')),
+    {
+      title: 'Active',
+      dataIndex: 'isActive',
+      width: 70,
+      render: (v: boolean, r: any) => (
+        <Switch
+          checked={v !== false}
+          size="small"
+          onChange={(checked) => saveMutation.mutate({ ...r, isActive: checked })}
+        />
+      ),
+    },
+    editDeleteCols(openEdit, (r) => deleteMutation.mutate(r)),
   ];
 
   return (
@@ -73,8 +107,8 @@ function PanelsTab() {
       <div className="flex justify-between items-center mb-4">
         <Text className="text-apple-textMuted">Manage solar panels shown in proposal dropdown</Text>
         <div className="flex gap-2">
-          <Upload accept=".xlsx,.csv" showUploadList={false} beforeUpload={() => false} onChange={() => message.info('Excel import coming soon')}>
-            <Button icon={<UploadOutlined />}>Import Excel</Button>
+          <Upload accept=".xlsx,.xls,.csv" showUploadList={false} beforeUpload={handleExcelUpload}>
+            <Button icon={<UploadOutlined />}>Import Excel / CSV</Button>
           </Upload>
           <Button type="primary" icon={<PlusOutlined />} onClick={openAdd}>Add Panel</Button>
         </div>
@@ -122,7 +156,12 @@ function InvertersTab() {
 
   const saveMutation = useMutation({
     mutationFn: (values: any) => api.post('/admin/solar-config/inverters', values),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['admin-inverters'] }); setModalOpen(false); message.success('Inverter saved!'); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['admin-inverters'] }); qc.invalidateQueries({ queryKey: ['proposal-config'] }); setModalOpen(false); message.success('Inverter saved!'); },
+  });
+
+  const deleteInverterMutation = useMutation({
+    mutationFn: (r: any) => api.delete(`/admin/solar-config/inverters/${encodeURIComponent(r.id || `${r.brand}-${r.model}`)}`),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['admin-inverters'] }); qc.invalidateQueries({ queryKey: ['proposal-config'] }); message.success('Inverter deleted'); },
   });
 
   const columns = [
@@ -134,8 +173,18 @@ function InvertersTab() {
     { title: 'Max V', dataIndex: 'maxInputVoltage', render: (v: number) => `${v}V` },
     { title: 'Efficiency', dataIndex: 'efficiency', render: (v: number) => `${(v * 100).toFixed(1)}%` },
     { title: 'Warranty', dataIndex: 'warranty_years', render: (v: number) => `${v} yr` },
-    { title: 'Active', dataIndex: 'isActive', width: 70, render: (v: boolean) => <Switch defaultChecked={v !== false} size="small" /> },
-    { title: 'Actions', key: 'actions', render: (_: any, r: any) => <Button size="small" icon={<EditOutlined />} onClick={() => { form.setFieldsValue(r); setModalOpen(true); }} /> },
+    {
+      title: 'Active',
+      dataIndex: 'isActive',
+      width: 70,
+      render: (v: boolean, r: any) => (
+        <Switch checked={v !== false} size="small" onChange={(checked) => saveMutation.mutate({ ...r, isActive: checked })} />
+      ),
+    },
+    editDeleteCols(
+      (r) => { form.setFieldsValue(r); setModalOpen(true); },
+      (r) => deleteInverterMutation.mutate(r)
+    ),
   ];
 
   return (
@@ -206,58 +255,98 @@ function PricingTab() {
 
 function SubsidyTab() {
   const qc = useQueryClient();
-  const [form] = Form.useForm();
   const { data } = useQuery({
     queryKey: ['admin-subsidy'],
     queryFn: () => api.get('/admin/solar-config/subsidy').then(r => r.data.data),
   });
+  const [slabs, setSlabs] = useState<any[]>([]);
+
+  const activeSlabs = slabs.length > 0 ? slabs : (data?.slabs || []);
 
   const saveMutation = useMutation({
-    mutationFn: (values: any) => api.patch('/admin/solar-config/subsidy', values),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['admin-subsidy'] }); message.success('Subsidy slabs updated!'); },
+    mutationFn: (nextSlabs: any[]) => api.patch('/admin/solar-config/subsidy', { slabs: nextSlabs }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['admin-subsidy'] });
+      qc.invalidateQueries({ queryKey: ['admin-config'] });
+      qc.invalidateQueries({ queryKey: ['proposal-config'] });
+      message.success('Subsidy slabs updated!');
+    },
   });
 
   return (
     <Card bordered={false}>
-      <Alert message="Subsidy amounts are set by government — update here when MNRE revises the slabs. Changes take effect immediately for new proposals." type="warning" showIcon className="mb-4" />
-      <Form form={form} layout="vertical" onFinish={v => saveMutation.mutate(v)} initialValues={data}>
-        <Title level={5}>PM Surya Ghar Yojana</Title>
-        <div className="overflow-x-auto">
-          <table className="w-full mb-4 text-sm">
-            <thead><tr className="bg-slate-100"><th className="p-2 text-left">Min kW</th><th className="p-2 text-left">Max kW</th><th className="p-2 text-left">Rate (₹/kW)</th><th className="p-2 text-left">Flat Amount (₹)</th></tr></thead>
-            <tbody>
-              {[
-                { min: '0', max: '2', rate: '30,000', flat: '—' },
-                { min: '2', max: '3', rate: '18,000', flat: '—' },
-                { min: '3', max: '∞', rate: '—', flat: '78,000 (cap)' },
-              ].map((r, i) => (
-                <tr key={i} className={i % 2 === 0 ? 'bg-apple-cardLight dark:bg-apple-cardDark' : 'bg-transparent'}>
-                  <td className="p-2">{r.min} kW</td>
-                  <td className="p-2">{r.max}{r.max !== '∞' ? ' kW' : ''}</td>
-                  <td className="p-2"><strong>{r.rate}</strong></td>
-                  <td className="p-2">{r.flat}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <Title level={5}>Delhi CM Scheme</Title>
-        <div className="overflow-x-auto">
-          <table className="w-full mb-4 text-sm">
-            <thead><tr className="bg-slate-100"><th className="p-2 text-left">Size</th><th className="p-2 text-left">Amount</th></tr></thead>
-            <tbody>
-              <tr><td className="p-2">≤ 3 kW</td><td className="p-2"><strong>₹2,000/kW</strong></td></tr>
-              <tr className="bg-transparent"><td className="p-2">&gt; 3 kW</td><td className="p-2"><strong>₹6,000 flat</strong></td></tr>
-            </tbody>
-          </table>
-        </div>
-        <Form.Item name="effectiveFrom" label="Effective From">
-          <Input type="date" className="w-48" />
-        </Form.Item>
-        <Button type="primary" icon={<SaveOutlined />} htmlType="submit" loading={saveMutation.isPending}>
-          Save Subsidy Config
-        </Button>
-      </Form>
+      <Alert message="Editable MNRE / State subsidy slabs synced directly with Billing Settings & Proposals." type="info" showIcon className="mb-4" />
+      <div className="space-y-2 mb-4">
+        {activeSlabs.map((slab: any, idx: number) => (
+          <Row key={slab.id || idx} gutter={8} align="middle">
+            <Col xs={24} sm={5}>
+              <Input
+                value={slab.label}
+                onChange={(e) => {
+                  const copy = [...activeSlabs];
+                  copy[idx] = { ...slab, label: e.target.value };
+                  setSlabs(copy);
+                }}
+              />
+            </Col>
+            <Col xs={12} sm={4}>
+              <InputNumber
+                className="w-full"
+                min={0}
+                value={slab.minKw}
+                placeholder="Min kW"
+                onChange={(v) => {
+                  const copy = [...activeSlabs];
+                  copy[idx] = { ...slab, minKw: Number(v || 0) };
+                  setSlabs(copy);
+                }}
+              />
+            </Col>
+            <Col xs={12} sm={4}>
+              <InputNumber
+                className="w-full"
+                min={0}
+                value={slab.maxKw}
+                placeholder="Max kW"
+                onChange={(v) => {
+                  const copy = [...activeSlabs];
+                  copy[idx] = { ...slab, maxKw: v == null ? null : Number(v) };
+                  setSlabs(copy);
+                }}
+              />
+            </Col>
+            <Col xs={12} sm={5}>
+              <InputNumber
+                className="w-full"
+                min={0}
+                value={slab.ratePerKw}
+                placeholder="₹/kW"
+                onChange={(v) => {
+                  const copy = [...activeSlabs];
+                  copy[idx] = { ...slab, ratePerKw: Number(v || 0) };
+                  setSlabs(copy);
+                }}
+              />
+            </Col>
+            <Col xs={12} sm={6}>
+              <InputNumber
+                className="w-full"
+                min={0}
+                value={slab.flatAmount}
+                placeholder="Flat Amount ₹"
+                onChange={(v) => {
+                  const copy = [...activeSlabs];
+                  copy[idx] = { ...slab, flatAmount: v == null ? null : Number(v) };
+                  setSlabs(copy);
+                }}
+              />
+            </Col>
+          </Row>
+        ))}
+      </div>
+      <Button type="primary" icon={<SaveOutlined />} loading={saveMutation.isPending} onClick={() => saveMutation.mutate(activeSlabs)}>
+        Save Subsidy Slabs
+      </Button>
     </Card>
   );
 }

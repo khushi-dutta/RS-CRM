@@ -256,43 +256,102 @@ export default function SolarDesigner() {
     }
   };
 
+  const { data: proposalConfig } = useQuery({
+    queryKey: ['proposal-config'],
+    queryFn: () => api.get('/solar-engine/proposal-config').then((r) => r.data.data),
+  });
+
+  const livePanels = proposalConfig?.panels?.length ? proposalConfig.panels : PANELS;
+  const liveInverters = proposalConfig?.inverters?.length ? proposalConfig.inverters : INVERTERS;
+  const dynamicPanelBrands: string[] = [...new Set<string>(livePanels.map((p: any) => String(p.brand)))];
+  const dynamicInverterBrands: string[] = [...new Set<string>(liveInverters.map((i: any) => String(i.brand)))];
+  const livePricing = proposalConfig?.pricing || {
+    panelRatePerW: 28,
+    inverterRatePerKw: 9000,
+    mountingRatePerKw: 7000,
+    cablesRatePerKw: 3500,
+    installRatePerKw: 4000,
+    gstPanelPct: 12,
+    gstInverterPct: 18,
+    gstStructurePct: 12,
+    gstCablePct: 18,
+    gstInstallPct: 18,
+  };
+
   const set = (partial: Partial<ProposalState>) => setState(s => ({ ...s, ...partial }));
 
-  const selectedPanel = PANELS.find(p => p.brand === state.panelBrand && p.model === state.panelModel) || PANELS[1];
-  const selectedInverter = INVERTERS.find(i => i.brand === state.inverterBrand && i.model === state.inverterModel) || INVERTERS[2];
-  const filteredPanels = PANELS.filter(p => p.brand === state.panelBrand);
-  const filteredInverters = INVERTERS.filter(i => i.brand === state.inverterBrand);
+  const selectedPanel = livePanels.find((p: any) => p.brand === state.panelBrand && p.model === state.panelModel) || livePanels[0] || PANELS[1];
+  const selectedInverter = liveInverters.find((i: any) => i.brand === state.inverterBrand && i.model === state.inverterModel) || liveInverters[0] || INVERTERS[2];
+  const filteredPanels = livePanels.filter((p: any) => p.brand === state.panelBrand);
+  const filteredInverters = liveInverters.filter((i: any) => i.brand === state.inverterBrand);
 
   // ─── Auto-calculations ────────────────────────────────────────────────────
 
   useEffect(() => {
-    const { systemKw, tariff, monthlyBill } = state;
+    const { systemKw, tariff } = state;
     // Panel count
     const panelCount = Math.ceil(systemKw * 1000 / selectedPanel.wattage);
     // Annual generation: Delhi default 5.5 PSH, 80% PR
     const annualKwh = Math.round(systemKw * 5.5 * 0.80 * 365);
     const annualSavings = Math.round(annualKwh * tariff);
 
-    // Cost lines
-    const panelRatePerW = 28; // ₹28/W approximate
-    const panelCost = Math.round(panelCount * selectedPanel.wattage * panelRatePerW);
-    const inverterCost = Math.round(selectedInverter.capacityKw * 9000);
-    const mountingCost = Math.round(systemKw * 7000);
-    const cablesCost = Math.round(systemKw * 3500);
-    const installCost = Math.round(systemKw * 4000);
-    const gstPanels = Math.round(panelCost * 0.12 + mountingCost * 0.12);
-    const gstInverterInstall = Math.round(inverterCost * 0.18 + installCost * 0.18);
-    const systemCost = panelCost + inverterCost + mountingCost + cablesCost + installCost + gstPanels + gstInverterInstall;
+    // Cost lines from admin Solar Config + Billing Settings
+    const panelRatePerW = Number(livePricing.panelRatePerW ?? 28);
+    const inverterRatePerKw = Number(livePricing.inverterRatePerKw ?? 9000);
+    const mountingRatePerKw = Number(livePricing.mountingRatePerKw ?? 7000);
+    const cablesRatePerKw = Number(livePricing.cablesRatePerKw ?? 3500);
+    const installRatePerKw = Number(livePricing.installRatePerKw ?? 4000);
 
-    // Subsidy
+    const gstPanelPct = Number(livePricing.gstPanelPct ?? 12);
+    const gstInverterPct = Number(livePricing.gstInverterPct ?? 18);
+    const gstStructurePct = Number(livePricing.gstStructurePct ?? 12);
+    const gstCablePct = Number(livePricing.gstCablePct ?? 18);
+    const gstInstallPct = Number(livePricing.gstInstallPct ?? 18);
+
+    const panelCost = Math.round(panelCount * selectedPanel.wattage * panelRatePerW);
+    const inverterCost = Math.round(selectedInverter.capacityKw * inverterRatePerKw);
+    const mountingCost = Math.round(systemKw * mountingRatePerKw);
+    const cablesCost = Math.round(systemKw * cablesRatePerKw);
+    const installCost = Math.round(systemKw * installRatePerKw);
+
+    const gstPanels = Math.round(panelCost * (gstPanelPct / 100));
+    const gstInverter = Math.round(inverterCost * (gstInverterPct / 100));
+    const gstStructure = Math.round(mountingCost * (gstStructurePct / 100));
+    const gstCable = Math.round(cablesCost * (gstCablePct / 100));
+    const gstInstall = Math.round(installCost * (gstInstallPct / 100));
+    const systemCost = panelCost + inverterCost + mountingCost + cablesCost + installCost + gstPanels + gstInverter + gstStructure + gstCable + gstInstall;
+
+    // Subsidy calculated from configured slabs when present
+    const slabs: any[] = proposalConfig?.subsidySlabs || [];
     let pmSubsidy = 0;
-    if (state.subsidyScheme !== 'NONE') {
+    let cmSubsidy = 0;
+    if (slabs.length > 0 && state.subsidyScheme !== 'NONE') {
+      if (state.subsidyScheme === 'PM_SURYA_GHAR' || state.subsidyScheme === 'BOTH') {
+        const pmSlabs = slabs.filter((s) => s.scheme === 'PM_SURYA_GHAR').sort((a, b) => a.minKw - b.minKw);
+        let total = 0;
+        let cap: number | null = null;
+        for (const slab of pmSlabs) {
+          if (slab.maxCap != null) cap = slab.maxCap;
+          if (systemKw <= slab.minKw) continue;
+          if (slab.flatAmount != null) { total = Math.max(total, slab.flatAmount); break; }
+          const upper = slab.maxKw ?? systemKw;
+          total += Math.max(0, Math.min(systemKw, upper) - slab.minKw) * slab.ratePerKw;
+        }
+        pmSubsidy = Math.round(cap != null ? Math.min(total, cap) : total);
+      }
+      if (state.subsidyScheme === 'CM_SCHEME' || state.subsidyScheme === 'BOTH') {
+        const cmSlabs = slabs.filter((s) => s.scheme === 'CM_SCHEME').sort((a, b) => a.minKw - b.minKw);
+        for (const slab of cmSlabs) {
+          const ok = slab.maxKw == null ? systemKw > slab.minKw : systemKw <= slab.maxKw && systemKw >= slab.minKw;
+          if (!ok) continue;
+          cmSubsidy = Math.round(slab.flatAmount != null ? slab.flatAmount : systemKw * slab.ratePerKw);
+          break;
+        }
+      }
+    } else if (state.subsidyScheme !== 'NONE') {
       if (systemKw <= 2) pmSubsidy = Math.round(systemKw * 30000);
       else if (systemKw <= 3) pmSubsidy = 60000 + Math.round((systemKw - 2) * 18000);
       else pmSubsidy = 78000;
-    }
-    let cmSubsidy = 0;
-    if (state.subsidyScheme === 'BOTH' || state.subsidyScheme === 'CM_SCHEME') {
       cmSubsidy = systemKw <= 3 ? Math.round(systemKw * 2000) : 6000;
     }
     const totalSubsidy = (state.subsidyScheme === 'CM_SCHEME' ? 0 : pmSubsidy) +
@@ -317,18 +376,18 @@ export default function SolarDesigner() {
     const emi = state.loanEnabled ? calcEMI(state.loanAmount || netCost, state.loanRate, state.loanTenure) : null;
 
     const costLines: CostLine[] = [
-      { key:'panels', label:'Solar Panels', qty:panelCount, rate:panelRatePerW * selectedPanel.wattage, unit:'per panel', gst:12, amount:panelCost, editable:true },
-      { key:'inverter', label:'Inverter', qty:1, rate:inverterCost, unit:'lump sum', gst:18, amount:inverterCost, editable:true },
-      { key:'mounting', label:'Mounting Structure', qty:systemKw, rate:7000, unit:'/kW', gst:12, amount:mountingCost, editable:true },
-      { key:'cables', label:'Cables & Accessories', qty:systemKw, rate:3500, unit:'/kW', gst:0, amount:cablesCost, editable:true },
-      { key:'install', label:'Installation & Comm.', qty:systemKw, rate:4000, unit:'/kW', gst:18, amount:installCost, editable:true },
+      { key:'panels', label:'Solar Panels', qty:panelCount, rate:panelRatePerW * selectedPanel.wattage, unit:'per panel', gst:gstPanelPct, amount:panelCost, editable:true },
+      { key:'inverter', label:'Inverter', qty:1, rate:inverterCost, unit:'lump sum', gst:gstInverterPct, amount:inverterCost, editable:true },
+      { key:'mounting', label:'Mounting Structure', qty:systemKw, rate:mountingRatePerKw, unit:'/kW', gst:gstStructurePct, amount:mountingCost, editable:true },
+      { key:'cables', label:'Cables & Accessories', qty:systemKw, rate:cablesRatePerKw, unit:'/kW', gst:gstCablePct, amount:cablesCost, editable:true },
+      { key:'install', label:'Installation & Comm.', qty:systemKw, rate:installRatePerKw, unit:'/kW', gst:gstInstallPct, amount:installCost, editable:true },
     ];
 
     set({ panelCount, annualKwh, annualSavings, systemCost, totalSubsidy, netCost,
           paybackYears, irr: irrVal, lifetimeSavings, co2Tonnes, treesEquivalent, emi, costLines });
   }, [state.systemKw, state.panelBrand, state.panelModel, state.inverterBrand, state.inverterModel,
       state.tariff, state.subsidyScheme, state.loanEnabled, state.loanAmount, state.loanRate,
-      state.loanTenure, state.tariffEscalation]);
+      state.loanTenure, state.tariffEscalation, proposalConfig]);
 
   const runLayout = useCallback(() => {
     if (state.roofSections.length === 0) return;
@@ -452,13 +511,13 @@ export default function SolarDesigner() {
             <div className="grid grid-cols-2 gap-3">
               <Form.Item label="Panel Brand" className="!mb-0">
                 <Select className="w-full" value={state.panelBrand}
-                  onChange={v => set({ panelBrand: v, panelModel: PANELS.find(p => p.brand === v)?.model || '' })}>
-                  {panelBrands.map(b => <Option key={b} value={b}>{b}</Option>)}
+                  onChange={v => set({ panelBrand: v, panelModel: livePanels.find((p: any) => p.brand === v)?.model || '' })}>
+                  {dynamicPanelBrands.map((b) => <Option key={b} value={b}>{b}</Option>)}
                 </Select>
               </Form.Item>
               <Form.Item label="Model" className="!mb-0">
                 <Select className="w-full" value={state.panelModel} onChange={v => set({ panelModel: v })}>
-                  {filteredPanels.map(p => <Option key={p.model} value={p.model}>{p.model}</Option>)}
+                  {filteredPanels.map((p: any) => <Option key={p.model} value={p.model}>{p.model}</Option>)}
                 </Select>
               </Form.Item>
             </div>
@@ -477,13 +536,13 @@ export default function SolarDesigner() {
             <div className="grid grid-cols-2 gap-3">
               <Form.Item label="Inverter Brand" className="!mb-0">
                 <Select className="w-full" value={state.inverterBrand}
-                  onChange={v => set({ inverterBrand: v, inverterModel: INVERTERS.find(i => i.brand === v)?.model || '' })}>
-                  {inverterBrands.map(b => <Option key={b} value={b}>{b}</Option>)}
+                  onChange={v => set({ inverterBrand: v, inverterModel: liveInverters.find((i: any) => i.brand === v)?.model || '' })}>
+                  {dynamicInverterBrands.map((b) => <Option key={b} value={b}>{b}</Option>)}
                 </Select>
               </Form.Item>
               <Form.Item label="Model" className="!mb-0">
                 <Select className="w-full" value={state.inverterModel} onChange={v => set({ inverterModel: v })}>
-                  {filteredInverters.map(i => <Option key={i.model} value={i.model}>{i.model}</Option>)}
+                  {filteredInverters.map((i: any) => <Option key={i.model} value={i.model}>{i.model}</Option>)}
                 </Select>
               </Form.Item>
             </div>

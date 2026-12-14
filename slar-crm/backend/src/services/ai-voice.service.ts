@@ -1,7 +1,6 @@
 import axios from 'axios';
-import { PrismaClient, AICallStatus, AICallDisposition, RawLeadStatus, LeadSource } from '@prisma/client';
-
-const prisma = new PrismaClient();
+import { AICallStatus, AICallDisposition, RawLeadStatus, LeadSource } from '@prisma/client';
+import { prisma } from '../lib/clients';
 
 interface BlandAICallRequest {
   phone_number: string;

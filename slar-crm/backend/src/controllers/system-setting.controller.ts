@@ -1,37 +1,62 @@
-import { Request, Response } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { NextFunction, Response } from 'express';
+import { prisma } from '../lib/clients';
+import { AuthenticatedRequest } from '../middlewares/auth';
 
-const prisma = new PrismaClient();
+export const getSetting = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const { key } = req.params;
+    if (key.startsWith('USER_SEC_')) {
+      return res.status(404).json({ success: false, message: 'Setting not found' });
+    }
 
-export const getSetting = async (req: Request, res: Response) => {
-  const { key } = req.params;
+    const setting = await prisma.systemSetting.findUnique({
+      where: { key }
+    });
 
-  const setting = await prisma.systemSetting.findUnique({
-    where: { key }
-  });
+    if (!setting) {
+      return res.status(404).json({ success: false, message: 'Setting not found' });
+    }
 
-  if (!setting) {
-    return res.status(404).json({ success: false, message: 'Setting not found' });
+    res.json({ success: true, data: setting });
+  } catch (err) {
+    next(err);
   }
-
-  res.json({ success: true, data: setting });
 };
 
-export const updateSetting = async (req: Request, res: Response) => {
-  const { key } = req.params;
-  const { value } = req.body;
-  const userId = req.user?.id; // Assuming user is attached
+export const updateSetting = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const { key } = req.params;
+    if (key.startsWith('USER_SEC_')) {
+      return res.status(403).json({ success: false, message: 'Reserved setting key' });
+    }
 
-  const setting = await prisma.systemSetting.upsert({
-    where: { key },
-    update: { value, updatedBy: userId },
-    create: { key, value, updatedBy: userId }
-  });
+    const { value } = req.body;
+    if (value === undefined || value === null) {
+      return res.status(400).json({ success: false, message: 'Setting value is required' });
+    }
 
-  res.json({ success: true, data: setting });
+    const userId = req.user?.id;
+    const setting = await prisma.systemSetting.upsert({
+      where: { key },
+      update: { value: String(value), updatedBy: userId },
+      create: { key, value: String(value), updatedBy: userId }
+    });
+
+    res.json({ success: true, data: setting });
+  } catch (err) {
+    next(err);
+  }
 };
 
-export const getAllSettings = async (req: Request, res: Response) => {
-  const settings = await prisma.systemSetting.findMany();
-  res.json({ success: true, data: settings });
+export const getAllSettings = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const settings = await prisma.systemSetting.findMany({
+      where: {
+        key: { not: { startsWith: 'USER_SEC_' } },
+      },
+    });
+    res.json({ success: true, data: settings });
+  } catch (err) {
+    next(err);
+  }
 };

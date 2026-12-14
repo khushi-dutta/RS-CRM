@@ -143,8 +143,8 @@ describe('calculateAnnualGeneration', () => {
   });
 
   test('Higher PR gives proportionally more generation', () => {
-    const low = calculateAnnualGeneration({ systemKw: 5, performanceRatio: 0.70 });
-    const high = calculateAnnualGeneration({ systemKw: 5, performanceRatio: 0.80 });
+    const low = calculateAnnualGeneration({ systemKw: 5, performanceRatio: 0.70 } as any);
+    const high = calculateAnnualGeneration({ systemKw: 5, performanceRatio: 0.80 } as any);
     expect(high.annualKwh).toBeGreaterThan(low.annualKwh);
   });
 

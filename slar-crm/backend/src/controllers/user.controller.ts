@@ -1,30 +1,37 @@
 import { Response } from 'express';
 import { prisma } from '../lib/clients';
 import { AuthenticatedRequest } from '../middlewares/auth';
+import { parsePageParams } from '../utils/access';
 
 export const listUsers = async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { role } = req.query;
+    const { page, limit, skip } = parsePageParams(req.query, 200);
     const where: any = { isActive: true };
 
     if (role) where.role = role;
     if (req.user?.dealerId) where.dealerId = req.user.dealerId;
 
-    const users = await prisma.user.findMany({
-      where,
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        phone: true,
-        role: true,
-        dealerId: true,
-        zoneId: true,
-      },
-      orderBy: { name: 'asc' },
-    });
+    const [users, total] = await Promise.all([
+      prisma.user.findMany({
+        where,
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          phone: true,
+          role: true,
+          dealerId: true,
+          zoneId: true,
+        },
+        orderBy: { name: 'asc' },
+        skip,
+        take: limit,
+      }),
+      prisma.user.count({ where }),
+    ]);
 
-    res.json({ success: true, data: users });
+    res.json({ success: true, data: users, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } });
   } catch (err: any) {
     res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: err.message } });
   }

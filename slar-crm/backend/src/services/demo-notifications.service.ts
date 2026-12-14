@@ -1,7 +1,5 @@
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../lib/clients';
 import { createNotification } from './notification-generator.service';
-
-const prisma = new PrismaClient();
 
 export async function createDemoNotifications(userId: string) {
   const demoNotifications = [

@@ -60,9 +60,9 @@ function Ground3D({ lat, lng, imageUrl }: { lat: number; lng: number; imageUrl?:
         const dx = x - emWorldX;
         const dy = y - emWorldZ;
         const dist = Math.sqrt(dx*dx + dy*dy);
-        if (dist < 0.1) { zM = em.elevationM; num = 0; den = 0; break; }
+        if (dist < 0.1) { zM = em.elevationM ?? em.elevation ?? 0; num = 0; den = 0; break; }
         const w = 1 / (dist * dist);
-        num += em.elevationM * w;
+        num += (em.elevationM ?? em.elevation ?? 0) * w;
         den += w;
       }
       if (den > 0) zM = num / den;

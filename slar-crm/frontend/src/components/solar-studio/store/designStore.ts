@@ -7,7 +7,7 @@ import { message } from 'antd';
 import type {
   ToolType, ViewMode, DesignRoof, DesignObstruction, DesignSubArray,
   DesignInverter, DesignDimension, DesignTextBlock, DesignData,
-  DesignModule, DesignString, LayerVisibility, SolarAccessResult,
+  DesignModule, DesignString, DesignElevationMarker, LayerVisibility, SolarAccessResult,
   ModuleSpec, InverterSpec, Point2D, ClipboardItem,
   BOMItem, MountingConfig,
 } from './types';
@@ -105,6 +105,10 @@ interface DesignStoreState {
   canvasOffset: Point2D;
   canvasScale: number;
   latitude: number;
+  lat?: number;
+  lng?: number;
+  setSelectedIds?: (ids: string[]) => void;
+  setSelectedType?: (type: string | null) => void;
 
   // Layers
   layers: LayerVisibility;
@@ -285,7 +289,7 @@ interface DesignStoreState {
   // Save/Load
   saveDesign: () => Promise<void>;
   loadDesign: (designId: string) => Promise<void>;
-  duplicateElement: () => void;
+  duplicateElement?: () => void;
   exportJSON: () => string;
   exportPVsystLayout: () => string;
   importJSON: (json: string) => void;
@@ -710,8 +714,8 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
              
              message.info(`Automatically added ${invertersNeeded} x ${templateSpec.brand} ${templateSpec.capacityKw}kW inverter(s) to handle the remaining ${requiredKw} kW load.`);
              
-             const baseLastInvX = lastInv?.x || (allModules[0]?.x || 0);
-             const baseLastInvY = lastInv?.y || ((allModules[0]?.y || 0) + 40);
+             const baseLastInvX = lastInv?.x || ((allModules[0] as any)?.x || 0);
+             const baseLastInvY = lastInv?.y || (((allModules[0] as any)?.y || 0) + 40);
              const startX = lastInv ? baseLastInvX + 25 : baseLastInvX;
              const startY = baseLastInvY;
              const MAX_COLS = 8;
@@ -1095,9 +1099,9 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
                   const dx = (mod.x - em.x) / s.pxPerMeter;
                   const dy = (mod.y - em.y) / s.pxPerMeter;
                   const dist = Math.sqrt(dx*dx + dy*dy);
-                  if (dist < 0.1) { zM = em.elevationM; return; }
+                  if (dist < 0.1) { zM = em.elevationM ?? em.elevation ?? 0; return; }
                   const w = 1 / (dist * dist);
-                  num += em.elevationM * w;
+                  num += (em.elevationM ?? em.elevation ?? 0) * w;
                   den += w;
               });
               if (den > 0 && zM === 0) zM = num / den;

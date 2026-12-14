@@ -45,7 +45,7 @@ export const downloadAllDocuments = async (req: AuthenticatedRequest, res: Respo
     // Fetch and append each document
     for (const doc of documents) {
       try {
-        const url = signedFileUrl(doc.url);
+        const url = await signedFileUrl(doc.url);
         if (!url) continue; // never stored
         const response = await axios({ method: 'GET', url, responseType: 'stream' });
         const ext = doc.url.split('.').pop() || 'pdf';
@@ -68,7 +68,7 @@ export const downloadDocument = async (req: AuthenticatedRequest, res: Response,
     });
     if (!document) throw new HttpError(404, 'NOT_FOUND', 'Document not found');
 
-    const url = signedFileUrl(document.url);
+    const url = await signedFileUrl(document.url);
     if (!url) throw new HttpError(404, 'FILE_MISSING', 'This file was never stored. Please upload it again.');
     res.json({ success: true, url });
   } catch (err) { next(err); }

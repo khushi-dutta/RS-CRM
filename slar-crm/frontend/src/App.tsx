@@ -1,79 +1,79 @@
-import { useMemo, useState, useEffect } from 'react';
+import { Suspense, lazy, useState, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
-import { ConfigProvider, theme, Form, Input, Button, Alert, Select } from 'antd';
+import { ConfigProvider, theme, Form, Input, Button, Alert, Spin } from 'antd';
 import { ArrowRight, Sun } from 'lucide-react';
 import { DashboardLayout } from './layouts/DashboardLayout';
 import { PageHeaderProvider } from './components/ui/PageHeaderContext';
 import { useAuthStore } from './store/authStore';
 import { useThemeStore } from './store/themeStore';
 import { useSocketNotifications } from './hooks/useSocketNotifications';
-import NotificationsPage from './pages/notifications/NotificationsPage';
 import { api } from './lib/api';
-
+import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { DealerProvider } from './context/DealerContext';
 import DealerLayout from './layouts/DealerLayout';
-import DealerDashboard from './pages/dealer/DealerDashboard';
-import DealerTeam from './pages/dealer/DealerTeam';
-import DealerSettings from './pages/dealer/DealerSettings';
-import MyCustomers from './pages/documentation/MyCustomers';
-
-import Dashboard from './pages/calling-staff/Dashboard';
-import Campaigns from './pages/calling-staff/Campaigns';
-import CampaignDetail from './pages/calling-staff/CampaignDetail';
-import Templates from './pages/calling-staff/Templates';
-import RawLeads from './pages/calling-staff/RawLeads';
-import AIVoiceComingSoon from './pages/ai-voice/AIVoiceComingSoon';
-
 import SalespersonLayout from './pages/salesperson/SalespersonLayout';
-import SalesDashboard from './pages/salesperson/SalesDashboard';
-import LeadsBoard from './pages/salesperson/LeadsBoard';
-import VisitMap from './pages/salesperson/VisitMap';
-import VisitDetail from './pages/salesperson/VisitDetail';
-import SolarDesigner from './pages/salesperson/SolarDesigner';
-import LeadDetail from './pages/salesperson/LeadDetail';
-import VisitCalendar from './pages/salesperson/VisitCalendar';
-import CustomerBoard from './pages/salesperson/CustomerBoard';
 
-import SolarDesignerPage from './pages/solar-designer/index';
-import StudioPage from './pages/solar-designer/StudioPage';
-import DemoLanding from './pages/DemoLanding';
-import AdminSolarConfig from './pages/admin/AdminSolarConfig';
-import ProposalViewer from './pages/public/ProposalViewer';
+const NotificationsPage = lazy(() => import('./pages/notifications/NotificationsPage'));
+const DealerDashboard = lazy(() => import('./pages/dealer/DealerDashboard'));
+const DealerTeam = lazy(() => import('./pages/dealer/DealerTeam'));
+const DealerSettings = lazy(() => import('./pages/dealer/DealerSettings'));
+const MyCustomers = lazy(() => import('./pages/documentation/MyCustomers'));
 
-import AdminDashboard from './pages/admin/Dashboard';
-import TeamArchitecture from './pages/admin/TeamArchitecture';
-import DealerManagement from './pages/admin/DealerManagement';
-import UserManagement from './pages/admin/UserManagement';
-import SystemSettings from './pages/admin/SystemSettings';
-import AuditTrail from './pages/admin/AuditTrail';
-import AdminAttendance from './pages/admin/AdminAttendance';
+const Dashboard = lazy(() => import('./pages/calling-staff/Dashboard'));
+const Campaigns = lazy(() => import('./pages/calling-staff/Campaigns'));
+const CampaignDetail = lazy(() => import('./pages/calling-staff/CampaignDetail'));
+const Templates = lazy(() => import('./pages/calling-staff/Templates'));
+const RawLeads = lazy(() => import('./pages/calling-staff/RawLeads'));
+const AIVoiceComingSoon = lazy(() => import('./pages/ai-voice/AIVoiceComingSoon'));
 
-import ProjectHeadDashboard from './pages/project-head/Dashboard';
-import KanbanBoard from './pages/project-head/KanbanBoard';
-import TeamPerformance from './pages/project-head/TeamPerformance';
-import EscalationLog from './pages/project-head/EscalationLog';
+const SalesDashboard = lazy(() => import('./pages/salesperson/SalesDashboard'));
+const LeadsBoard = lazy(() => import('./pages/salesperson/LeadsBoard'));
+const VisitMap = lazy(() => import('./pages/salesperson/VisitMap'));
+const VisitDetail = lazy(() => import('./pages/salesperson/VisitDetail'));
+const SolarDesigner = lazy(() => import('./pages/salesperson/SolarDesigner'));
+const LeadDetail = lazy(() => import('./pages/salesperson/LeadDetail'));
+const CustomerBoard = lazy(() => import('./pages/salesperson/CustomerBoard'));
 
-import DocumentationDashboard from './pages/documentation/Dashboard';
+const SolarDesignerPage = lazy(() => import('./pages/solar-designer/index'));
+const StudioPage = lazy(() => import('./pages/solar-designer/StudioPage'));
+const DemoLanding = lazy(() => import('./pages/DemoLanding'));
+const AdminSolarConfig = lazy(() => import('./pages/admin/AdminSolarConfig'));
+const ProposalViewer = lazy(() => import('./pages/public/ProposalViewer'));
 
-import WarehouseDashboard from './pages/warehouse/Dashboard';
-import StockInventory from './pages/warehouse/StockInventory';
-import Pipeline from './pages/warehouse/Pipeline';
-import StockHistory from './pages/warehouse/StockHistory';
+const AdminDashboard = lazy(() => import('./pages/admin/Dashboard'));
+const TeamArchitecture = lazy(() => import('./pages/admin/TeamArchitecture'));
+const DealerManagement = lazy(() => import('./pages/admin/DealerManagement'));
+const UserManagement = lazy(() => import('./pages/admin/UserManagement'));
+const SystemSettings = lazy(() => import('./pages/admin/SystemSettings'));
+const AuditTrail = lazy(() => import('./pages/admin/AuditTrail'));
+const AdminAttendance = lazy(() => import('./pages/admin/AdminAttendance'));
 
-import InstallationDashboard from './pages/installation/Dashboard';
-import InstallationMap from './pages/installation/InstallationMap';
-import InstallCustomers from './pages/installation/MyCustomers';
-import SiteSurveyForm from './pages/installation/SiteSurveyForm';
-import InstallationComplete from './pages/installation/InstallationComplete';
+const ProjectHeadDashboard = lazy(() => import('./pages/project-head/Dashboard'));
+const KanbanBoard = lazy(() => import('./pages/project-head/KanbanBoard'));
+const TeamPerformance = lazy(() => import('./pages/project-head/TeamPerformance'));
+const EscalationLog = lazy(() => import('./pages/project-head/EscalationLog'));
 
-import AccountantDashboard from './pages/accountant/Dashboard';
-import Receivables from './pages/accountant/Receivables';
-import InvoiceCenter from './pages/accountant/InvoiceCenter';
-import PaymentHistory from './pages/accountant/PaymentHistory';
-import PetrolClaims from './pages/accountant/PetrolClaims';
-import Payroll from './pages/accountant/Payroll';
-import TasksPage from './pages/tasks/TasksPage';
-import CustomerPage from './pages/customer/CustomerPage';
+const DocumentationDashboard = lazy(() => import('./pages/documentation/Dashboard'));
+
+const WarehouseDashboard = lazy(() => import('./pages/warehouse/Dashboard'));
+const StockInventory = lazy(() => import('./pages/warehouse/StockInventory'));
+const Pipeline = lazy(() => import('./pages/warehouse/Pipeline'));
+const StockHistory = lazy(() => import('./pages/warehouse/StockHistory'));
+
+const InstallationDashboard = lazy(() => import('./pages/installation/Dashboard'));
+const InstallationMap = lazy(() => import('./pages/installation/InstallationMap'));
+const InstallCustomers = lazy(() => import('./pages/installation/MyCustomers'));
+const SiteSurveyForm = lazy(() => import('./pages/installation/SiteSurveyForm'));
+const InstallationComplete = lazy(() => import('./pages/installation/InstallationComplete'));
+
+const AccountantDashboard = lazy(() => import('./pages/accountant/Dashboard'));
+const Receivables = lazy(() => import('./pages/accountant/Receivables'));
+const InvoiceCenter = lazy(() => import('./pages/accountant/InvoiceCenter'));
+const PaymentHistory = lazy(() => import('./pages/accountant/PaymentHistory'));
+const PetrolClaims = lazy(() => import('./pages/accountant/PetrolClaims'));
+const Payroll = lazy(() => import('./pages/accountant/Payroll'));
+const TasksPage = lazy(() => import('./pages/tasks/TasksPage'));
+const CustomerPage = lazy(() => import('./pages/customer/CustomerPage'));
 
 function getDefaultRoute(role?: string | null) {
   switch (role) {
@@ -108,27 +108,10 @@ function Login() {
   const [error, setError] = useState<string | null>(null);
   const [form] = Form.useForm();
 
-  const presets = useMemo(
-    () => ({
-      admin: { email: 'admin@slarcrm.com', password: 'Password@123', role: 'ADMIN' },
-      call: { email: 'calling@slarcrm.com', password: 'Password@123', role: 'CALLING_STAFF' },
-      sales: { email: 'sales@slarcrm.com', password: 'Password@123', role: 'SALESPERSON' },
-      project_head: { email: 'projecthead@slarcrm.com', password: 'Password@123', role: 'PROJECT_HEAD' },
-      documentation: { email: 'docs@slarcrm.com', password: 'Password@123', role: 'DOCUMENTATION' },
-      warehouse: { email: 'warehouse@slarcrm.com', password: 'Password@123', role: 'WAREHOUSE' },
-      installation: { email: 'install@slarcrm.com', password: 'Password@123', role: 'INSTALLATION' },
-      accountant: { email: 'finance@slarcrm.com', password: 'Password@123', role: 'ACCOUNTANT' },
-      dealer: { email: 'dealer@slarcrm.com', password: 'Password@123', role: 'DEALER_ADMIN' },
-      dealer_staff: { email: 'dealerstaff@slarcrm.com', password: 'Password@123', role: 'DEALER_STAFF' },
-    }),
-    []
-  );
-
   const handleSubmit = async (values: { email: string; password: string }) => {
     setLoading(true);
     setError(null);
     try {
-      // Use real authentication API
       const response = await api.post('/auth/login', {
         email: values.email,
         password: values.password
@@ -161,34 +144,12 @@ function Login() {
         </div>
 
         <div className="bg-white dark:bg-[#1C1C1E] rounded-[12px] p-6 shadow-card dark:shadow-[0_1px_2px_rgba(0,0,0,0.3),0_0_0_1px_rgba(255,255,255,0.08)]">
-          <Form form={form} layout="vertical" onFinish={handleSubmit} initialValues={presets.admin} requiredMark={false}>
+          <Form form={form} layout="vertical" onFinish={handleSubmit} requiredMark={false}>
             <Form.Item label="Email Address" name="email" rules={[{ required: true }, { type: 'email' }]}>
-              <Input placeholder="name@company.com" />
+              <Input placeholder="name@company.com" autoComplete="email" />
             </Form.Item>
-            <Form.Item label="Password" name="password" rules={[{ required: true }]}>
-              <Input.Password placeholder="Enter password" />
-            </Form.Item>
-            <Form.Item label="Demo Role Preset" name="preset" className="mb-5">
-              <Select
-                className="w-full"
-                defaultValue="admin"
-                options={[
-                  { value: 'admin', label: 'Admin Access' },
-                  { value: 'call', label: 'Calling Staff' },
-                  { value: 'sales', label: 'Salesperson' },
-                  { value: 'project_head', label: 'Project Head' },
-                  { value: 'documentation', label: 'Documentation' },
-                  { value: 'warehouse', label: 'Warehouse Team' },
-                  { value: 'installation', label: 'Installation Crew' },
-                  { value: 'accountant', label: 'Finance & Accounting' },
-                  { value: 'dealer', label: 'Dealer Admin' },
-                  { value: 'dealer_staff', label: 'Dealer Staff' },
-                ]}
-                onChange={(value) => form.setFieldsValue({
-                  email: presets[value as keyof typeof presets].email,
-                  password: presets[value as keyof typeof presets].password
-                })}
-              />
+            <Form.Item label="Password" name="password" rules={[{ required: true }]} className="mb-5">
+              <Input.Password placeholder="Enter password" autoComplete="current-password" />
             </Form.Item>
             {error ? <Alert type="error" message={error} className="mb-4 rounded-[8px]" showIcon /> : null}
             <Button type="primary" htmlType="submit" loading={loading} block className="h-9 text-[13px] font-medium">
@@ -206,9 +167,18 @@ function Login() {
 
 function ProtectedRoute({ children, allowedRoles }: { children: JSX.Element; allowedRoles?: string[] }) {
   const token = useAuthStore((s) => s.accessToken);
-  const userRole = useAuthStore((s) => s.user?.role);
+  const user = useAuthStore((s) => s.user);
+  const userRole = user?.role;
 
   if (!token) return <Navigate to="/login" replace />;
+
+  if (user?.mustChangePassword) {
+    return (
+      <div className="min-h-screen bg-[#F5F5F7] dark:bg-[#0B0B0D]">
+        <ChangePasswordModal open forced />
+      </div>
+    );
+  }
 
   if (allowedRoles && userRole && !allowedRoles.includes(userRole)) {
     return <Navigate to={getDefaultRoute(userRole)} replace />;
@@ -291,6 +261,13 @@ export default function App() {
       <PageHeaderProvider>
       <BrowserRouter>
         <SocketProvider>
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center bg-[#F5F5F7] dark:bg-[#0B0B0D]">
+              <Spin size="large" />
+            </div>
+          }
+        >
         <Routes>
           <Route path="/" element={<RootRedirect />} />
           <Route path="/login" element={<Login />} />
@@ -453,10 +430,14 @@ export default function App() {
           <Route path="/solar-designer" element={<ProtectedRoute><SolarDesignerPage /></ProtectedRoute>} />
           <Route path="/studio/:designId?" element={<ProtectedRoute><StudioPage /></ProtectedRoute>} />
           
-          {/* Public Demo Routes - No Auth Required */}
-          <Route path="/demo" element={<DemoLanding />} />
-          <Route path="/demo/solar-designer" element={<SolarDesignerPage />} />
-          <Route path="/demo/studio" element={<StudioPage />} />
+          {/* Development-only Demo Routes */}
+          {import.meta.env.DEV && (
+            <>
+              <Route path="/demo" element={<DemoLanding />} />
+              <Route path="/demo/solar-designer" element={<SolarDesignerPage />} />
+              <Route path="/demo/studio" element={<StudioPage />} />
+            </>
+          )}
           
           {/* Public Proposal Viewer - No Auth Required */}
           <Route path="/proposal/view/:token" element={<ProposalViewer />} />
@@ -508,6 +489,7 @@ export default function App() {
 
           <Route path="*" element={<RootRedirect />} />
         </Routes>
+        </Suspense>
         </SocketProvider>
       </BrowserRouter>
       </PageHeaderProvider>

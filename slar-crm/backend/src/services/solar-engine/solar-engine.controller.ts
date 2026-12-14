@@ -15,6 +15,9 @@ import {
 } from './solar-calculator';
 import { SOLAR_PANELS } from './panel-database';
 import { SOLAR_INVERTERS } from './inverter-database';
+import { calculateSubsidyFromSlabs, getFinanceSettings, saveFinanceSettings } from '../settings.service';
+import { getPersistedInverters, getPersistedPanels, getPersistedPricing } from '../../controllers/solar-config.controller';
+import { redis as sharedRedis, redisAvailable } from '../../lib/clients';
 
 // ── Size Recommendation ───────────────────────────────────────────────────────
 
@@ -56,11 +59,13 @@ export const calculateFull = async (req: Request, res: Response, next: NextFunct
       inverterSpec
     });
     
-    const subsidy = calculateSubsidy({
-      systemKw: Number(systemKw),
-      scheme: subsidyScheme || 'BOTH',
-      state: state || 'DELHI',
-    });
+    const financeSettings = await getFinanceSettings();
+    const subsidy = calculateSubsidyFromSlabs(
+      Number(systemKw),
+      subsidyScheme || 'BOTH',
+      financeSettings.subsidySlabs,
+      state || 'DELHI'
+    );
 
     const financials = calculateFinancials({
       totalSystemCost: Number(totalSystemCost || 0),
@@ -121,11 +126,11 @@ export const calculateFull = async (req: Request, res: Response, next: NextFunct
 export const listPanels = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { brand, minWattage, maxWattage, isDCR } = req.query;
-    let panels = SOLAR_PANELS;
-    if (brand) panels = panels.filter(p => p.brand.toLowerCase().includes(String(brand).toLowerCase()));
-    if (minWattage) panels = panels.filter(p => p.wattage >= Number(minWattage));
-    if (maxWattage) panels = panels.filter(p => p.wattage <= Number(maxWattage));
-    if (isDCR !== undefined) panels = panels.filter(p => p.isDCR === (isDCR === 'true'));
+    let panels = (await getPersistedPanels()).filter((p: any) => p.isActive !== false);
+    if (brand) panels = panels.filter((p: any) => p.brand.toLowerCase().includes(String(brand).toLowerCase()));
+    if (minWattage) panels = panels.filter((p: any) => p.wattage >= Number(minWattage));
+    if (maxWattage) panels = panels.filter((p: any) => p.wattage <= Number(maxWattage));
+    if (isDCR !== undefined) panels = panels.filter((p: any) => p.isDCR === (isDCR === 'true'));
     res.json({ success: true, data: panels });
   } catch (err) { next(err); }
 };
@@ -133,12 +138,33 @@ export const listPanels = async (req: Request, res: Response, next: NextFunction
 export const listInverters = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { brand, minKw, maxKw, phase } = req.query;
-    let inverters = SOLAR_INVERTERS;
-    if (brand) inverters = inverters.filter(i => i.brand.toLowerCase().includes(String(brand).toLowerCase()));
-    if (minKw) inverters = inverters.filter(i => i.capacityKw >= Number(minKw));
-    if (maxKw) inverters = inverters.filter(i => i.capacityKw <= Number(maxKw));
-    if (phase) inverters = inverters.filter(i => i.phase === phase);
+    let inverters = (await getPersistedInverters()).filter((i: any) => i.isActive !== false);
+    if (brand) inverters = inverters.filter((i: any) => i.brand.toLowerCase().includes(String(brand).toLowerCase()));
+    if (minKw) inverters = inverters.filter((i: any) => i.capacityKw >= Number(minKw));
+    if (maxKw) inverters = inverters.filter((i: any) => i.capacityKw <= Number(maxKw));
+    if (phase) inverters = inverters.filter((i: any) => i.phase === phase);
     res.json({ success: true, data: inverters });
+  } catch (err) { next(err); }
+};
+
+export const getProposalConfig = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const [panels, inverters, pricing, finance] = await Promise.all([
+      getPersistedPanels(),
+      getPersistedInverters(),
+      getPersistedPricing(),
+      getFinanceSettings(),
+    ]);
+    res.json({
+      success: true,
+      data: {
+        panels: panels.filter((p: any) => p.isActive !== false),
+        inverters: inverters.filter((i: any) => i.isActive !== false),
+        pricing,
+        subsidySlabs: finance.subsidySlabs,
+        deductSubsidyOnInvoice: finance.deductSubsidyOnInvoice,
+      },
+    });
   } catch (err) { next(err); }
 };
 
@@ -146,31 +172,20 @@ export const listInverters = async (req: Request, res: Response, next: NextFunct
 
 export const getSubsidySlabs = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const slabs = {
-      pmSuryaGhar: [
-        { range: '0–1 kW', ratePerKw: 30000 },
-        { range: '1–2 kW', ratePerKw: 30000 },
-        { range: '2–3 kW', ratePerKw: 18000 },
-        { range: '> 3 kW', cap: 78000 },
-      ],
-      delhiCmScheme: [
-        { range: '≤ 3 kW', ratePerKw: 2000 },
-        { range: '> 3 kW', flatAmount: 6000 },
-      ],
-    };
-    res.json({ success: true, data: slabs });
+    const financeSettings = await getFinanceSettings();
+    res.json({ success: true, data: financeSettings.subsidySlabs });
+  } catch (err) { next(err); }
+};
+
+export const updateSubsidySlabs = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { subsidySlabs } = req.body;
+    const updated = await saveFinanceSettings({ subsidySlabs }, (req as any).user?.id);
+    res.json({ success: true, data: updated.subsidySlabs });
   } catch (err) { next(err); }
 };
 
 // ── Shading Report (Redis-cached, 24hr TTL) ───────────────────────────────────
-
-let redisClient: any = null;
-try {
-  // Lazy-load ioredis so the module still boots without Redis
-  const Redis = require('ioredis');
-  redisClient = new Redis(process.env.REDIS_URL || 'redis://localhost:6379');
-  redisClient.on('error', () => { redisClient = null; });
-} catch { /* Redis not available — will skip cache */ }
 
 export const shadingReport = async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -183,10 +198,10 @@ export const shadingReport = async (req: Request, res: Response, next: NextFunct
     // Deterministic cache key: SHA-256 of canonical JSON
     const cacheKey = `shading:${createHash('sha256').update(JSON.stringify(input)).digest('hex')}`;
 
-    // Try Redis cache first
-    if (redisClient) {
+    // Try shared Redis cache first when available
+    if (sharedRedis && redisAvailable) {
       try {
-        const cached = await redisClient.get(cacheKey);
+        const cached = await sharedRedis.get(cacheKey);
         if (cached) {
           const report = JSON.parse(cached);
           return res.json({ success: true, data: report, cached: true });
@@ -197,9 +212,9 @@ export const shadingReport = async (req: Request, res: Response, next: NextFunct
     // Run the simulation (CPU-bound, typically <500ms for <100 panels)
     const report = runAnnualShadingAnalysis(input);
 
-    // Cache for 24 hours
-    if (redisClient) {
-      try { await redisClient.setex(cacheKey, 86400, JSON.stringify(report)); } catch { /* non-fatal */ }
+    // Cache for 24 hours when Redis is healthy
+    if (sharedRedis && redisAvailable) {
+      try { await sharedRedis.setex(cacheKey, 86400, JSON.stringify(report)); } catch { /* non-fatal */ }
     }
 
     res.json({ success: true, data: report, cached: false });

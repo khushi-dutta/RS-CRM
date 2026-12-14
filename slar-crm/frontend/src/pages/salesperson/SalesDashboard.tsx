@@ -45,6 +45,12 @@ export default function SalesDashboard() {
     refetchInterval: 30000,
   });
 
+  const { data: salesStats } = useQuery({
+    queryKey: ['sales-dashboard-stats'],
+    queryFn: async () => (await backendApi.get('/visits/dashboard-stats')).data.data,
+    refetchInterval: 30000,
+  });
+
   const visits = routeData || [];
   const leads = leadsData || [];
 
@@ -57,26 +63,17 @@ export default function SalesDashboard() {
     { name: 'Won', count: leads.filter((l: any) => l.status === 'WON').length, color: '#22C55E' },
   ];
 
-  const sparklineData = [
-    { day: 'Mon', current: 12, prev: 8 },
-    { day: 'Tue', current: 19, prev: 15 },
-    { day: 'Wed', current: 15, prev: 20 },
-    { day: 'Thu', current: 22, prev: 18 },
-    { day: 'Fri', current: 30, prev: 25 },
-    { day: 'Sat', current: 10, prev: 12 },
-    { day: 'Sun', current: 0, prev: 0 },
-  ];
-
-  const distanceTraveled = useMemo(() => {
-    const completed = visits.filter((v: any) => v.status === 'CHECKED_IN' || v.status === 'COMPLETED').length;
-    return (completed * 14.5).toFixed(1);
-  }, [visits]);
-
-  const closestLead = useMemo(() => {
-    const unvisited = leads.filter((l: any) => l.status === 'NEW' || l.status === 'FOLLOW_UP');
-    if (unvisited.length === 0) return null;
-    return { name: unvisited[0]?.name || 'Acme Corp', distance: '4.2 km' };
-  }, [leads]);
+  const sparklineData = salesStats?.weeklyActivity || [];
+  const distanceTraveled = Number(salesStats?.distanceTodayKm ?? 0).toFixed(1);
+  const closestLead = salesStats?.closestLead
+    ? {
+        name: salesStats.closestLead.name,
+        hint:
+          salesStats.closestLead.distanceKm !== null
+            ? `${salesStats.closestLead.distanceKm} km away`
+            : 'Location coordinates pending',
+      }
+    : null;
 
   return (
     <div className="space-y-6">
@@ -95,7 +92,7 @@ export default function SalesDashboard() {
           label="Closest Unvisited Lead"
           value={closestLead?.name || 'None'}
           loading={leadsLoading}
-          hint={closestLead ? `${closestLead.distance} away` : 'Queue clear'}
+          hint={closestLead ? closestLead.hint : 'Queue clear'}
           icon={<MapPin size={16} strokeWidth={1.5} />}
         />
         <KpiCard label="Today's Visits" value={visits.length} loading={routeLoading} trend="Scheduled stops" trendVariant="info" icon={<Calendar size={16} strokeWidth={1.5} />} onClick={() => navigate('/salesperson/route')} />

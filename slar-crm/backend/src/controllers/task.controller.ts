@@ -1,12 +1,13 @@
-import { Request, Response } from 'express';
-import { PrismaClient, TaskPriority, TaskStatus } from '@prisma/client';
+import { Response } from 'express';
+import { TaskPriority, TaskStatus } from '@prisma/client';
+import { prisma } from '../lib/clients';
 import { 
   notifyTaskAssignment, 
   notifyTaskStatusChange 
 } from '../services/notification-generator.service';
 import { AuthenticatedRequest } from '../middlewares/auth';
 
-const prisma = new PrismaClient();
+const ALLOWED_TASK_SORT_FIELDS = new Set(['createdAt', 'updatedAt', 'dueDate', 'priority', 'status', 'title']);
 
 export const getTasks = async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -29,49 +30,58 @@ export const getTasks = async (req: AuthenticatedRequest, res: Response) => {
       pageSize = '50'
     } = req.query;
 
-    const where: any = {
-      OR: [
-        { createdBy: userId },
-        { assignedTo: userId }
-      ]
-    };
+    const and: any[] = [
+      {
+        OR: [
+          { createdBy: userId },
+          { assignedTo: userId }
+        ]
+      }
+    ];
 
     if (status) {
-      where.status = status;
+      and.push({ status });
     }
 
     if (priority) {
-      where.priority = priority;
+      and.push({ priority });
     }
 
     if (assignedTo) {
-      where.assignedTo = assignedTo;
+      and.push({ assignedTo });
     }
 
     if (createdBy) {
-      where.createdBy = createdBy;
+      and.push({ createdBy });
     }
 
     if (search) {
-      where.OR = [
-        { title: { contains: search as string, mode: 'insensitive' } },
-        { description: { contains: search as string, mode: 'insensitive' } }
-      ];
+      and.push({
+        OR: [
+          { title: { contains: String(search), mode: 'insensitive' } },
+          { description: { contains: String(search), mode: 'insensitive' } }
+        ]
+      });
     }
 
     // Date range filter
     if (startDate || endDate) {
-      where.createdAt = {};
+      const createdAt: any = {};
       if (startDate) {
-        where.createdAt.gte = new Date(startDate as string);
+        createdAt.gte = new Date(startDate as string);
       }
       if (endDate) {
-        where.createdAt.lte = new Date(endDate as string);
+        createdAt.lte = new Date(endDate as string);
       }
+      and.push({ createdAt });
     }
 
-    const skip = (parseInt(page as string) - 1) * parseInt(pageSize as string);
-    const take = parseInt(pageSize as string);
+    const where = { AND: and };
+    const safeSortBy = ALLOWED_TASK_SORT_FIELDS.has(String(sortBy)) ? String(sortBy) : 'createdAt';
+    const safeSortOrder = sortOrder === 'asc' ? 'asc' : 'desc';
+    const pageNum = Math.max(1, parseInt(String(page), 10) || 1);
+    const take = Math.min(100, Math.max(1, parseInt(String(pageSize), 10) || 50));
+    const skip = (pageNum - 1) * take;
 
     const [tasks, total] = await Promise.all([
       prisma.task.findMany({
@@ -95,7 +105,7 @@ export const getTasks = async (req: AuthenticatedRequest, res: Response) => {
           }
         },
         orderBy: {
-          [sortBy as string]: sortOrder
+          [safeSortBy]: safeSortOrder
         },
         skip,
         take
@@ -107,9 +117,9 @@ export const getTasks = async (req: AuthenticatedRequest, res: Response) => {
       tasks,
       pagination: {
         total,
-        page: parseInt(page as string),
-        pageSize: parseInt(pageSize as string),
-        totalPages: Math.ceil(total / parseInt(pageSize as string))
+        page: pageNum,
+        pageSize: take,
+        totalPages: Math.ceil(total / take)
       }
     });
   } catch (error) {
@@ -174,6 +184,19 @@ export const createTask = async (req: AuthenticatedRequest, res: Response) => {
 
     if (!title) {
       return res.status(400).json({ error: 'Title is required' });
+    }
+
+    if (assignedTo) {
+      const targetUser = await prisma.user.findUnique({
+        where: { id: assignedTo },
+        select: { id: true, isActive: true, dealerId: true },
+      });
+      if (!targetUser || !targetUser.isActive) {
+        return res.status(400).json({ error: 'Assigned user not found or inactive' });
+      }
+      if (req.user?.dealerId && targetUser.dealerId !== req.user.dealerId) {
+        return res.status(403).json({ error: 'Cannot assign task to a user from another dealer' });
+      }
     }
 
     const task = await prisma.task.create({
@@ -250,7 +273,21 @@ export const updateTask = async (req: AuthenticatedRequest, res: Response) => {
       }
     }
     if (dueDate !== undefined) updateData.dueDate = dueDate ? new Date(dueDate) : null;
-    if (assignedTo !== undefined) updateData.assignedTo = assignedTo;
+    if (assignedTo !== undefined) {
+      if (assignedTo) {
+        const targetUser = await prisma.user.findUnique({
+          where: { id: assignedTo },
+          select: { id: true, isActive: true, dealerId: true },
+        });
+        if (!targetUser || !targetUser.isActive) {
+          return res.status(400).json({ error: 'Assigned user not found or inactive' });
+        }
+        if (req.user?.dealerId && targetUser.dealerId !== req.user.dealerId) {
+          return res.status(403).json({ error: 'Cannot assign task to a user from another dealer' });
+        }
+      }
+      updateData.assignedTo = assignedTo || null;
+    }
 
     const task = await prisma.task.update({
       where: { id },

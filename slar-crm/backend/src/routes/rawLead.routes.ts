@@ -2,7 +2,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import { body } from 'express-validator';
 import {
-  listRawLeads, createRawLead, bulkCreateRawLeads, getRawLead, updateRawLead, addCallLog, convertToLead,
+  listRawLeads, getCallingDashboardStats, createRawLead, bulkCreateRawLeads, getRawLead, updateRawLead, addCallLog, convertToLead,
 } from '../controllers/rawLead.controller';
 import { parseExcel } from '../controllers/excel.controller';
 import { authenticate, authorize, dealerScope } from '../middlewares/auth';
@@ -17,6 +17,7 @@ router.use(authenticate, dealerScope);
 const CALLERS = [UserRole.ADMIN, UserRole.CALLING_STAFF, UserRole.DEALER_ADMIN, UserRole.DEALER_STAFF];
 
 router.get('/', authorize(...CALLERS), listRawLeads);
+router.get('/dashboard-stats', authorize(...CALLERS), getCallingDashboardStats);
 router.post('/', authorize(...CALLERS), [
   body('name').notEmpty(), body('phone').notEmpty(), validate,
 ], createRawLead);

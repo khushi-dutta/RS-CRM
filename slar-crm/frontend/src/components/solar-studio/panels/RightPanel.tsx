@@ -10,6 +10,7 @@ import type {
   DesignObstruction,
   DesignSubArray,
   DesignInverter,
+  DesignModule,
   FoundationType,
   MountingConfig,
   MountingStructureType,

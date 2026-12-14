@@ -1,7 +1,6 @@
-import { PrismaClient, TaskStatus, TaskPriority } from '@prisma/client';
+import { TaskStatus } from '@prisma/client';
+import { prisma } from '../lib/clients';
 import { getIO } from '../lib/socket';
-
-const prisma = new PrismaClient();
 
 interface NotificationPayload {
   userId: string;
@@ -37,6 +36,49 @@ export async function createNotification(payload: NotificationPayload) {
   return notification;
 }
 
+/** Sends a reminder at most once per calendar day per user + type + entity. */
+export async function notifyOncePerDay(payload: NotificationPayload) {
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+
+  if (prisma.notification.findFirst) {
+    const existing = await prisma.notification.findFirst({
+      where: {
+        userId: payload.userId,
+        type: payload.type,
+        entityType: payload.entityType ?? null,
+        entityId: payload.entityId ?? null,
+        createdAt: { gte: startOfToday },
+      },
+      select: { id: true },
+    });
+    if (existing) return null;
+  }
+
+  return createNotification(payload);
+}
+
+async function getDealerHeads(dealerId: string | null) {
+  const heads = await prisma.user.findMany({
+    where: {
+      role: 'PROJECT_HEAD',
+      isActive: true,
+      dealerId,
+    },
+    select: { id: true },
+  });
+  if (heads.length > 0 || !dealerId) return heads;
+
+  return prisma.user.findMany({
+    where: {
+      role: 'DEALER_ADMIN',
+      isActive: true,
+      dealerId,
+    },
+    select: { id: true },
+  });
+}
+
 export async function notifyTaskDueSoon() {
   const tomorrow = new Date();
   tomorrow.setDate(tomorrow.getDate() + 1);
@@ -48,7 +90,7 @@ export async function notifyTaskDueSoon() {
   // Tasks due today or tomorrow
   const dueTasks = await prisma.task.findMany({
     where: {
-      status: { not: TaskStatus.COMPLETED },
+      status: { notIn: [TaskStatus.COMPLETED, TaskStatus.CANCELLED] },
       dueDate: {
         gte: today,
         lte: tomorrow
@@ -65,16 +107,12 @@ export async function notifyTaskDueSoon() {
 
     const dueDate = new Date(task.dueDate!);
     const isToday = dueDate.toDateString() === today.toDateString();
-    const isTomorrow = dueDate.toDateString() === tomorrow.toDateString();
 
-    let message = '';
-    if (isToday) {
-      message = `Task "${task.title}" is due today!`;
-    } else if (isTomorrow) {
-      message = `Task "${task.title}" is due tomorrow.`;
-    }
+    const message = isToday
+      ? `Task "${task.title}" is due today!`
+      : `Task "${task.title}" is due tomorrow.`;
 
-    await createNotification({
+    await notifyOncePerDay({
       userId: task.assignedTo,
       type: 'TASK_DUE_SOON',
       title: 'Task Due Soon',
@@ -90,19 +128,19 @@ export async function notifyTaskOverdue() {
 
   const overdueTasks = await prisma.task.findMany({
     where: {
-      status: { not: TaskStatus.COMPLETED },
+      status: { notIn: [TaskStatus.COMPLETED, TaskStatus.CANCELLED] },
       dueDate: { lt: now }
     },
     include: {
-      assignee: true,
-      creator: true
+      assignee: { select: { id: true, name: true, dealerId: true } },
+      creator: { select: { id: true, dealerId: true } }
     }
   });
 
   for (const task of overdueTasks) {
-    // Notify assignee
+    // Notify assignee once per day
     if (task.assignedTo) {
-      await createNotification({
+      await notifyOncePerDay({
         userId: task.assignedTo,
         type: 'TASK_OVERDUE',
         title: 'Task Overdue',
@@ -112,16 +150,12 @@ export async function notifyTaskOverdue() {
       });
     }
 
-    // Notify project heads about overdue tasks
-    const projectHeads = await prisma.user.findMany({
-      where: {
-        role: 'PROJECT_HEAD',
-        isActive: true
-      }
-    });
+    // Notify project heads of the task's own dealer only once per day
+    const targetDealerId = task.assignee?.dealerId ?? task.creator?.dealerId ?? null;
+    const projectHeads = await getDealerHeads(targetDealerId);
 
     for (const head of projectHeads) {
-      await createNotification({
+      await notifyOncePerDay({
         userId: head.id,
         type: 'TASK_OVERDUE_ALERT',
         title: 'Team Task Overdue',
@@ -130,6 +164,65 @@ export async function notifyTaskOverdue() {
         entityId: task.id
       });
     }
+  }
+}
+
+export async function notifyLeadFollowUpsDue() {
+  const endOfToday = new Date();
+  endOfToday.setHours(23, 59, 59, 999);
+
+  // 1. Raw leads due for follow-up
+  const dueRawLeads = await prisma.rawLead.findMany({
+    where: {
+      status: { notIn: ['CONVERTED', 'NOT_INTERESTED', 'WRONG_NUMBER'] },
+      followUpAt: { lte: endOfToday },
+      assignedTo: { not: null },
+    },
+    select: { id: true, name: true, phone: true, assignedTo: true, followUpAt: true },
+  });
+
+  for (const rl of dueRawLeads) {
+    if (!rl.assignedTo) continue;
+    await notifyOncePerDay({
+      userId: rl.assignedTo,
+      type: 'FOLLOW_UP_REMINDER',
+      title: 'Follow-Up Due',
+      message: `Follow-up due for raw lead ${rl.name} (${rl.phone}).`,
+      entityType: 'RAW_LEAD',
+      entityId: rl.id,
+    });
+  }
+
+  // 2. Qualified leads with scheduled follow-up dates
+  const followUpEvents = await prisma.timelineEvent.findMany({
+    where: {
+      eventType: 'FOLLOW_UP_SCHEDULED',
+      leadId: { not: null },
+      lead: { status: { notIn: ['WON', 'LOST'] } },
+    },
+    orderBy: { createdAt: 'desc' },
+    distinct: ['leadId'],
+    select: {
+      leadId: true,
+      metadata: true,
+      lead: { select: { id: true, name: true, phone: true, assignedSalesperson: true } },
+    },
+  });
+
+  for (const evt of followUpEvents) {
+    const rawAt = (evt.metadata as any)?.followUpAt;
+    if (!rawAt || !evt.lead?.assignedSalesperson) continue;
+    const dueAt = new Date(rawAt);
+    if (Number.isNaN(dueAt.getTime()) || dueAt > endOfToday) continue;
+
+    await notifyOncePerDay({
+      userId: evt.lead.assignedSalesperson,
+      type: 'FOLLOW_UP_REMINDER',
+      title: 'Lead Follow-Up Due',
+      message: `Follow-up due for lead ${evt.lead.name} (${evt.lead.phone}).`,
+      entityType: 'LEAD',
+      entityId: evt.lead.id,
+    });
   }
 }
 
@@ -144,44 +237,54 @@ export async function notifyLowStock() {
 
   if (lowStockItems.length === 0) return;
 
-  // Notify warehouse staff
-  const warehouseStaff = await prisma.user.findMany({
-    where: {
-      role: 'WAREHOUSE',
-      isActive: true
-    }
-  });
-
-  for (const staff of warehouseStaff) {
-    for (const item of lowStockItems) {
-      await createNotification({
-        userId: staff.id,
-        type: 'LOW_STOCK',
-        title: 'Low Stock Alert',
-        message: `Stock item "${item.name}" (SKU: ${item.sku}) is running low. Current quantity: ${item.quantity} ${item.unit}`,
-        entityType: 'STOCK_ITEM',
-        entityId: item.id
-      });
-    }
+  const byDealer = new Map<string, typeof lowStockItems>();
+  for (const item of lowStockItems) {
+    const key = item.dealerId ?? '__COMPANY__';
+    const list = byDealer.get(key) || [];
+    list.push(item);
+    byDealer.set(key, list);
   }
 
-  // Notify admins
-  const admins = await prisma.user.findMany({
-    where: {
-      role: 'ADMIN',
-      isActive: true
-    }
-  });
+  for (const [key, items] of byDealer.entries()) {
+    const dealerId = key === '__COMPANY__' ? null : key;
 
-  for (const admin of admins) {
-    await createNotification({
-      userId: admin.id,
-      type: 'LOW_STOCK_SUMMARY',
-      title: 'Low Stock Summary',
-      message: `${lowStockItems.length} item(s) are running low on stock.`,
-      entityType: 'STOCK',
-      entityId: 'summary'
+    const warehouseStaff = await prisma.user.findMany({
+      where: { role: 'WAREHOUSE', isActive: true, dealerId },
+      select: { id: true },
     });
+
+    for (const staff of warehouseStaff) {
+      for (const item of items) {
+        await notifyOncePerDay({
+          userId: staff.id,
+          type: 'LOW_STOCK',
+          title: 'Low Stock Alert',
+          message: `Stock item "${item.name}" (SKU: ${item.sku}) is running low. Current quantity: ${item.quantity} ${item.unit}`,
+          entityType: 'STOCK_ITEM',
+          entityId: item.id
+        });
+      }
+    }
+
+    const admins = await prisma.user.findMany({
+      where: {
+        role: dealerId ? { in: ['ADMIN', 'DEALER_ADMIN'] } : 'ADMIN',
+        isActive: true,
+        dealerId,
+      },
+      select: { id: true },
+    });
+
+    for (const admin of admins) {
+      await notifyOncePerDay({
+        userId: admin.id,
+        type: 'LOW_STOCK_SUMMARY',
+        title: 'Low Stock Summary',
+        message: `${items.length} item(s) are running low on stock.`,
+        entityType: 'STOCK',
+        entityId: dealerId ?? 'summary'
+      });
+    }
   }
 }
 
@@ -206,8 +309,8 @@ export async function notifyTaskStatusChange(taskId: string, newStatus: TaskStat
   const task = await prisma.task.findUnique({
     where: { id: taskId },
     include: {
-      creator: true,
-      assignee: true
+      creator: { select: { id: true, dealerId: true } },
+      assignee: { select: { id: true, name: true, dealerId: true } }
     }
   });
 
@@ -225,14 +328,10 @@ export async function notifyTaskStatusChange(taskId: string, newStatus: TaskStat
     });
   }
 
-  // If completed, notify project heads
+  // If completed, notify project heads of the task's own dealer only
   if (newStatus === TaskStatus.COMPLETED) {
-    const projectHeads = await prisma.user.findMany({
-      where: {
-        role: 'PROJECT_HEAD',
-        isActive: true
-      }
-    });
+    const targetDealerId = task.assignee?.dealerId ?? task.creator?.dealerId ?? null;
+    const projectHeads = await getDealerHeads(targetDealerId);
 
     for (const head of projectHeads) {
       await createNotification({

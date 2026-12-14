@@ -93,7 +93,14 @@ export const updateCampaignStatus = async (req: AuthenticatedRequest, res: Respo
       }
     }
 
-    res.json({ success: true, data: updatedCampaign });
+    res.json({
+      success: true,
+      data: updatedCampaign,
+      deliveryStatus: 'COMING_SOON',
+      message: status === 'RUNNING'
+        ? 'Campaign status marked RUNNING. Automated WhatsApp/Email worker delivery is coming soon.'
+        : 'Campaign status updated.',
+    });
   } catch (err) { next(err); }
 };
 

@@ -13,12 +13,15 @@ export interface PanelSpecs {
 }
 
 export interface InverterSpecs {
+  brand?: string;
+  model?: string;
   capacityKw: number;
   maxInputVoltage: number;
   minMpptVoltage?: number;
   maxMpptVoltage?: number;
   mpptCount: number;
   maxCurrentPerMppt?: number;
+  efficiency?: number;
   phase: 'Single' | 'Three';
 }
 

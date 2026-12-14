@@ -2,20 +2,22 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { UserRole } from '@slar-crm/shared';
 
-interface User {
+export interface AuthUser {
   id: string;
   name: string;
   role: UserRole;
   dealerId: string | null;
   zoneId: string | null;
+  mustChangePassword?: boolean;
 }
 
 interface AuthState {
   accessToken: string | null;
   refreshToken: string | null;
-  user: User | null;
-  login: (accessToken: string, refreshToken: string, user: User) => void;
-  setTokens: (accessToken: string, refreshToken: string) => void;
+  user: AuthUser | null;
+  login: (accessToken: string, refreshToken: string, user: AuthUser) => void;
+  setTokens: (accessToken: string, refreshToken: string, user?: AuthUser) => void;
+  setMustChangePassword: (mustChangePassword: boolean) => void;
   logout: () => void;
 }
 
@@ -26,7 +28,12 @@ export const useAuthStore = create<AuthState>()(
       refreshToken: null,
       user: null,
       login: (accessToken, refreshToken, user) => set({ accessToken, refreshToken, user }),
-      setTokens: (accessToken, refreshToken) => set({ accessToken, refreshToken }),
+      setTokens: (accessToken, refreshToken, user) =>
+        set((state) => ({ accessToken, refreshToken, user: user ?? state.user })),
+      setMustChangePassword: (mustChangePassword) =>
+        set((state) => ({
+          user: state.user ? { ...state.user, mustChangePassword } : null,
+        })),
       logout: () => set({ accessToken: null, refreshToken: null, user: null }),
     }),
     { name: 'slarcrm-auth' }

@@ -39,7 +39,10 @@ export interface DesignElevationMarker {
   id: string;
   x: number;
   y: number;
-  elevationM: number;
+  elevationM?: number;
+  elevation?: number;
+  label?: string;
+  [key: string]: any;
 }
 
 // ─── Mounting Structure System ────────────────────────────────────────────────
@@ -241,6 +244,7 @@ export interface InverterSpec {
   maxString: number;
   efficiency: number;
   phase: string;
+  phaseType?: string;
   category?: 'residential' | 'commercial' | 'utility';
 }
 

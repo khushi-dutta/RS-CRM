@@ -43,12 +43,72 @@ export const listRawLeads = async (req: AuthenticatedRequest, res: Response, nex
   } catch (err) { next(err); }
 };
 
+const normalizePhone = (raw: any): string => String(raw ?? '').replace(/[\s\-()]/g, '').trim();
+const phoneTail = (raw: any): string => normalizePhone(raw).replace(/\D/g, '').slice(-10);
+
+// GET /api/raw-leads/dashboard-stats
+export const getCallingDashboardStats = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const dealerFilter = req.user?.dealerId ? { dealerId: req.user.dealerId } : {};
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+
+    const [grouped, callsToday] = await Promise.all([
+      prisma.rawLead.groupBy({
+        by: ['status'],
+        where: dealerFilter,
+        _count: { _all: true },
+      }),
+      prisma.callLog.count({
+        where: {
+          createdAt: { gte: startOfToday },
+          ...(req.user?.role === 'CALLING_STAFF' ? { calledBy: req.user.id } : {}),
+        },
+      }),
+    ]);
+
+    const countMap = new Map(grouped.map((g) => [g.status, g._count._all]));
+    const total = grouped.reduce((s, g) => s + g._count._all, 0);
+    const converted = countMap.get('CONVERTED') || 0;
+    const interested = countMap.get('INTERESTED') || 0;
+    const followUp = countMap.get('FOLLOW_UP') || 0;
+    const contacted = total - (countMap.get('NEW') || 0);
+
+    res.json({
+      success: true,
+      data: {
+        total,
+        contacted,
+        interested,
+        followUp,
+        converted,
+        callsToday,
+      },
+    });
+  } catch (err) { next(err); }
+};
+
 // POST /api/raw-leads
 export const createRawLead = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
     const { name, phone, email, address, city, pincode, source = 'MANUAL', assignedTo, campaignId } = req.body;
+    const cleanPhone = normalizePhone(phone);
+    const tail = phoneTail(cleanPhone);
+    const dealerId = req.user?.dealerId ?? null;
+    const dealerScope = dealerId ? { dealerId } : {};
+
+    const candidates = [...new Set([cleanPhone, tail, `+91${tail}`, `91${tail}`].filter(Boolean))];
+    const [inRaw, inLead, inCustomer] = await Promise.all([
+      prisma.rawLead.findFirst({ where: { phone: { in: candidates }, ...dealerScope }, select: { id: true } }),
+      prisma.lead.findFirst({ where: { phone: { in: candidates }, ...dealerScope }, select: { id: true } }),
+      prisma.customer.findFirst({ where: { phone: { in: candidates }, ...dealerScope }, select: { id: true } }),
+    ]);
+    if (inRaw || inLead || inCustomer) {
+      return res.status(409).json({ success: false, error: { code: 'DUPLICATE_PHONE', message: 'Phone number already exists in CRM' } });
+    }
+
     const rawLead = await prisma.rawLead.create({
-      data: { name, phone, email, address, city, pincode, source, assignedTo, campaignId, dealerId: req.user?.dealerId ?? null },
+      data: { name, phone: cleanPhone, email, address, city, pincode, source, assignedTo, campaignId, dealerId },
     });
     res.status(201).json({ success: true, data: rawLead });
   } catch (err) { next(err); }
@@ -66,28 +126,41 @@ export const bulkCreateRawLeads = async (req: AuthenticatedRequest, res: Respons
     const duplicates: string[] = [];
     const errors: { row: number; reason: string }[] = [];
 
-    // Collect existing phones for deduplication
-    const phones = records.map((r: any) => r.phone).filter(Boolean);
-    const existing = await prisma.rawLead.findMany({
-      where: { phone: { in: phones }, ...(req.user?.dealerId ? { dealerId: req.user.dealerId } : {}) },
-      select: { phone: true },
+    const dealerScope = req.user?.dealerId ? { dealerId: req.user.dealerId } : {};
+    const phones = records.flatMap((r: any) => {
+      const p = normalizePhone(r.phone);
+      const t = phoneTail(p);
+      return [r.phone, p, t, `+91${t}`, `91${t}`].filter(Boolean);
     });
-    const existingPhones = new Set(existing.map((r: { phone: string }) => r.phone));
+
+    const [existingRaw, existingLead, existingCustomer] = await Promise.all([
+      prisma.rawLead.findMany({ where: { phone: { in: phones }, ...dealerScope }, select: { phone: true } }),
+      prisma.lead.findMany({ where: { phone: { in: phones }, ...dealerScope }, select: { phone: true } }),
+      prisma.customer.findMany({ where: { phone: { in: phones }, ...dealerScope }, select: { phone: true } }),
+    ]);
+
+    const existingTails = new Set(
+      [...existingRaw, ...existingLead, ...existingCustomer]
+        .map((r: { phone: string }) => phoneTail(r.phone))
+        .filter(Boolean)
+    );
 
     const toInsert: any[] = [];
     records.forEach((record: Record<string, string>, idx: number) => {
-      if (!record.name || !record.phone) {
+      const cleanPhone = normalizePhone(record.phone);
+      const tail = phoneTail(cleanPhone);
+      if (!record.name || !cleanPhone) {
         errors.push({ row: idx + 1, reason: 'Missing required fields: name, phone' });
         return;
       }
-      if (existingPhones.has(record.phone)) {
-        duplicates.push(record.phone);
+      if (existingTails.has(tail)) {
+        duplicates.push(cleanPhone);
         return;
       }
-      existingPhones.add(record.phone); // prevent intra-batch duplicates
+      existingTails.add(tail); // prevent intra-batch duplicates
       toInsert.push({
         name: record.name,
-        phone: record.phone,
+        phone: cleanPhone,
         email: record.email || null,
         address: record.address || null,
         city: record.city || null,

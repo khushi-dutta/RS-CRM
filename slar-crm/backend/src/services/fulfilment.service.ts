@@ -66,6 +66,8 @@ const nameOf = (customer: CustomerRef) => `${customer.name} (${customer.customer
 
 /** Locks the customer until the transaction ends, so two people cannot do the same step at once. */
 async function lockActiveCustomer(tx: Tx, id: string) {
+  const cancelled = await tx.systemSetting.findUnique({ where: { key: `CANCELLED_CUSTOMER_${id}` } });
+  if (cancelled) throw new HttpError(409, 'CUSTOMER_CANCELLED', 'This customer has been cancelled');
   const { count } = await tx.customer.updateMany({ where: { id, status: 'ACTIVE' }, data: { updatedAt: new Date() } });
   if (!count) throw new HttpError(409, 'ALREADY_INSTALLED', 'This customer is already installed');
 }
@@ -459,12 +461,12 @@ export async function getPipeline(user: JwtPayload) {
     orderBy: { createdAt: 'asc' },
   });
   const skus = [...new Set(customers.flatMap((c) => c.bomItems.map((i) => i.sku)))];
-  const stock = await prisma.stockItem.findMany({ where: { sku: { in: skus }, ...stockScope(user) } });
-  const stockBySku = new Map(stock.map((s) => [s.sku, s]));
+  const stock = await prisma.stockItem.findMany({ where: { sku: { in: skus, mode: 'insensitive' }, ...stockScope(user) } });
+  const stockBySku = new Map(stock.map((s) => [s.sku.toLowerCase(), s]));
 
   return customers.map(({ bomItems, dealerId, ...customer }) => {
     const items = bomItems.map((item) => {
-      const found = stockBySku.get(item.sku);
+      const found = stockBySku.get(item.sku.toLowerCase());
       const usable = found && isUsableFor(found, dealerId) ? found : null;
       const availableQty = usable?.quantity ?? 0;
       return { ...item, availableQty, inStockList: !!usable, status: availableQty >= item.quantity ? 'GREEN' : 'RED' };
@@ -492,12 +494,18 @@ export async function dispatchParts(user: JwtPayload, customerId: string) {
     if (!items.length) throw new HttpError(409, 'NOTHING_TO_DISPATCH', 'There are no parts waiting for this customer');
 
     for (const item of items) {
-      const stock = await tx.stockItem.findFirst({ where: { sku: item.sku, ...stockScope(user) } });
+      // The part may have been added to the stock after the survey, with different capitals in its SKU
+      const stock = await tx.stockItem.findFirst({ where: { sku: { equals: item.sku, mode: 'insensitive' }, ...stockScope(user) } });
       const moved = !!stock && isUsableFor(stock, customer.dealerId) && (await moveStock(tx, stock.id, -item.quantity, {
         type: 'OUT', performedBy: user.id, customerId, reference: `DISPATCH-${customer.customerCode}`,
       }));
       if (!moved) {
         throw new HttpError(409, 'INSUFFICIENT_STOCK', `Not enough stock of ${item.itemName} (${item.sku}). Nothing was dispatched`);
+      }
+      if (item.sku !== stock.sku) {
+        // From here on the part carries the warehouse's own spelling
+        item.sku = stock.sku;
+        await tx.bOMItem.update({ where: { id: item.id }, data: { sku: stock.sku } });
       }
     }
     await tx.bOMItem.updateMany({ where: { customerId }, data: { status: 'DISPATCHED' } });
@@ -592,6 +600,197 @@ export async function syncCompletion(tx: Tx, customerId: string, userId: string)
   return status;
 }
 
+export async function getInstallerDispatches(user: JwtPayload) {
+  const scope = user.role === UserRole.INSTALLATION
+    ? { ...customerScope(user), assignedInstallation: user.id }
+    : customerScope(user);
+
+  return prisma.dispatch.findMany({
+    where: { customer: scope },
+    include: {
+      customer: { select: { id: true, name: true, customerCode: true, phone: true, city: true, dealerId: true } },
+      dispatcher: { select: { id: true, name: true } },
+    },
+    orderBy: { dispatchedAt: 'desc' },
+  });
+}
+
+export async function confirmDispatchDelivery(
+  user: JwtPayload,
+  dispatchId: string,
+  body: { delivered?: boolean; missingItems?: string[]; notes?: string }
+) {
+  const dispatch = await prisma.dispatch.findFirst({
+    where: { id: dispatchId, customer: customerScope(user) },
+    include: {
+      customer: {
+        select: { id: true, name: true, customerCode: true, dealerId: true, assignedInstallation: true },
+      },
+    },
+  });
+  if (!dispatch) throw new HttpError(404, 'NOT_FOUND', 'Dispatch record not found');
+  if (user.role === UserRole.INSTALLATION && dispatch.customer.assignedInstallation !== user.id) {
+    throw new HttpError(403, 'FORBIDDEN', 'Only the assigned installer can confirm this dispatch');
+  }
+  if (dispatch.status === 'DELIVERED') {
+    throw new HttpError(409, 'ALREADY_DELIVERED', 'This dispatch is already marked as delivered');
+  }
+
+  const missingItems = Array.isArray(body?.missingItems)
+    ? body.missingItems.map((s) => String(s).trim()).filter(Boolean)
+    : [];
+  const hasShortage = body?.delivered === false || missingItems.length > 0;
+  const noteText = text(body?.notes, 'Delivery notes', 1000);
+
+  if (hasShortage && !missingItems.length && !noteText) {
+    throw new HttpError(400, 'VALIDATION_ERROR', 'List the missing parts or explain the delivery discrepancy');
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const nextNotes = hasShortage
+      ? `[SHORTAGE REPORTED] ${missingItems.length ? `Missing: ${missingItems.join(', ')}. ` : ''}${noteText || ''}`.trim()
+      : noteText || dispatch.notes;
+
+    const updated = await tx.dispatch.update({
+      where: { id: dispatch.id },
+      data: {
+        status: hasShortage ? dispatch.status : 'DELIVERED',
+        notes: nextNotes,
+      },
+    });
+
+    const summary = hasShortage
+      ? `Installer reported missing parts on dispatch: ${missingItems.join(', ') || noteText}`
+      : `All dispatched parts confirmed delivered at site${noteText ? `. ${noteText}` : ''}`;
+
+    await tx.timelineEvent.create({
+      data: {
+        customerId: dispatch.customer.id,
+        eventType: hasShortage ? 'DISPATCH_SHORTAGE_REPORTED' : 'DISPATCH_DELIVERED',
+        description: summary,
+        metadata: { dispatchId: dispatch.id, missingItems, notes: noteText },
+        performedBy: user.id,
+      },
+    });
+
+    const notifyRoles = ['WAREHOUSE', 'PROJECT_HEAD'];
+    await notify(
+      tx,
+      dispatch.customer,
+      await staffIds(tx, notifyRoles, dispatch.customer.dealerId),
+      hasShortage ? 'DISPATCH_SHORTAGE' : 'DISPATCH_DELIVERED',
+      hasShortage ? 'Missing Parts Reported on Site' : 'Parts Delivered at Site',
+      `${nameOf(dispatch.customer)}: ${summary}`
+    );
+
+    return updated;
+  });
+}
+
+export async function cancelCustomer(
+  user: JwtPayload,
+  customerId: string,
+  body: { reason?: string; refundAmount?: number; returnStock?: boolean }
+) {
+  if (!['ADMIN', 'PROJECT_HEAD', 'DEALER_ADMIN'].includes(user.role)) {
+    throw new HttpError(403, 'FORBIDDEN', 'Only Admin, Project Head, or Dealer Admin may cancel a customer');
+  }
+
+  const customer = await findCustomerForUser(user, customerId);
+  const existingSetting = await prisma.systemSetting.findUnique({ where: { key: `CANCELLED_CUSTOMER_${customerId}` } });
+  if (existingSetting) {
+    throw new HttpError(409, 'ALREADY_CANCELLED', 'This customer is already cancelled');
+  }
+
+  const reason = requiredText(body?.reason, 'Cancellation reason', 1000);
+  const refundAmount = body?.refundAmount !== undefined && body?.refundAmount !== null
+    ? numberFrom(body.refundAmount, 'Refund amount', 0)
+    : 0;
+  const returnStock = Boolean(body?.returnStock);
+
+  return prisma.$transaction(async (tx) => {
+    let returnedItemsCount = 0;
+
+    if (returnStock) {
+      const dispatchedBom = await tx.bOMItem.findMany({ where: { customerId, status: 'DISPATCHED' } });
+      for (const item of dispatchedBom) {
+        const stock = await tx.stockItem.findFirst({
+          where: { sku: item.sku, ...(customer.dealerId ? { OR: [{ dealerId: customer.dealerId }, { dealerId: null }] } : {}) },
+        });
+        if (stock) {
+          await moveStock(tx, stock.id, item.quantity, {
+            type: 'IN',
+            performedBy: user.id,
+            customerId,
+            reference: `CANCEL-RETURN-${customer.customerCode}`,
+            notes: `Stock returned upon customer cancellation (${reason})`,
+          });
+          returnedItemsCount++;
+        }
+      }
+      if (dispatchedBom.length > 0) {
+        await tx.bOMItem.updateMany({ where: { customerId, status: 'DISPATCHED' }, data: { status: 'PENDING' } });
+      }
+    }
+
+    // Cancel any open tasks mentioning this customer code or name
+    await tx.task.updateMany({
+      where: {
+        status: { notIn: ['COMPLETED', 'CANCELLED'] },
+        OR: [
+          { title: { contains: customer.customerCode } },
+          { description: { contains: customer.customerCode } },
+        ],
+      },
+      data: { status: 'CANCELLED' },
+    });
+
+    // Zero out unpaid DRAFT invoices (preserving paid invoices for accounting/refund audit)
+    await tx.invoice.updateMany({
+      where: { customerId, status: 'DRAFT', paidAmount: 0 },
+      data: { dueAmount: 0 },
+    });
+
+    const cancellationInfo = {
+      customerId,
+      cancelledAt: new Date().toISOString(),
+      cancelledBy: user.id,
+      reason,
+      refundAmount,
+      returnStock,
+      returnedItemsCount,
+    };
+
+    await tx.systemSetting.upsert({
+      where: { key: `CANCELLED_CUSTOMER_${customerId}` },
+      update: { value: JSON.stringify(cancellationInfo), updatedBy: user.id },
+      create: { key: `CANCELLED_CUSTOMER_${customerId}`, value: JSON.stringify(cancellationInfo), updatedBy: user.id },
+    });
+
+    await tx.timelineEvent.create({
+      data: {
+        customerId,
+        eventType: 'CUSTOMER_CANCELLED',
+        description: `Customer cancelled: ${reason}${refundAmount > 0 ? ` · Refund planned: ₹${Math.round(refundAmount).toLocaleString('en-IN')}` : ''}${returnStock ? ` · ${returnedItemsCount} SKU(s) returned to stock` : ''}`,
+        metadata: cancellationInfo,
+        performedBy: user.id,
+      },
+    });
+
+    const recipients = await staffIds(tx, ['ADMIN', 'PROJECT_HEAD', 'ACCOUNTANT', 'WAREHOUSE'], customer.dealerId);
+    await notify(
+      tx,
+      customer,
+      [...new Set([...recipients, customer.assignedSalesperson])],
+      'CUSTOMER_CANCELLED',
+      'Customer Cancelled',
+      `${nameOf(customer)} was cancelled (${reason}).`
+    );
+
+    return cancellationInfo;
+  });
+}
+
 // ─── Installer's lists ────────────────────────────────────────────────────────
 
 export async function getInstallerCustomers(user: JwtPayload) {
@@ -604,6 +803,11 @@ export async function getInstallerCustomers(user: JwtPayload) {
       docChecklist: { select: { completedAt: true } },
       siteSurveys: { select: { bomGenerated: true } },
       bomItems: { select: { status: true } },
+      dispatches: {
+        orderBy: { dispatchedAt: 'desc' },
+        take: 1,
+        select: { id: true, status: true, items: true, dispatchedAt: true, notes: true },
+      },
       visits: {
         where: { visitType: 'SITE_SURVEY', status: { in: ['SCHEDULED', 'CHECKED_IN'] } },
         orderBy: { scheduledAt: 'asc' },
@@ -619,11 +823,12 @@ export async function getInstallerCustomers(user: JwtPayload) {
     },
     orderBy: { createdAt: 'asc' },
   });
-  return customers.map(({ docChecklist, siteSurveys, bomItems, visits, timelineEvents, installationUser, ...customer }) => ({
+  return customers.map(({ docChecklist, siteSurveys, bomItems, dispatches, visits, timelineEvents, installationUser, ...customer }) => ({
     ...customer,
     installer: installationUser?.name ?? null,
     stage: stageOf({ status: customer.status, docChecklist, siteSurveys, bomItems }),
     partCount: bomItems.length,
+    latestDispatch: dispatches[0] ?? null,
     surveyAt: visits[0]?.scheduledAt ?? null,
     installedAt: timelineEvents[0]?.createdAt ?? null,
   }));

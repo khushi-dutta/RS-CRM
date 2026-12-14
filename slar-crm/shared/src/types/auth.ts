@@ -6,6 +6,7 @@ export interface JwtPayload {
   dealerId: string | null;
   zoneId: string | null;
   name: string;
+  tokenVersion?: number;
 }
 
 export interface LoginResponse {
@@ -17,12 +18,14 @@ export interface LoginResponse {
     name: string;
     dealerId: string | null;
     zoneId: string | null;
+    mustChangePassword?: boolean;
   };
 }
 
 export interface RefreshResponse {
   accessToken: string;
   refreshToken: string;
+  user?: LoginResponse['user'];
 }
 
 export interface AuthErrorResponse {

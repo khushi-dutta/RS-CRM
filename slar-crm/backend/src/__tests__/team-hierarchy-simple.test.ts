@@ -34,7 +34,7 @@ describe('TeamHierarchy Business Logic', () => {
       ];
 
       validPaths.forEach(path => {
-        expect(path).toMatch(/^(\/[^\/]+)*\/$/);
+        expect(path).toMatch(/^(\/[^/]+)*\/$/);
         expect(path.startsWith('/')).toBe(true);
         expect(path.endsWith('/')).toBe(true);
       });

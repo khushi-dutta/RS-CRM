@@ -1,13 +1,10 @@
-import { PrismaClient } from '@prisma/client';
 import axios from 'axios';
 import { Queue, Worker } from 'bullmq';
-import Redis from 'ioredis';
+import { prisma, redis } from '../lib/clients';
+import { parseSpreadsheetFile } from '../utils/spreadsheet';
 
-const prisma = new PrismaClient();
-const redis = new Redis(process.env.REDIS_URL || 'redis://localhost:6379');
-
-// Create call queue
-const callQueue = new Queue('ai-voice-calls', { connection: redis });
+// Reuse shared Redis when available; otherwise no-op queue so startup stays safe
+const callQueue = redis ? new Queue('ai-voice-calls', { connection: redis }) : ({ add: async () => null } as any);
 
 interface LeadData {
   name: string;
@@ -51,11 +48,7 @@ export class AIVoiceAgentService {
    * Parse Excel file and extract leads
    */
   async parseExcelFile(filePath: string): Promise<LeadData[]> {
-    const XLSX = require('xlsx');
-    const workbook = XLSX.readFile(filePath);
-    const sheetName = workbook.SheetNames[0];
-    const sheet = workbook.Sheets[sheetName];
-    const data = XLSX.utils.sheet_to_json(sheet);
+    const { rows: data } = await parseSpreadsheetFile(filePath);
 
     return data.map((row: any) => ({
       name: row.Name || row.name || row.CUSTOMER_NAME || '',
@@ -328,19 +321,16 @@ At the end of the call, provide a JSON summary with:
     // Calculate qualification score
     const score = this.calculateQualificationScore(analysis);
 
-    // Create call log
-    await prisma.callLog.create({
+    // Create call log (legacy AI voice draft adapter)
+    await (prisma.callLog as any).create({
       data: {
-        callId: call_id,
-        leadName: metadata.leadName,
-        phone: webhookData.to,
+        entityType: 'RAW_LEAD',
+        entityId: metadata.campaignId || call_id,
+        calledBy: metadata.userId || call_id,
+        callType: 'OUTBOUND',
+        disposition: analysis.outcome || 'OTHER',
+        notes: transcript || '',
         duration,
-        transcript,
-        status,
-        qualificationScore: score,
-        outcome: analysis.outcome,
-        metadata: analysis,
-        campaignId: metadata.campaignId
       }
     });
 
@@ -401,16 +391,15 @@ At the end of the call, provide a JSON summary with:
     const { metadata } = webhookData;
 
     // Create lead in database
-    await prisma.lead.create({
+    await (prisma.lead as any).create({
       data: {
         leadCode: `AI-${Date.now()}`,
+        rawLeadId: metadata.rawLeadId || 'ai-voice',
         name: metadata.leadName,
         phone: webhookData.to,
-        source: 'AI_VOICE_AGENT',
         status: 'NEW',
-        qualificationScore: this.calculateQualificationScore(analysis),
-        notes: `AI Agent Call: ${analysis.notes}\nInterest Level: ${analysis.interestLevel}\nMonthly Bill: ₹${analysis.monthlyBill}\nTimeline: ${analysis.timeline}`,
-        // Will be assigned by system based on zone
+        zoneId: metadata.zoneId || '',
+        assignedSalesperson: metadata.salespersonId || '',
       }
     });
   }
@@ -420,6 +409,10 @@ At the end of the call, provide a JSON summary with:
  * Initialize call queue worker
  */
 export function initializeCallWorker() {
+  if (!redis) {
+    console.warn('AI voice call worker disabled: Redis not available');
+    return null;
+  }
   const worker = new Worker('ai-voice-calls', async (job) => {
     const { lead, campaignId, dealerId, attempts } = job.data;
     
@@ -441,18 +434,18 @@ export function initializeCallWorker() {
       }
       
       // Max attempts reached, mark as failed
-      await prisma.callLog.create({
+      await (prisma.callLog as any).create({
         data: {
-          leadName: lead.name,
-          phone: lead.phone,
-          status: 'FAILED',
-          outcome: 'NO_ANSWER',
+          entityType: 'RAW_LEAD',
+          entityId: campaignId,
+          calledBy: campaignId,
+          callType: 'OUTBOUND',
+          disposition: 'CALL_NOT_RECEIVED',
           notes: `Failed after ${attempts} attempts: ${error.message}`,
-          campaignId
         }
       });
     }
-  }, { connection: redis });
+  }, { connection: redis as any });
 
   worker.on('completed', (job) => {
     console.log(`Call job ${job.id} completed`);

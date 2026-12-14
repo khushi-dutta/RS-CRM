@@ -14,8 +14,15 @@ prisma.$use(async (params, next) => {
         const { broadcastEntityUpdate } = require('./socket');
         const entityId = result?.id;
         if (entityId) {
-          // Fire-and-forget sync
-          broadcastEntityUpdate(params.model.toUpperCase(), entityId);
+          // Fire-and-forget sync scoped to authorized users only
+          broadcastEntityUpdate(params.model.toUpperCase(), entityId, {
+            dealerId: result?.dealerId ?? null,
+            assignedSalesperson: result?.assignedSalesperson ?? null,
+            assignedCallingStaff: result?.assignedCallingStaff ?? null,
+            assignedDocumentation: result?.assignedDocumentation ?? null,
+            assignedInstallation: result?.assignedInstallation ?? null,
+            assignedAccountant: result?.assignedAccountant ?? null,
+          });
         }
       } catch (e) {
         // Do not crash the app tracking socket broadcast 
@@ -40,11 +47,20 @@ if (redisEnabled) {
   const client = new Redis(REDIS_URL, {
     lazyConnect: true,
     maxRetriesPerRequest: null,
-    retryStrategy: () => null,
+    enableReadyCheck: true,
+    retryStrategy: (times: number) => Math.min(times * 1000, 30000),
   });
 
   client.on('ready', () => {
     redisAvailable = true;
+  });
+
+  client.on('close', () => {
+    redisAvailable = false;
+  });
+
+  client.on('end', () => {
+    redisAvailable = false;
   });
 
   client.on('error', () => {

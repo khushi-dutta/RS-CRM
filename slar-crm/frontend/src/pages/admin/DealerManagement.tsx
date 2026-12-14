@@ -1,25 +1,53 @@
 import React, { useState } from 'react';
-import { Row, Col, Input, Modal, Form, Select, message } from 'antd';
+import { Row, Col, Input, Modal, Form, message, Alert } from 'antd';
 import { Store, Users, Building2 } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api } from '../../lib/api';
+import { errorText } from '../../lib/documents';
 import { Card, KpiCard, KpiStrip } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { StatusBadge } from '../../components/ui/Badge';
+import { EmptyState } from '../../components/ui/EmptyState';
 import { SlideOverDrawer } from '../../components/ui/SlideOverDrawer';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
-
-const { Option } = Select;
-
-const mockDealers = [
-  { id: 'DLR-901', name: 'SunTech Solutions Pvt Ltd', admin: 'Amit Desai', staff: 12, customers: 145, revenue: 5800000, status: 'ACTIVE', zone: 'Delhi / NCR' },
-  { id: 'DLR-902', name: 'GreenEnergy Regional', admin: 'Priya Joshi', staff: 5, customers: 35, revenue: 1200000, status: 'ACTIVE', zone: 'Jaipur' },
-  { id: 'DLR-903', name: 'SolarEdge Enterprise', admin: 'N/A', staff: 0, customers: 0, revenue: 0, status: 'INACTIVE', zone: 'Unassigned' },
-];
 
 const DealerManagement: React.FC = () => {
   const [createModal, setCreateModal] = useState(false);
   const [selectedDealer, setSelectedDealer] = useState<any>(null);
-  const [dealers, setDealers] = useState(mockDealers);
+  const [tempPasswordInfo, setTempPasswordInfo] = useState<{ email: string; password: string } | null>(null);
   const [form] = Form.useForm();
+  const queryClient = useQueryClient();
+
+  const { data: dealers = [], isLoading } = useQuery<any[]>({
+    queryKey: ['admin-dealers'],
+    queryFn: async () => (await api.get('/admin/dealers')).data?.data || [],
+  });
+
+  const createDealerMutation = useMutation({
+    mutationFn: (payload: any) => api.post('/admin/dealers', payload),
+    onSuccess: (res: any) => {
+      const created = res.data?.data;
+      const tempPw = res.data?.temporaryPassword;
+      message.success(`Dealer ${created?.name || ''} provisioned.`);
+      setCreateModal(false);
+      form.resetFields();
+      queryClient.invalidateQueries({ queryKey: ['admin-dealers'] });
+      if (tempPw && created?.adminEmail) {
+        setTempPasswordInfo({ email: created.adminEmail, password: tempPw });
+      }
+    },
+    onError: (err) => message.error(errorText(err, 'Could not provision dealer.')),
+  });
+
+  const toggleMutation = useMutation({
+    mutationFn: ({ id, isActive }: { id: string; isActive: boolean }) =>
+      api.patch(`/admin/dealers/${id}`, { isActive }),
+    onSuccess: (_res, vars) => {
+      message.info(`Dealer ${vars.isActive ? 'reactivated' : 'deactivated'}`);
+      queryClient.invalidateQueries({ queryKey: ['admin-dealers'] });
+    },
+    onError: (err) => message.error(errorText(err, 'Could not update dealer status.')),
+  });
 
   usePageHeader(
     {
@@ -39,20 +67,13 @@ const DealerManagement: React.FC = () => {
     []
   );
 
-  const handleCreateDealer = () => {
-    message.success('Dealer provisioned and invitation dispatched.');
-    setCreateModal(false);
-    form.resetFields();
+  const handleCreateDealer = async () => {
+    const values = await form.validateFields();
+    createDealerMutation.mutate(values);
   };
 
-  const toggleStatus = (id: string, name: string, current: string) => {
-    const next = current === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
-    setDealers((prev) => prev.map((d) => (d.id === id ? { ...d, status: next } : d)));
-    message.info(`Dealer ${name} marked ${next.toLowerCase()}`);
-  };
-
-  const totalRevenue = dealers.reduce((s, d) => s + d.revenue, 0);
-  const totalCustomers = dealers.reduce((s, d) => s + d.customers, 0);
+  const totalRevenue = dealers.reduce((s, d) => s + Number(d.revenue || 0), 0);
+  const totalCustomers = dealers.reduce((s, d) => s + Number(d.customers || 0), 0);
   const activeCount = dealers.filter((d) => d.status === 'ACTIVE').length;
 
   return (
@@ -62,74 +83,100 @@ const DealerManagement: React.FC = () => {
           Network Dealer Hub
         </h1>
         <p className="text-[13.5px] text-[#6E6E73] mt-0.5 mb-0">
-          Manage authorized partner franchises, regional administrators, and revenue caps
+          Manage authorized partner franchises, regional administrators, and collected revenue
         </p>
       </div>
 
+      {tempPasswordInfo && (
+        <Alert
+          type="info"
+          showIcon
+          closable
+          onClose={() => setTempPasswordInfo(null)}
+          message={`Temporary password generated for ${tempPasswordInfo.email}`}
+          description={
+            <span>
+              Share this one-time password securely with the Dealer Admin: <strong className="font-mono select-all">{tempPasswordInfo.password}</strong> (they will be required to change it on first login).
+            </span>
+          }
+        />
+      )}
+
       <KpiStrip cols={4}>
-        <KpiCard label="Total Dealers" value={dealers.length} hint={`${activeCount} currently active`} icon={<Building2 size={16} strokeWidth={1.5} />} />
-        <KpiCard label="Active Branches" value={activeCount} trend="Operational" trendVariant="success" icon={<Store size={16} strokeWidth={1.5} />} />
-        <KpiCard label="Partner Customers" value={totalCustomers.toLocaleString('en-IN')} icon={<Users size={16} strokeWidth={1.5} />} />
-        <KpiCard label="Network Revenue" value={`₹${(totalRevenue / 100000).toFixed(1)}L`} trendVariant="info" trend="YTD Channel" />
+        <KpiCard label="Total Dealers" value={dealers.length} loading={isLoading} hint={`${activeCount} currently active`} icon={<Building2 size={16} strokeWidth={1.5} />} />
+        <KpiCard label="Active Branches" value={activeCount} loading={isLoading} trend="Operational" trendVariant="success" icon={<Store size={16} strokeWidth={1.5} />} />
+        <KpiCard label="Partner Customers" value={totalCustomers.toLocaleString('en-IN')} loading={isLoading} icon={<Users size={16} strokeWidth={1.5} />} />
+        <KpiCard label="Network Revenue" value={`₹${(totalRevenue / 100000).toFixed(1)}L`} loading={isLoading} trendVariant="info" trend="Realized" />
       </KpiStrip>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {dealers.map((d) => (
-          <Card
-            key={d.id}
-            onClick={() => setSelectedDealer(d)}
-            className={d.status === 'INACTIVE' ? 'opacity-75' : ''}
-          >
-            <div className="flex justify-between items-start gap-3 mb-4">
-              <div className="min-w-0">
-                <h3 className="text-[15px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] m-0 truncate">
-                  {d.name}
-                </h3>
-                <span className="font-mono text-[11.5px] text-[#6E6E73] tabular-nums">{d.id} · {d.zone}</span>
+      {!isLoading && dealers.length === 0 ? (
+        <Card>
+          <EmptyState
+            title="No dealers provisioned yet"
+            description="Provision an authorized dealer branch and its master administrator account."
+          />
+        </Card>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {dealers.map((d) => (
+            <Card
+              key={d.id}
+              loading={isLoading}
+              onClick={() => setSelectedDealer(d)}
+              className={d.status === 'INACTIVE' ? 'opacity-75' : ''}
+            >
+              <div className="flex justify-between items-start gap-3 mb-4">
+                <div className="min-w-0">
+                  <h3 className="text-[15px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] m-0 truncate">
+                    {d.name}
+                  </h3>
+                  <span className="font-mono text-[11.5px] text-[#6E6E73] tabular-nums">{d.id.slice(0, 8)} · {d.zone}</span>
+                </div>
+                <StatusBadge status={d.status} />
               </div>
-              <StatusBadge status={d.status} />
-            </div>
 
-            <div className="grid grid-cols-2 gap-3 mb-4">
-              <div className="bg-[#F9FAFB] dark:bg-white/5 p-3 rounded-[8px] border border-[rgba(0,0,0,0.06)] dark:border-white/10">
-                <div className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#6E6E73] mb-1">
-                  Master Admin
+              <div className="grid grid-cols-2 gap-3 mb-4">
+                <div className="bg-[#F9FAFB] dark:bg-white/5 p-3 rounded-[8px] border border-[rgba(0,0,0,0.06)] dark:border-white/10">
+                  <div className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#6E6E73] mb-1">
+                    Master Admin
+                  </div>
+                  <div className="text-[13.5px] font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">{d.admin}</div>
                 </div>
-                <div className="text-[13.5px] font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">{d.admin}</div>
+                <div className="bg-[#F9FAFB] dark:bg-white/5 p-3 rounded-[8px] border border-[rgba(0,0,0,0.06)] dark:border-white/10">
+                  <div className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#6E6E73] mb-1">
+                    Acquired Customers
+                  </div>
+                  <div className="text-[13.5px] font-medium text-[#1D1D1F] dark:text-[#F5F5F7] tabular-nums">
+                    {d.customers} <span className="text-[#6E6E73] font-normal">customers</span>
+                  </div>
+                </div>
               </div>
-              <div className="bg-[#F9FAFB] dark:bg-white/5 p-3 rounded-[8px] border border-[rgba(0,0,0,0.06)] dark:border-white/10">
-                <div className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#6E6E73] mb-1">
-                  Acquired Customers
-                </div>
-                <div className="text-[13.5px] font-medium text-[#1D1D1F] dark:text-[#F5F5F7] tabular-nums">
-                  {d.customers} <span className="text-[#6E6E73] font-normal">customers</span>
-                </div>
-              </div>
-            </div>
 
-            <div className="pt-3.5 border-t border-[rgba(0,0,0,0.07)] dark:border-white/10 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <span className="text-[12px] text-[#6E6E73] mr-2">Revenue Cap:</span>
-                <span className="text-[13.5px] font-semibold text-[#157F3D] tabular-nums">
-                  ₹{d.revenue.toLocaleString('en-IN')}
-                </span>
+              <div className="pt-3.5 border-t border-[rgba(0,0,0,0.07)] dark:border-white/10 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <span className="text-[12px] text-[#6E6E73] mr-2">Collected Revenue:</span>
+                  <span className="text-[13.5px] font-semibold text-[#157F3D] tabular-nums">
+                    ₹{Number(d.revenue || 0).toLocaleString('en-IN')}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                  <Button variant="secondary" size="compact" icon={<Users size={13} strokeWidth={1.5} />} onClick={() => setSelectedDealer(d)}>
+                    Staff ({d.staff})
+                  </Button>
+                  <Button
+                    variant={d.status === 'ACTIVE' ? 'destructive' : 'secondary'}
+                    size="compact"
+                    loading={toggleMutation.isPending}
+                    onClick={() => toggleMutation.mutate({ id: d.id, isActive: d.status !== 'ACTIVE' })}
+                  >
+                    {d.status === 'ACTIVE' ? 'Deactivate' : 'Reactivate'}
+                  </Button>
+                </div>
               </div>
-              <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
-                <Button variant="secondary" size="compact" icon={<Users size={13} strokeWidth={1.5} />} onClick={() => setSelectedDealer(d)}>
-                  Staff ({d.staff})
-                </Button>
-                <Button
-                  variant={d.status === 'ACTIVE' ? 'destructive' : 'secondary'}
-                  size="compact"
-                  onClick={() => toggleStatus(d.id, d.name, d.status)}
-                >
-                  {d.status === 'ACTIVE' ? 'Deactivate' : 'Reactivate'}
-                </Button>
-              </div>
-            </div>
-          </Card>
-        ))}
-      </div>
+            </Card>
+          ))}
+        </div>
+      )}
 
       <SlideOverDrawer
         open={!!selectedDealer}
@@ -158,8 +205,9 @@ const DealerManagement: React.FC = () => {
             </div>
             <div className="p-4 rounded-[8px] border border-[rgba(0,0,0,0.07)] space-y-2 text-[13.5px]">
               <div className="flex justify-between"><span className="text-[#6E6E73]">Master Admin</span><span className="font-medium">{selectedDealer.admin}</span></div>
-              <div className="flex justify-between"><span className="text-[#6E6E73]">Territory</span><span className="font-medium">{selectedDealer.zone}</span></div>
-              <div className="flex justify-between"><span className="text-[#6E6E73]">Revenue</span><span className="font-semibold tabular-nums">₹{selectedDealer.revenue.toLocaleString('en-IN')}</span></div>
+              <div className="flex justify-between"><span className="text-[#6E6E73]">Admin Email</span><span className="font-medium">{selectedDealer.adminEmail}</span></div>
+              <div className="flex justify-between"><span className="text-[#6E6E73]">Address / Territory</span><span className="font-medium">{selectedDealer.zone}</span></div>
+              <div className="flex justify-between"><span className="text-[#6E6E73]">Revenue</span><span className="font-semibold tabular-nums">₹{Number(selectedDealer.revenue || 0).toLocaleString('en-IN')}</span></div>
             </div>
           </div>
         )}
@@ -183,10 +231,13 @@ const DealerManagement: React.FC = () => {
               </Form.Item>
             </Col>
             <Col xs={24} sm={12}>
-              <Form.Item label="Registered Zone" name="zone">
-                <Select placeholder="Select primary footprint">
-                  <Option value="NCR">Delhi / NCR</Option>
-                </Select>
+              <Form.Item label="Phone" name="phone" rules={[{ required: true, message: 'Phone is required' }]}>
+                <Input placeholder="+91 98765 43210" />
+              </Form.Item>
+            </Col>
+            <Col span={24}>
+              <Form.Item label="Territory / Office Address" name="address" rules={[{ required: true, message: 'Address is required' }]}>
+                <Input placeholder="City / Region / Address" />
               </Form.Item>
             </Col>
           </Row>
@@ -195,7 +246,7 @@ const DealerManagement: React.FC = () => {
             Master Administrator
           </div>
           <div className="text-[12.5px] text-[#0062C4] bg-[#EAF3FF] px-3.5 py-2.5 rounded-[8px] mb-4">
-            This profile acts as the root administrator for the newly provisioned dealer portal.
+            Creates the dealer organization and a Dealer Admin login with a one-time temporary password.
           </div>
           <Row gutter={16}>
             <Col xs={24} sm={12}>
@@ -214,7 +265,7 @@ const DealerManagement: React.FC = () => {
             <Button variant="secondary" onClick={() => setCreateModal(false)}>
               Cancel
             </Button>
-            <Button variant="primary" onClick={handleCreateDealer}>
+            <Button variant="primary" loading={createDealerMutation.isPending} onClick={handleCreateDealer}>
               Provision Dealer
             </Button>
           </div>

@@ -39,11 +39,13 @@ import {
   FileSpreadsheet,
   Menu as MenuIcon,
   X,
+  KeyRound,
 } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import { useThemeStore } from '../store/themeStore';
 import { useDealer } from '../context/DealerContext';
 import { NotificationPanel } from '../components/NotificationPanel';
+import { ChangePasswordModal } from '../components/ChangePasswordModal';
 import { useNotificationStore } from '../store/notificationStore';
 import { usePageHeaderContext } from '../components/ui/PageHeaderContext';
 import { Button } from '../components/ui/Button';
@@ -358,6 +360,7 @@ export const AppShell: React.FC<{ roleBadgeOverride?: string }> = ({ roleBadgeOv
   const [attendanceLoading, setAttendanceLoading] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [cmdQuery, setCmdQuery] = useState('');
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
 
   useEffect(() => {
     const fetchNotifications = async () => {
@@ -412,7 +415,12 @@ export const AppShell: React.FC<{ roleBadgeOverride?: string }> = ({ roleBadgeOv
     );
   }
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await api.post('/auth/logout');
+    } catch {
+      // Clear local session even if server logout fails
+    }
     logout();
     navigate('/login');
   };
@@ -647,6 +655,12 @@ export const AppShell: React.FC<{ roleBadgeOverride?: string }> = ({ roleBadgeOv
                   icon: <Bell size={14} strokeWidth={1.5} />,
                   label: 'All Notifications',
                   onClick: () => navigate('/notifications'),
+                },
+                {
+                  key: 'change-password',
+                  icon: <KeyRound size={14} strokeWidth={1.5} />,
+                  label: 'Change Password',
+                  onClick: () => setChangePasswordOpen(true),
                 },
                 { type: 'divider' },
                 {
@@ -896,6 +910,11 @@ export const AppShell: React.FC<{ roleBadgeOverride?: string }> = ({ roleBadgeOv
       <NotificationPanel
         visible={notificationPanelVisible}
         onClose={() => setNotificationPanelVisible(false)}
+      />
+
+      <ChangePasswordModal
+        open={changePasswordOpen}
+        onClose={() => setChangePasswordOpen(false)}
       />
     </div>
   );

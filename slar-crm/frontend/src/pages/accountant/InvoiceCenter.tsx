@@ -13,6 +13,10 @@ import { StatusBadge } from '../../components/ui/Badge';
 import { SlideOverDrawer } from '../../components/ui/SlideOverDrawer';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
+/** Each tab counts and lists the same invoices. */
+const inTab = (inv: any, tab: string) =>
+  tab === 'ALL' || inv.status === tab || (tab === 'SENT' && inv.status === 'PARTIAL');
+
 const InvoiceCenter: React.FC = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -29,11 +33,12 @@ const InvoiceCenter: React.FC = () => {
 
   const sendMutation = useMutation({
     mutationFn: (id: string) => api.post(`/invoices/${id}/send`),
-    onSuccess: () => {
-      message.success('Invoice sent to customer');
+    onSuccess: (res: any) => {
+      const msg = res?.data?.message || 'Invoice marked as sent. Email/WhatsApp delivery is coming soon.';
+      message.info(msg);
       queryClient.invalidateQueries({ queryKey: ['finance-invoices'] });
     },
-    onError: (err) => message.error(errorText(err, 'Could not send invoice.')),
+    onError: (err) => message.error(errorText(err, 'Could not mark invoice as sent.')),
   });
 
   const handleDownloadPdf = async (inv: any) => {
@@ -72,7 +77,7 @@ const InvoiceCenter: React.FC = () => {
       const code = (inv.customer?.customerCode || '').toLowerCase();
       const num = (inv.invoiceNumber || '').toLowerCase();
       const matchQ = !q || num.includes(q) || name.includes(q) || code.includes(q);
-      const matchTab = statusTab === 'ALL' || inv.status === statusTab;
+      const matchTab = inTab(inv, statusTab);
       return matchQ && matchTab;
     });
   }, [invoices, searchText, statusTab]);
@@ -139,7 +144,7 @@ const InvoiceCenter: React.FC = () => {
             icon={<Download size={14} strokeWidth={1.5} />}
             onClick={() => handleDownloadPdf(r)}
           />
-          {r.status === 'DRAFT' && (
+          {!r.sentAt && r.status !== 'PAID' && (
             <Button
               variant="primary"
               size="compact"
@@ -147,7 +152,7 @@ const InvoiceCenter: React.FC = () => {
               icon={<Send size={13} strokeWidth={1.5} />}
               onClick={() => sendMutation.mutate(r.id)}
             >
-              Send
+              Mark Sent
             </Button>
           )}
           <Button variant="secondary" size="compact" onClick={() => setDrawerInvoice(r)}>
@@ -185,11 +190,12 @@ const InvoiceCenter: React.FC = () => {
           activeTab: statusTab,
           onTabChange: setStatusTab,
           tabs: [
-            { key: 'ALL', label: 'All', count: invoices.length },
-            { key: 'SENT', label: 'Sent', count: invoices.filter((i) => i.status === 'SENT' || i.status === 'PARTIAL').length },
-            { key: 'OVERDUE', label: 'Overdue', count: invoices.filter((i) => i.status === 'OVERDUE').length },
-            { key: 'PAID', label: 'Paid', count: invoices.filter((i) => i.status === 'PAID').length },
-          ],
+            { key: 'ALL', label: 'All' },
+            { key: 'DRAFT', label: 'Draft' },
+            { key: 'SENT', label: 'Sent' },
+            { key: 'OVERDUE', label: 'Overdue' },
+            { key: 'PAID', label: 'Paid' },
+          ].map((tab) => ({ ...tab, count: invoices.filter((inv) => inTab(inv, tab.key)).length })),
         }}
       />
 
