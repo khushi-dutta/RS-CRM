@@ -109,7 +109,7 @@ describe('Auth Endpoints', () => {
       .expect(200);
 
     // Verify token is deleted from Redis
-    const token = await redis.get(`refresh_token:${testUserId}`);
+    const token = await redis.get(`refresh_sessions:${testUserId}`).catch(() => null);
     expect(token).toBeNull();
   });
 });

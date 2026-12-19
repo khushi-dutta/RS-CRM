@@ -387,6 +387,10 @@ const mockPrisma: any = {
   },
   visit: {
     findMany: jest.fn(async () => visits),
+    updateMany: jest.fn(async () => ({ count: 0 })),
+  },
+  payment: {
+    aggregate: jest.fn(async () => ({ _sum: { amount: 25000 } })),
   },
 };
 
@@ -738,6 +742,13 @@ describe('Phase 4: Real Data, Workflows, Notifications, Dispatch Delivery & Cust
       .set('Authorization', `Bearer ${salesTok}`)
       .send({ reason: 'Changed mind', refundAmount: 10000, returnStock: true });
     expect(forbiddenCancel.status).toBe(403);
+
+    // Refused: a refund above the 25,000 the customer has paid
+    const tooMuch = await request(app)
+      .post('/api/customers/cust-1/cancel')
+      .set('Authorization', `Bearer ${adminTok}`)
+      .send({ reason: 'Customer relocated', refundAmount: 25001, returnStock: true });
+    expect(tooMuch.status).toBe(400);
 
     // Allowed: admin cancels customer with stock return -> stock goes back 10 + 6 = 16, task cancelled
     const cancelRes = await request(app)

@@ -5,12 +5,15 @@ import { prisma } from '../lib/clients';
 import { generateAccessToken, generateRefreshToken } from '../utils/jwt';
 import { JwtPayload, LoginResponse, RefreshResponse, UserRole } from '@slar-crm/shared';
 import { AuthenticatedRequest } from '../middlewares/auth';
+import { recordAudit } from '../utils/audit';
 import {
+  addRefreshSession,
   deleteRefreshToken,
-  getRefreshToken,
   getUserSecurityState,
+  hasRefreshSession,
   invalidateUserSessions,
-  setRefreshToken,
+  removeRefreshSession,
+  rotateRefreshSession,
 } from '../services/user-security.service';
 
 // Security: Use the same JWT_SECRET validation as jwt.ts
@@ -22,14 +25,19 @@ if (!JWT_SECRET) {
 // Compared when the email is unknown, so that the answer takes as long as for a wrong password
 const UNKNOWN_USER_HASH = bcrypt.hashSync('unknown user', 10);
 
+/** A person of a deactivated dealer has no access either. */
+const isActiveUser = (user: { isActive: boolean; dealer?: { isActive: boolean } | null }) =>
+  user.isActive && user.dealer?.isActive !== false;
+const withDealerStatus = { dealer: { select: { isActive: true } } };
+
 export const login = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { email, password } = req.body;
 
-    const user = await prisma.user.findUnique({ where: { email } });
+    const user = await prisma.user.findUnique({ where: { email }, include: withDealerStatus });
     const isMatch = await bcrypt.compare(password, user?.password ?? UNKNOWN_USER_HASH);
     // One answer for every case, so that nobody can find out which emails have an account
-    if (!user || !user.isActive || !isMatch) {
+    if (!user || !isActiveUser(user) || !isMatch) {
       return res.status(401).json({ success: false, error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' } });
     }
 
@@ -47,14 +55,16 @@ export const login = async (req: Request, res: Response, next: NextFunction) => 
     const accessToken = generateAccessToken(payload);
     const refreshToken = generateRefreshToken();
 
-    // Store refresh token in Redis with 7 days expiry (604800 seconds)
-    await setRefreshToken(user.id, refreshToken);
+    // Each device keeps its own refresh token for 7 days
+    await addRefreshSession(user.id, refreshToken);
 
     // Update lastLoginAt
     await prisma.user.update({
       where: { id: user.id },
       data: { lastLoginAt: new Date() },
     });
+    // One line per sign-in, so the dashboard can count every day's sign-ins, not only each person's latest
+    await recordAudit({ ip: req.ip, socket: req.socket, user: { id: user.id } } as any, 'USER_LOGIN', `${user.name} signed in`, { userId: user.id });
 
     const response: LoginResponse = {
       accessToken,
@@ -92,14 +102,13 @@ export const refresh = async (req: Request, res: Response, next: NextFunction) =
       return res.status(401).json({ success: false, error: { code: 'UNAUTHORIZED', message: 'Invalid access token' } });
     }
 
-    const storedToken = await getRefreshToken(payload.id);
-    if (!storedToken || storedToken !== refreshToken) {
+    if (!(await hasRefreshSession(payload.id, String(refreshToken)))) {
       return res.status(401).json({ success: false, error: { code: 'UNAUTHORIZED', message: 'Invalid refresh token' } });
     }
 
     // Reload user from DB to verify active status and current role/dealer/zone
-    const user = await prisma.user.findUnique({ where: { id: payload.id } });
-    if (!user || !user.isActive) {
+    const user = await prisma.user.findUnique({ where: { id: payload.id }, include: withDealerStatus });
+    if (!user || !isActiveUser(user)) {
       await deleteRefreshToken(payload.id);
       return res.status(401).json({ success: false, error: { code: 'ACCOUNT_INACTIVE', message: 'Account is inactive' } });
     }
@@ -123,7 +132,7 @@ export const refresh = async (req: Request, res: Response, next: NextFunction) =
     const newAccessToken = generateAccessToken(nextPayload);
     const newRefreshToken = generateRefreshToken();
 
-    await setRefreshToken(user.id, newRefreshToken);
+    await rotateRefreshSession(user.id, String(refreshToken), newRefreshToken);
 
     const response: RefreshResponse = {
       accessToken: newAccessToken,
@@ -212,7 +221,8 @@ export const changePassword = async (req: AuthenticatedRequest, res: Response, n
 
     const accessToken = generateAccessToken(nextPayload);
     const refreshToken = generateRefreshToken();
-    await setRefreshToken(user.id, refreshToken);
+    await addRefreshSession(user.id, refreshToken);
+    await recordAudit(req, 'PASSWORD_CHANGED', `${user.name} changed their password`, { userId: user.id });
 
     res.json({
       success: true,
@@ -234,8 +244,11 @@ export const changePassword = async (req: AuthenticatedRequest, res: Response, n
 
 export const logout = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
+    // Signs out only the device that asks; a screen that sends no token signs out every device
+    const refreshToken = typeof req.body?.refreshToken === 'string' ? req.body.refreshToken : '';
     if (req.user?.id) {
-      await invalidateUserSessions(req.user.id);
+      if (refreshToken) await removeRefreshSession(req.user.id, refreshToken);
+      else await invalidateUserSessions(req.user.id);
     }
     res.json({ success: true });
   } catch (err) {

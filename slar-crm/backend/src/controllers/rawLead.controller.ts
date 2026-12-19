@@ -3,6 +3,7 @@ import { prisma } from '../lib/clients';
 import { AuthenticatedRequest } from '../middlewares/auth';
 import { HttpError, findSalesperson } from '../utils/access';
 import { nextCode, withUniqueRetry } from '../utils/codes';
+import { startOfIndiaDay } from '../utils/india-time';
 
 const findRawLeadForUser = async (req: AuthenticatedRequest) => {
   const where: any = { id: req.params.id };
@@ -10,6 +11,14 @@ const findRawLeadForUser = async (req: AuthenticatedRequest) => {
   const rawLead = await prisma.rawLead.findFirst({ where });
   if (!rawLead) throw new HttpError(404, 'NOT_FOUND', 'Raw lead not found');
   return rawLead;
+};
+
+/** Contacts can only join a campaign of the same dealer (or of the main company). */
+const assertCampaigns = async (req: AuthenticatedRequest, ids: string[]) => {
+  const found = ids.length
+    ? await prisma.campaign.count({ where: { id: { in: ids }, dealerId: req.user?.dealerId ?? null } })
+    : 0;
+  if (found !== ids.length) throw new HttpError(400, 'INVALID_CAMPAIGN', 'Campaign not found');
 };
 
 // GET /api/raw-leads
@@ -45,13 +54,14 @@ export const listRawLeads = async (req: AuthenticatedRequest, res: Response, nex
 
 const normalizePhone = (raw: any): string => String(raw ?? '').replace(/[\s\-()]/g, '').trim();
 const phoneTail = (raw: any): string => normalizePhone(raw).replace(/\D/g, '').slice(-10);
+/** A phone number: an optional +, then 10 to 13 digits and nothing else. */
+const isValidPhone = (clean: string): boolean => /^\+?\d{10,13}$/.test(clean);
 
 // GET /api/raw-leads/dashboard-stats
 export const getCallingDashboardStats = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
     const dealerFilter = req.user?.dealerId ? { dealerId: req.user.dealerId } : {};
-    const startOfToday = new Date();
-    startOfToday.setHours(0, 0, 0, 0);
+    const startOfToday = startOfIndiaDay();
 
     const [grouped, callsToday] = await Promise.all([
       prisma.rawLead.groupBy({
@@ -62,6 +72,8 @@ export const getCallingDashboardStats = async (req: AuthenticatedRequest, res: R
       prisma.callLog.count({
         where: {
           createdAt: { gte: startOfToday },
+          // Only calls made by this company's people
+          caller: { dealerId: req.user?.dealerId ?? null },
           ...(req.user?.role === 'CALLING_STAFF' ? { calledBy: req.user.id } : {}),
         },
       }),
@@ -93,8 +105,12 @@ export const createRawLead = async (req: AuthenticatedRequest, res: Response, ne
   try {
     const { name, phone, email, address, city, pincode, source = 'MANUAL', assignedTo, campaignId } = req.body;
     const cleanPhone = normalizePhone(phone);
+    if (!isValidPhone(cleanPhone)) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Enter a phone number of 10 to 13 digits' } });
+    }
     const tail = phoneTail(cleanPhone);
     const dealerId = req.user?.dealerId ?? null;
+    if (campaignId) await assertCampaigns(req, [campaignId]);
     const dealerScope = dealerId ? { dealerId } : {};
 
     const candidates = [...new Set([cleanPhone, tail, `+91${tail}`, `91${tail}`].filter(Boolean))];
@@ -124,6 +140,8 @@ export const bulkCreateRawLeads = async (req: AuthenticatedRequest, res: Respons
 
     const inserted: string[] = [];
     const duplicates: string[] = [];
+    const campaignIds = [...new Set(records.map((r) => r.campaignId).filter(Boolean))].map(String);
+    await assertCampaigns(req, campaignIds);
     const errors: { row: number; reason: string }[] = [];
 
     const dealerScope = req.user?.dealerId ? { dealerId: req.user.dealerId } : {};
@@ -134,7 +152,7 @@ export const bulkCreateRawLeads = async (req: AuthenticatedRequest, res: Respons
     });
 
     const [existingRaw, existingLead, existingCustomer] = await Promise.all([
-      prisma.rawLead.findMany({ where: { phone: { in: phones }, ...dealerScope }, select: { phone: true } }),
+      prisma.rawLead.findMany({ where: { phone: { in: phones }, ...dealerScope }, select: { id: true, phone: true, campaignId: true, dealerId: true } }),
       prisma.lead.findMany({ where: { phone: { in: phones }, ...dealerScope }, select: { phone: true } }),
       prisma.customer.findMany({ where: { phone: { in: phones }, ...dealerScope }, select: { phone: true } }),
     ]);
@@ -145,6 +163,11 @@ export const bulkCreateRawLeads = async (req: AuthenticatedRequest, res: Respons
         .filter(Boolean)
     );
 
+    // Somebody who is in the CRM already joins the campaign too, unless another campaign has them
+    const dealerId = req.user?.dealerId ?? null;
+    const free = new Map(existingRaw.filter((r) => !r.campaignId && r.dealerId === dealerId).map((r) => [phoneTail(r.phone), r.id]));
+    const toAttach = new Map<string, string[]>();
+
     const toInsert: any[] = [];
     records.forEach((record: Record<string, string>, idx: number) => {
       const cleanPhone = normalizePhone(record.phone);
@@ -153,7 +176,16 @@ export const bulkCreateRawLeads = async (req: AuthenticatedRequest, res: Respons
         errors.push({ row: idx + 1, reason: 'Missing required fields: name, phone' });
         return;
       }
+      if (!isValidPhone(cleanPhone)) {
+        errors.push({ row: idx + 1, reason: `Not a phone number: ${String(record.phone).slice(0, 30)}` });
+        return;
+      }
       if (existingTails.has(tail)) {
+        const existingId = free.get(tail);
+        if (record.campaignId && existingId) {
+          free.delete(tail);
+          toAttach.set(record.campaignId, [...(toAttach.get(record.campaignId) ?? []), existingId]);
+        }
         duplicates.push(cleanPhone);
         return;
       }
@@ -166,7 +198,8 @@ export const bulkCreateRawLeads = async (req: AuthenticatedRequest, res: Respons
         city: record.city || null,
         pincode: record.pincode || null,
         source: record.source || 'EXCEL_UPLOAD',
-        dealerId: req.user?.dealerId ?? null,
+        campaignId: record.campaignId || null,
+        dealerId,
       });
     });
 
@@ -175,7 +208,15 @@ export const bulkCreateRawLeads = async (req: AuthenticatedRequest, res: Respons
       inserted.push(...toInsert.map((r) => r.phone));
     }
 
-    res.json({ success: true, data: { inserted: inserted.length, duplicates: duplicates.length, errors } });
+    let attached = 0;
+    for (const [campaignId, ids] of toAttach) {
+      attached += (await prisma.rawLead.updateMany({ where: { id: { in: ids }, campaignId: null }, data: { campaignId } })).count;
+    }
+    for (const id of campaignIds) {
+      await prisma.campaign.update({ where: { id }, data: { totalContacts: await prisma.rawLead.count({ where: { campaignId: id } }) } });
+    }
+
+    res.json({ success: true, data: { inserted: inserted.length, duplicates: duplicates.length, attached, errors } });
   } catch (err) { next(err); }
 };
 
@@ -249,6 +290,8 @@ export const addCallLog = async (req: AuthenticatedRequest, res: Response, next:
         data: {
           status: statusMap[disposition] as any,
           followUpAt: followUpAt ? new Date(followUpAt) : undefined,
+          // Whoever books the follow-up owns it if nobody else does, so the reminder reaches somebody
+          ...(followUpAt && !rawLead.assignedTo ? { assignedTo: req.user!.id } : {}),
         },
       });
     }

@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { publicError } from '../utils/server-error';
 import { prisma } from '../lib/clients';
 
 export const saveProject = async (req: Request, res: Response) => {
@@ -50,7 +51,7 @@ export const saveProject = async (req: Request, res: Response) => {
     res.json({ success: true, data: { project } });
   } catch (error: any) {
     console.error('Failed to save solar project:', error);
-    res.status(500).json({ success: false, error: { message: error.message } });
+    res.status(500).json({ success: false, error: { message: publicError(error).message } });
   }
 };
 
@@ -76,6 +77,6 @@ export const loadProject = async (req: Request, res: Response) => {
     res.json({ success: true, data: { project } });
   } catch (error: any) {
     console.error('Failed to load solar project:', error);
-    res.status(500).json({ success: false, error: { message: error.message } });
+    res.status(500).json({ success: false, error: { message: publicError(error).message } });
   }
 };

@@ -1,9 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { Modal, Form, Input, Select, message, Popconfirm } from 'antd';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import axios from 'axios';
+import { api } from '../../lib/api';
+import { errorText } from '../../lib/documents';
 import { Plus, Trash2, Edit2 } from 'lucide-react';
-import { useAuthStore } from '../../store/authStore';
 import TemporaryPasswordModal, { TemporaryPassword } from '../../components/TemporaryPasswordModal';
 import { DataTable } from '../../components/ui/DataTable';
 import { Button } from '../../components/ui/Button';
@@ -13,7 +13,6 @@ import { usePageHeader } from '../../components/ui/PageHeaderContext';
 const { Option } = Select;
 
 export const DealerTeam: React.FC = () => {
-  const { accessToken } = useAuthStore();
   const queryClient = useQueryClient();
   const [searchText, setSearchText] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -43,9 +42,7 @@ export const DealerTeam: React.FC = () => {
   const { data: team = [], isLoading } = useQuery({
     queryKey: ['dealerTeam'],
     queryFn: async () => {
-      const res = await axios.get(`${import.meta.env.VITE_API_URL || 'http://localhost:4000/api'}/dealer/team`, {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      });
+      const res = await api.get(`/dealer/team`);
       return res.data.data;
     },
   });
@@ -53,21 +50,16 @@ export const DealerTeam: React.FC = () => {
   const saveMutation = useMutation({
     mutationFn: async (values: any) => {
       if (editingUser) {
-        return axios.put(
-          `${import.meta.env.VITE_API_URL || 'http://localhost:4000/api'}/dealer/team/${editingUser.id}`,
-          values,
-          { headers: { Authorization: `Bearer ${accessToken}` } }
-        );
+        return api.put(`/dealer/team/${editingUser.id}`, values);
       }
-      return axios.post(`${import.meta.env.VITE_API_URL || 'http://localhost:4000/api'}/dealer/team`, values, {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      });
+      return api.post(`/dealer/team`, values);
     },
     onSuccess: (res) => {
       if (editingUser) {
         message.success('Team member updated');
       } else {
-        const { data, temporaryPassword: password } = res.data;
+        const { data, temporaryPassword: password, reactivated } = res.data;
+        if (reactivated) message.success(`${data.name} is back on the team with a new temporary password`);
         setTemporaryPassword({ name: data.name, email: data.email, password });
       }
       queryClient.invalidateQueries({ queryKey: ['dealerTeam'] });
@@ -75,19 +67,18 @@ export const DealerTeam: React.FC = () => {
       form.resetFields();
     },
     onError: (err: any) => {
-      message.error(err.response?.data?.error || 'Failed to save');
+      message.error(errorText(err, 'Failed to save'));
     },
   });
 
   const deleteMutation = useMutation({
     mutationFn: async (id: string) =>
-      axios.delete(`${import.meta.env.VITE_API_URL || 'http://localhost:4000/api'}/dealer/team/${id}`, {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      }),
+      api.delete(`/dealer/team/${id}`),
     onSuccess: () => {
       message.success('User access revoked');
       queryClient.invalidateQueries({ queryKey: ['dealerTeam'] });
     },
+    onError: (err: any) => message.error(errorText(err, 'The user could not be removed')),
   });
 
   const filtered = useMemo(() => {

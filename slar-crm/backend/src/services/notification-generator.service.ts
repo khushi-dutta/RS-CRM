@@ -1,6 +1,7 @@
 import { TaskStatus } from '@prisma/client';
 import { prisma } from '../lib/clients';
 import { getIO } from '../lib/socket';
+import { indiaDayRange, indiaDate, startOfIndiaDay } from '../utils/india-time';
 
 interface NotificationPayload {
   userId: string;
@@ -36,10 +37,25 @@ export async function createNotification(payload: NotificationPayload) {
   return notification;
 }
 
+/** Sends a reminder for a follow-up once: on its day, or on the first run after it if that was missed. */
+async function notifyOncePerFollowUp(payload: NotificationPayload, dueAt: Date) {
+  const existing = await prisma.notification.findFirst({
+    where: {
+      userId: payload.userId,
+      type: payload.type,
+      entityType: payload.entityType ?? null,
+      entityId: payload.entityId ?? null,
+      createdAt: { gte: startOfIndiaDay(dueAt) },
+    },
+    select: { id: true },
+  });
+  if (existing) return null;
+  return createNotification(payload);
+}
+
 /** Sends a reminder at most once per calendar day per user + type + entity. */
 export async function notifyOncePerDay(payload: NotificationPayload) {
-  const startOfToday = new Date();
-  startOfToday.setHours(0, 0, 0, 0);
+  const startOfToday = startOfIndiaDay();
 
   if (prisma.notification.findFirst) {
     const existing = await prisma.notification.findFirst({
@@ -168,29 +184,33 @@ export async function notifyTaskOverdue() {
 }
 
 export async function notifyLeadFollowUpsDue() {
-  const endOfToday = new Date();
-  endOfToday.setHours(23, 59, 59, 999);
+  const endOfToday = indiaDayRange(indiaDate()).end;
 
   // 1. Raw leads due for follow-up
   const dueRawLeads = await prisma.rawLead.findMany({
     where: {
       status: { notIn: ['CONVERTED', 'NOT_INTERESTED', 'WRONG_NUMBER'] },
       followUpAt: { lte: endOfToday },
-      assignedTo: { not: null },
     },
     select: { id: true, name: true, phone: true, assignedTo: true, followUpAt: true },
   });
 
   for (const rl of dueRawLeads) {
-    if (!rl.assignedTo) continue;
-    await notifyOncePerDay({
-      userId: rl.assignedTo,
+    // Nobody assigned: the person who booked the follow-up on the last call
+    const owner = rl.assignedTo ?? (await prisma.callLog.findFirst({
+      where: { entityType: 'RAW_LEAD', entityId: rl.id, followUpAt: { not: null } },
+      orderBy: { createdAt: 'desc' },
+      select: { calledBy: true },
+    }))?.calledBy;
+    if (!owner || !rl.followUpAt) continue;
+    await notifyOncePerFollowUp({
+      userId: owner,
       type: 'FOLLOW_UP_REMINDER',
       title: 'Follow-Up Due',
       message: `Follow-up due for raw lead ${rl.name} (${rl.phone}).`,
       entityType: 'RAW_LEAD',
       entityId: rl.id,
-    });
+    }, rl.followUpAt);
   }
 
   // 2. Qualified leads with scheduled follow-up dates
@@ -215,14 +235,14 @@ export async function notifyLeadFollowUpsDue() {
     const dueAt = new Date(rawAt);
     if (Number.isNaN(dueAt.getTime()) || dueAt > endOfToday) continue;
 
-    await notifyOncePerDay({
+    await notifyOncePerFollowUp({
       userId: evt.lead.assignedSalesperson,
       type: 'FOLLOW_UP_REMINDER',
       title: 'Lead Follow-Up Due',
       message: `Follow-up due for lead ${evt.lead.name} (${evt.lead.phone}).`,
       entityType: 'LEAD',
       entityId: evt.lead.id,
-    });
+    }, dueAt);
   }
 }
 

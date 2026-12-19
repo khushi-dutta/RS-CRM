@@ -6,6 +6,7 @@ import {
   createProposal,
   getProposalsByLead,
   getProposal,
+  downloadProposalPDF,
   reviseProposal,
   acceptProposal,
   sendProposal,
@@ -27,6 +28,7 @@ router.get('/lead/:leadId', getProposalsByLead);
 
 // Single proposal
 router.get('/:id', getProposal);
+router.get('/:id/pdf', downloadProposalPDF);
 router.post('/', createProposal);
 router.post('/:id/revise', reviseProposal);
 router.post('/:id/accept', acceptProposal);

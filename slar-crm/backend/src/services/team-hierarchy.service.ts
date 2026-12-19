@@ -58,6 +58,9 @@ export class TeamHierarchyService {
             tx
           );
 
+          // Read before the move: the people below still carry this path
+          const before = await tx.teamHierarchy.findUnique({ where: { userId: change.userId }, select: { path: true } });
+
           // Upsert hierarchy record
           await tx.teamHierarchy.upsert({
             where: { userId: change.userId },
@@ -75,8 +78,8 @@ export class TeamHierarchyService {
             }
           });
 
-          // Update paths for all subordinates
-          await this.updateSubordinatePaths(change.userId, tx);
+          // Move everybody below along with them
+          await this.updateSubordinatePaths(change.userId, before?.path ?? null, tx);
         }
       });
 
@@ -209,27 +212,26 @@ export class TeamHierarchyService {
   /**
    * Update materialized paths for all subordinates when a user's path changes
    */
-  private async updateSubordinatePaths(userId: string, tx: any): Promise<void> {
+  private async updateSubordinatePaths(userId: string, oldPath: string | null, tx: any): Promise<void> {
     const userHierarchy = await tx.teamHierarchy.findUnique({
       where: { userId }
     });
 
     if (!userHierarchy) return;
 
-    // Find all subordinates (users whose path starts with this user's path)
+    // Everybody whose path runs through this user. Their path still starts with the user's old path.
     const subordinates = await tx.teamHierarchy.findMany({
       where: {
-        path: {
-          startsWith: userHierarchy.path,
-          not: userHierarchy.path // Exclude the user themselves
-        }
+        userId: { not: userId },
+        path: { contains: `/${userId}/` },
       }
     });
 
-    // Update each subordinate's path and level
     for (const subordinate of subordinates) {
-      const oldPathPrefix = userHierarchy.path;
-      const newPath = subordinate.path.replace(oldPathPrefix, userHierarchy.path);
+      const at = subordinate.path.indexOf(`/${userId}/`);
+      const below = subordinate.path.slice(at + userId.length + 2);
+      const newPath = `${userHierarchy.path}${below}`;
+      if (oldPath && newPath === subordinate.path) continue;
       const newLevel = newPath.split('/').filter(Boolean).length - 1;
 
       await tx.teamHierarchy.update({

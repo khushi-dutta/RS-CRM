@@ -39,8 +39,9 @@ export interface AgreementData {
   milestones: { label: string; pct: number; amount: number }[];
 }
 
+// The built-in PDF fonts have no rupee sign: "₹" was printed as a small "1" in front of the amount
 function rupees(n: number): string {
-  return `₹${Math.round(n).toLocaleString('en-IN')}`;
+  return `Rs. ${Math.round(n).toLocaleString('en-IN')}`;
 }
 
 export async function generateAgreementPDF(data: AgreementData): Promise<Buffer> {
@@ -103,7 +104,7 @@ export async function generateAgreementPDF(data: AgreementData): Promise<Buffer>
       ['System Capacity', `${data.systemKw} kWp`, 'Installation Type', data.roofType],
       ['Solar Panels', `${data.panelBrand} ${data.panelModel} ${data.panelWattage}W`, 'Panel Count', `${data.panelCount} panels`],
       ['Inverter', `${data.inverterBrand} ${data.inverterModel} ${data.inverterKw}kW`, 'Structure Type', data.structureType],
-      ['Est. Completion', `${data.estimatedInstallDays} working days`, 'Performance Ratio', '≥ 80%'],
+      ['Est. Completion', `${data.estimatedInstallDays} working days`, 'Performance Ratio', 'At least 80%'],
     ];
     for (const [l1, v1, l2, v2] of specs) row2(l1, v1, l2, v2);
 

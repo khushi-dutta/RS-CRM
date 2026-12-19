@@ -480,7 +480,12 @@ const PaymentSchedulePage = ({ data }: { data: ProposalData }) => (
         <View key={String(label)} style={[s.tableRow, i % 2 === 1 ? s.tableRowAlt : {}]}>
           <Text style={[s.tableCell, { flex: 3 }]}>{label}</Text>
           <Text style={s.tableCell}>{pct}%</Text>
-          <Text style={[s.tableCell, { textAlign:'right' }]}>{fmt(Math.round(data.netCost * Number(pct) / 100))}</Text>
+          <Text style={[s.tableCell, { textAlign:'right' }]}>{fmt(
+            // The last share takes what the rounded ones leave, so the four add up to the total
+            i === 3
+              ? Math.round(data.netCost) - [10, 40, 30].reduce((sum, p) => sum + Math.round(data.netCost * p / 100), 0)
+              : Math.round(data.netCost * Number(pct) / 100)
+          )}</Text>
           <Text style={[s.tableCell, { textAlign:'right', flex: 2, color: colors.slate }]}>________________</Text>
         </View>
       ))}

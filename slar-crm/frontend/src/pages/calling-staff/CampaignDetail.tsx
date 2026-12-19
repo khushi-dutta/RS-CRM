@@ -1,8 +1,9 @@
 import React from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Progress } from 'antd';
+import { Progress, message } from 'antd';
 import { ArrowLeft, Play, Pause, Users, Send, CheckCircle2, Eye, AlertCircle } from 'lucide-react';
 import { useCampaign, useUpdateCampaignStatus } from '../../api/queries';
+import { errorText } from '../../lib/documents';
 import { Card, KpiCard, KpiStrip } from '../../components/ui/Card';
 import { DataTable } from '../../components/ui/DataTable';
 import { Button } from '../../components/ui/Button';
@@ -17,7 +18,10 @@ const CampaignDetail: React.FC = () => {
 
   const handleStatusChange = (status: string) => {
     if (!campaign) return;
-    updateStatus.mutate({ id: campaign.id, status });
+    updateStatus.mutate(
+      { id: campaign.id, status },
+      { onError: (err) => message.error(errorText(err, 'Could not change the campaign.')) }
+    );
   };
 
   usePageHeader(
@@ -26,14 +30,8 @@ const CampaignDetail: React.FC = () => {
       title: campaign?.name || 'Campaign Detail',
       primaryAction:
         campaign?.status === 'PAUSED' || campaign?.status === 'DRAFT' ? (
-          <Button
-            variant="primary"
-            size="compact"
-            loading={updateStatus.isPending}
-            icon={<Play size={14} strokeWidth={1.75} />}
-            onClick={() => handleStatusChange('RUNNING')}
-          >
-            Start Campaign
+          <Button variant="primary" size="compact" disabled icon={<Play size={14} strokeWidth={1.75} />}>
+            Start (Coming Soon)
           </Button>
         ) : campaign?.status === 'RUNNING' ? (
           <Button
@@ -144,6 +142,9 @@ const CampaignDetail: React.FC = () => {
           strokeColor="#0071E3"
           showInfo={false}
         />
+        <p className="text-[12.5px] text-[#6E6E73] mt-3 mb-0">
+          Sending WhatsApp and email campaigns is coming soon, so nothing is sent yet. The contacts below stay saved.
+        </p>
       </Card>
 
       <Card title="Recipients" noPadding>

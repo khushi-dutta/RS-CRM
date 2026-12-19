@@ -4,7 +4,7 @@ import { ArrowUpRight, Download, Send } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import dayjs from 'dayjs';
-import { api } from '../../lib/api';
+import { api, getAllPages } from '../../lib/api';
 import { errorText, saveFile } from '../../lib/documents';
 import CustomerLink from '../../components/CustomerLink';
 import { DataTable } from '../../components/ui/DataTable';
@@ -13,9 +13,12 @@ import { StatusBadge } from '../../components/ui/Badge';
 import { SlideOverDrawer } from '../../components/ui/SlideOverDrawer';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
+/** Nobody pays the open invoices of a cancelled customer any more. */
+const statusOf = (inv: any): string => (inv.isCancelled && inv.status !== 'PAID' ? 'CANCELLED' : inv.status);
+
 /** Each tab counts and lists the same invoices. */
 const inTab = (inv: any, tab: string) =>
-  tab === 'ALL' || inv.status === tab || (tab === 'SENT' && inv.status === 'PARTIAL');
+  tab === 'ALL' || statusOf(inv) === tab || (tab === 'SENT' && statusOf(inv) === 'PARTIAL');
 
 const InvoiceCenter: React.FC = () => {
   const navigate = useNavigate();
@@ -27,7 +30,7 @@ const InvoiceCenter: React.FC = () => {
 
   const { data: invoices = [], isLoading } = useQuery<any[]>({
     queryKey: ['finance-invoices'],
-    queryFn: async () => (await api.get('/invoices')).data.data || [],
+    queryFn: () => getAllPages('/invoices'),
     refetchInterval: 30000,
   });
 
@@ -125,9 +128,8 @@ const InvoiceCenter: React.FC = () => {
     },
     {
       title: 'Status',
-      dataIndex: 'status',
       key: 'status',
-      render: (t: string) => <StatusBadge status={t} />,
+      render: (_: unknown, r: any) => <StatusBadge status={statusOf(r)} />,
     },
     {
       title: 'Actions',
@@ -144,7 +146,7 @@ const InvoiceCenter: React.FC = () => {
             icon={<Download size={14} strokeWidth={1.5} />}
             onClick={() => handleDownloadPdf(r)}
           />
-          {!r.sentAt && r.status !== 'PAID' && (
+          {!r.sentAt && !['PAID', 'CANCELLED'].includes(statusOf(r)) && (
             <Button
               variant="primary"
               size="compact"
@@ -195,6 +197,7 @@ const InvoiceCenter: React.FC = () => {
             { key: 'SENT', label: 'Sent' },
             { key: 'OVERDUE', label: 'Overdue' },
             { key: 'PAID', label: 'Paid' },
+            { key: 'CANCELLED', label: 'Cancelled' },
           ].map((tab) => ({ ...tab, count: invoices.filter((inv) => inTab(inv, tab.key)).length })),
         }}
       />
@@ -207,7 +210,7 @@ const InvoiceCenter: React.FC = () => {
           drawerInvoice ? (
             <>
               <span>{drawerInvoice.customer?.name}</span>
-              <StatusBadge status={drawerInvoice.status} />
+              <StatusBadge status={statusOf(drawerInvoice)} />
             </>
           ) : null
         }
@@ -245,7 +248,7 @@ const InvoiceCenter: React.FC = () => {
               </div>
               <div className="flex justify-between">
                 <span className="text-[#6E6E73]">Balance Due</span>
-                <span className="text-[#B91C1C] font-medium">₹{Math.round(drawerInvoice.dueAmount || 0).toLocaleString('en-IN')}</span>
+                <span className="text-[#B91C1C] font-medium">₹{(drawerInvoice.isCancelled ? 0 : Math.round(drawerInvoice.dueAmount || 0)).toLocaleString('en-IN')}</span>
               </div>
               <div className="flex justify-between pt-2 border-t border-[rgba(0,0,0,0.07)]">
                 <span className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">Total Amount</span>

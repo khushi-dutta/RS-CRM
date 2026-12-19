@@ -47,8 +47,18 @@ const mockPrisma: any = {
       for (const k of Object.keys(select)) if (select[k]) out[k] = updated[k];
       return out;
     }),
-    findMany: jest.fn(async () => Array.from(users.values())),
+    // A colleague who could take over work reports how much open work they have
+    findMany: jest.fn(async ({ select }: any = {}) =>
+      Array.from(users.values()).map((u) => (select?._count ? { ...u, _count: { salesLeads: 0, tasksAssigned: 0 } } : u))),
   },
+  // Open work moved to a colleague when someone is deactivated: none in these tests
+  lead: { count: jest.fn(async () => 0), updateMany: jest.fn(async () => ({ count: 0 })) },
+  visit: { count: jest.fn(async () => 0), updateMany: jest.fn(async () => ({ count: 0 })) },
+  task: { updateMany: jest.fn(async () => ({ count: 0 })) },
+  rawLead: { updateMany: jest.fn(async () => ({ count: 0 })) },
+  teamHierarchy: { findUnique: jest.fn(async () => null) },
+  notification: { create: jest.fn(async ({ data }: any) => ({ id: 'n-1', ...data })) },
+  timelineEvent: { create: jest.fn(async ({ data }: any) => ({ id: 'e-1', ...data })) },
   systemSetting: {
     findUnique: jest.fn(async ({ where }: any) => settings.get(where.key) || null),
     upsert: jest.fn(async ({ where, update, create }: any) => {
@@ -67,6 +77,7 @@ const mockPrisma: any = {
   },
   customer: {
     updateMany: jest.fn(async () => ({ count: 0 })),
+    count: jest.fn(async () => 0),
   },
   travelLog: {
     findMany: jest.fn(async () => Array.from(travelLogs.values())),

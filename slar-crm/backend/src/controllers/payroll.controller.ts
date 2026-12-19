@@ -3,6 +3,7 @@ import dayjs from 'dayjs';
 import { prisma } from '../lib/clients';
 import { AuthenticatedRequest } from '../middlewares/auth';
 import { getPayrollSettings } from '../services/settings.service';
+import { indiaDate } from '../utils/india-time';
 
 export const calculatePayroll = async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -18,10 +19,12 @@ export const calculatePayroll = async (req: AuthenticatedRequest, res: Response)
       return res.status(400).json({ success: false, message: 'Valid month and year required' });
     }
 
-    const targetMonth = dayjs().year(y).month(m - 1).startOf('month');
+    // Built from the first of the month: setting the month on the 31st would roll into the next one
+    const targetMonth = dayjs(`${y}-${String(m).padStart(2, "0")}-01`);
     const daysInMonth = targetMonth.daysInMonth();
     const prefix = `${y}-${m.toString().padStart(2, '0')}`;
-    const todayStr = dayjs().format('YYYY-MM-DD');
+    const todayStr = indiaDate();
+    const monthStart = new Date(`${prefix}-01T00:00:00.000+05:30`);
 
     // 1. Identify weekend dates in this month
     const weekendDates = new Set<string>();
@@ -40,27 +43,27 @@ export const calculatePayroll = async (req: AuthenticatedRequest, res: Response)
     const holidayDates = new Set(holidays.map((h) => h.date));
     const weekdayHolidays = Array.from(holidayDates).filter((d) => !weekendDates.has(d)).length;
 
-    // 3. Working days in month & elapsed working days up to today (future days are never marked absent)
-    let workingDays = 0;
-    let elapsedWorkingDays = 0;
+    // 3. Working days in month & elapsed working days before today (future days are never marked absent)
+    const workingDates: string[] = [];
     for (let i = 1; i <= daysInMonth; i++) {
       const dateStr = targetMonth.date(i).format('YYYY-MM-DD');
-      const isWorkingDay = !weekendDates.has(dateStr) && !holidayDates.has(dateStr);
-      if (isWorkingDay) {
-        workingDays++;
-        if (dateStr <= todayStr) {
-          elapsedWorkingDays++;
-        }
-      }
+      if (!weekendDates.has(dateStr) && !holidayDates.has(dateStr)) workingDates.push(dateStr);
     }
+    const workingDays = workingDates.length;
+    const elapsedWorkingDays = workingDates.filter((d) => d < todayStr).length;
 
     // 4. Load configurable payroll rules & active users (dealer-scoped)
-    const dealerFilter = req.user?.dealerId ? { dealerId: req.user.dealerId } : {};
+    // The main company pays its own staff, each dealer its own
     const [payrollSettings, users] = await Promise.all([
       getPayrollSettings(),
       prisma.user.findMany({
-        where: { isActive: true, ...dealerFilter },
-        select: { id: true, name: true, role: true, monthlySalary: true },
+        where: {
+          dealerId: req.user?.dealerId ?? null,
+          // Somebody who left during the month is paid for the days they were here
+          OR: [{ isActive: true }, { updatedAt: { gte: monthStart } }],
+          createdAt: { lt: new Date(`${targetMonth.add(1, 'month').format('YYYY-MM')}-01T00:00:00.000+05:30`) },
+        },
+        select: { id: true, name: true, role: true, monthlySalary: true, isActive: true, createdAt: true, updatedAt: true },
       }),
     ]);
 
@@ -119,17 +122,27 @@ export const calculatePayroll = async (req: AuthenticatedRequest, res: Response)
         weekendHolidayWork: 0,
       };
 
+      // Days before joining or after leaving are not this person's working days. Today counts once it is recorded.
+      const joinedOn = indiaDate(user.createdAt);
+      const leftOn = user.isActive ? null : indiaDate(user.updatedAt);
+      const recordedToday = attendances.some((a) => a.userId === user.id && a.date === todayStr);
+      const inService = (d: string) => d >= joinedOn && (!leftOn || d <= leftOn);
+      const ownWorkingDays = workingDates.filter(inService).length;
+      const ownElapsed = workingDates.filter((d) => inService(d) && (d < todayStr || (d === todayStr && recordedToday))).length;
+
       const paidLeaveDays = Math.min(u.leaveDays, payrollSettings.paidLeaveDaysPerMonth);
       const unpaidLeaveDays = Math.max(0, u.leaveDays - paidLeaveDays);
       const creditedWorkingDays = Math.min(
-        elapsedWorkingDays,
+        ownElapsed,
         u.regularPresent + u.halfDays * payrollSettings.halfDayCredit + paidLeaveDays
       );
 
-      const absentDays = Math.max(0, Number((elapsedWorkingDays - creditedWorkingDays).toFixed(2)));
+      const absentDays = Math.max(0, Number((ownElapsed - creditedWorkingDays).toFixed(2)));
       const deductions = absentDays * dailyRate;
       const overtimePay = u.weekendHolidayWork * dailyRate * payrollSettings.weekendWorkMultiplier;
-      const finalPayout = Math.max(0, baseSalary - deductions + overtimePay);
+      // Paid for the working days they belonged to the company, less the days they missed
+      const earnedBase = baseSalary * (workingDays > 0 ? ownWorkingDays / workingDays : 0);
+      const finalPayout = Math.max(0, earnedBase - deductions + overtimePay);
 
       return {
         userId: user.id,
@@ -137,8 +150,10 @@ export const calculatePayroll = async (req: AuthenticatedRequest, res: Response)
         role: user.role,
         monthlySalary: baseSalary,
         dailyRate: Math.round(dailyRate),
-        workingDays,
-        elapsedWorkingDays,
+        workingDays: ownWorkingDays,
+        elapsedWorkingDays: ownElapsed,
+        joinedOn,
+        leftOn,
         presentDays: u.regularPresent,
         halfDays: u.halfDays,
         paidLeaveDays,

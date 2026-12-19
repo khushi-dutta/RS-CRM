@@ -127,6 +127,19 @@ export const getIO = () => {
   return io;
 };
 
+/** Tells each person's open screens that their notifications changed, so the bell reloads. */
+export const emitNotificationsChanged = (rows: { userId: string; title: string; message: string }[], toast: boolean) => {
+  if (!io) return;
+  const byUser = new Map<string, { title: string; message: string }[]>();
+  for (const row of rows) {
+    if (!row.userId) continue;
+    byUser.set(row.userId, [...(byUser.get(row.userId) ?? []), { title: row.title, message: row.message }]);
+  }
+  for (const [userId, items] of byUser) {
+    io.to(`user_${userId}`).emit('notifications_changed', { items: toast ? items : [] });
+  }
+};
+
 export const broadcastEntityUpdate = (
   entityType: string,
   entityId: string,

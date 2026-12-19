@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { DatePicker, Select, message } from 'antd';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api as backendApi } from '../../lib/api';
 import { Phone, MapPin, Plus, Upload, Download, Mail, XCircle, Eye, ArrowUpRight } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
@@ -45,6 +45,9 @@ export default function LeadsBoard() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [searchTerm, setSearchTerm] = useState('');
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(15);
 
   const [isAddModalVisible, setAddModalVisible] = useState(false);
   const [isUploadModalVisible, setUploadModalVisible] = useState(false);
@@ -81,40 +84,44 @@ export default function LeadsBoard() {
     []
   );
 
-  const { data: leadsData, isLoading } = useQuery({
-    queryKey: ['sales-leads', dateRange, zoneId, assignedSalesperson, status],
-    queryFn: async () => {
-      const params: any = { limit: 100 };
-      if (dateRange && dateRange[0]) params.dateFrom = dateRange[0].toISOString();
-      if (dateRange && dateRange[1]) params.dateTo = dateRange[1].toISOString();
-      if (zoneId) params.zoneId = zoneId;
-      if (assignedSalesperson) params.assignedSalesperson = assignedSalesperson;
-      if (status !== 'ALL') params.status = status;
+  // Waits until typing stops, so that not every letter asks the server
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(searchTerm.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
 
-      const res = await backendApi.get('/leads', { params });
-      return res.data.data.leads as Lead[];
+  const filters: Record<string, string> = {};
+  if (dateRange?.[0]) filters.dateFrom = dateRange[0].toISOString();
+  if (dateRange?.[1]) filters.dateTo = dateRange[1].toISOString();
+  if (zoneId) filters.zoneId = zoneId;
+  if (assignedSalesperson) filters.assignedSalesperson = assignedSalesperson;
+  if (status !== 'ALL') filters.status = status;
+  if (search) filters.search = search;
+
+  const filterKey = JSON.stringify(filters);
+  useEffect(() => setPage(1), [filterKey]);
+
+  const { data, isFetching, isPlaceholderData } = useQuery({
+    queryKey: ['sales-leads', filterKey, page, pageSize],
+    queryFn: async () => {
+      const res = await backendApi.get('/leads', { params: { ...filters, page, limit: pageSize } });
+      return res.data.data as { leads: Lead[]; total: number };
     },
+    placeholderData: keepPreviousData,
   });
 
-  const leads = leadsData || [];
+  const leads = data?.leads || [];
+  const total = data?.total || 0;
 
-  const filteredLeads = leads.filter(
-    (l: Lead) =>
-      l.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      l.phone.includes(searchTerm) ||
-      l.leadCode.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  // The last lead of the last page can move to another status, which leaves that page empty
+  const lastPage = Math.max(1, Math.ceil(total / pageSize));
+  useEffect(() => {
+    if (data && !isPlaceholderData && page > lastPage) setPage(lastPage);
+  }, [data, isPlaceholderData, page, lastPage]);
 
   const handleExport = async () => {
     try {
-      const params: any = {};
-      if (dateRange && dateRange[0]) params.dateFrom = dateRange[0].toISOString();
-      if (dateRange && dateRange[1]) params.dateTo = dateRange[1].toISOString();
-      if (zoneId) params.zoneId = zoneId;
-      if (assignedSalesperson) params.assignedSalesperson = assignedSalesperson;
-      if (status !== 'ALL') params.status = status;
-
-      const res = await backendApi.get('/leads/export/csv', { params, responseType: 'blob' });
+      const res = await backendApi.get('/leads/export/csv', { params: filters, responseType: 'blob' });
       const url = URL.createObjectURL(res.data);
       const link = document.createElement('a');
       link.href = url;
@@ -122,7 +129,7 @@ export default function LeadsBoard() {
       link.click();
       URL.revokeObjectURL(url);
     } catch {
-      message.error(leads.length ? 'Could not export the leads' : 'There are no leads to export');
+      message.error(total ? 'Could not export the leads' : 'There are no leads to export');
     }
   };
 
@@ -258,11 +265,19 @@ export default function LeadsBoard() {
 
       <DataTable
         columns={columns}
-        dataSource={filteredLeads}
+        dataSource={leads}
         rowKey="id"
-        loading={isLoading}
+        loading={isFetching && (!data || isPlaceholderData)}
         onRowClick={(record) => setDrawerLead(record)}
-        pagination={{ pageSize: 12 }}
+        pagination={{
+          current: page,
+          pageSize,
+          total,
+          onChange: (nextPage, nextSize) => {
+            setPage(nextSize === pageSize ? nextPage : 1);
+            setPageSize(nextSize);
+          },
+        }}
         emptyTitle="No leads found"
         emptyDescription="Add a new lead or import an Excel sheet to get started."
         emptyActionLabel="New Lead"

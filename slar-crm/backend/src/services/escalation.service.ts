@@ -1,7 +1,8 @@
 import { Queue, Worker, Job } from 'bullmq';
-import { prisma, redis } from '../lib/clients';
+import { prisma, queueConnection } from '../lib/clients';
+import { getSlaSettings } from './settings.service';
 
-export const escalationQueue = redis ? new Queue('escalation-check', { connection: redis }) : null;
+export const escalationQueue = queueConnection ? new Queue('escalation-check', { connection: queueConnection }) : null;
 
 if (escalationQueue) {
   escalationQueue.add(
@@ -13,10 +14,12 @@ if (escalationQueue) {
   ).catch(() => null);
 }
 
-export const escalationWorker = redis
+export const escalationWorker = queueConnection
   ? new Worker(
       'escalation-check',
       async (_job: Job) => {
+        // Switched off under Settings: no stalled customer is escalated
+        if (!(await getSlaSettings()).escalation2DayEnabled) return;
         const now = new Date();
         const activeCustomers = await prisma.customer.findMany({
           where: { status: { not: 'COMPLETED' } },
@@ -65,6 +68,6 @@ export const escalationWorker = redis
           });
         }
       },
-      { connection: redis }
+      { connection: queueConnection }
     )
   : null;

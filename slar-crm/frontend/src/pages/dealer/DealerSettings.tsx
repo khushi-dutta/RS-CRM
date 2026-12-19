@@ -7,6 +7,8 @@ import { useDealer } from '../../context/DealerContext';
 import { Building2, Mail, Phone, FileText } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
+import { OfficeLocationForm } from '../../components/OfficeLocationForm';
+import { errorText } from '../../lib/documents';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
 export const DealerSettings: React.FC = () => {
@@ -41,7 +43,7 @@ export const DealerSettings: React.FC = () => {
       refreshSettings();
     },
     onError: (err: any) => {
-      message.error(err.response?.data?.error || 'Failed to update settings');
+      message.error(errorText(err, 'Failed to update settings'));
     },
   });
 
@@ -83,6 +85,14 @@ export const DealerSettings: React.FC = () => {
             </Button>
           </div>
         </Form>
+      </Card>
+
+      <Card>
+        <OfficeLocationForm
+          office={settings?.office}
+          saving={updateMutation.isPending}
+          onSave={(office) => updateMutation.mutate({ office })}
+        />
       </Card>
     </div>
   );

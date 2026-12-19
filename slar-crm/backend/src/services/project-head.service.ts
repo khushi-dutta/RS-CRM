@@ -1,7 +1,7 @@
 /** What the project head sees: every customer's stage, who is late, how the team does and the money. */
 import { JwtPayload } from '@slar-crm/shared';
 import { prisma } from '../lib/clients';
-import { HttpError, customerScope, findCustomerForUser, leadScope } from '../utils/access';
+import { HttpError, cancelledCustomerIds, customerScope, findCustomerForUser, leadScope } from '../utils/access';
 import { STAGE_EVENTS, Stage, stageOf, stageSince } from './fulfilment.service';
 import { DEFAULT_SLA_SETTINGS, getSlaSettings, StageSlaLimit } from './settings.service';
 
@@ -17,7 +17,7 @@ const LEVELS = { CRITICAL: 2, WARNING: 1 };
 const person = { select: { id: true, name: true, phone: true } };
 
 export async function getBoard(user: JwtPayload) {
-  const [slaSettings, customers, cancelledSettings] = await Promise.all([
+  const [slaSettings, customers, cancelled] = await Promise.all([
     getSlaSettings().catch(() => DEFAULT_SLA_SETTINGS),
     prisma.customer.findMany({
       where: customerScope(user),
@@ -35,12 +35,9 @@ export async function getBoard(user: JwtPayload) {
         timelineEvents: { where: { eventType: { in: STAGE_EVENTS } }, select: { eventType: true, createdAt: true } },
       },
     }),
-    prisma.systemSetting.findMany({
-      where: { key: { startsWith: 'CANCELLED_CUSTOMER_' } },
-      select: { key: true },
-    }),
+    cancelledCustomerIds(),
   ]);
-  const cancelledIds = new Set(cancelledSettings.map((s) => s.key.replace('CANCELLED_CUSTOMER_', '')));
+  const cancelledIds = new Set(cancelled);
 
   const now = new Date();
   return customers

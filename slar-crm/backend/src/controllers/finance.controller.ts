@@ -1,18 +1,33 @@
 import { Response } from 'express';
 import { prisma } from '../lib/clients';
 import { parsePageParams } from '../utils/access';
+import { indiaYearMonth, startOfIndiaMonth } from '../utils/india-time';
+import { sendServerError } from '../utils/server-error';
 import { AuthenticatedRequest } from '../middlewares/auth';
-import { HttpError, customerScope, requireCustomerPermission } from '../utils/access';
+import { HttpError, assertNotCancelled, cancelledCustomerIds, customerScope, requireCustomerPermission } from '../utils/access';
 import { parse } from 'json2csv';
 
 /** Money is owed from the moment the deal is closed, also while the invoice is a draft that was not sent yet. */
 const UNPAID = { status: { not: 'PAID' as const }, dueAmount: { gt: 0 } };
+
+/** Unpaid invoices that somebody still has to pay, so without those of cancelled customers. */
+const owedBy = async (dealerFilter: { dealerId?: string }) => ({
+  ...UNPAID,
+  customer: { ...dealerFilter, id: { notIn: await cancelledCustomerIds() } },
+});
+/** Overdue means the same on every screen: marked overdue, or past the due date. */
+const isLate = (now: Date) => ({ OR: [{ status: 'OVERDUE' as const }, { dueDate: { lt: now } }] });
+
+/** The screens load whole lists, so they ask for large pages. */
+const MAX_PAGE = 1000;
 
 // --- ACCOUNTS ENDPOINTS ---
 
 export const getSummary = async (req: AuthenticatedRequest, res: Response) => {
   try {
     const dealerFilter = req.user!.dealerId ? { dealerId: req.user!.dealerId } : {};
+
+    const owed = await owedBy(dealerFilter);
 
     const [totalRevRes, monthCollectedRes, overdues, avgDealRes, totalCust] = await Promise.all([
       // totalRevenue
@@ -30,7 +45,7 @@ export const getSummary = async (req: AuthenticatedRequest, res: Response) => {
       }),
       // overdue (remaining dueAmount, not whole invoice totalAmount)
       prisma.invoice.aggregate({
-        where: { status: 'OVERDUE', dueAmount: { gt: 0 }, customer: dealerFilter },
+        where: { ...owed, ...isLate(new Date()) },
         _sum: { dueAmount: true },
         _count: { id: true }
       }),
@@ -47,7 +62,7 @@ export const getSummary = async (req: AuthenticatedRequest, res: Response) => {
 
     // calculate total outstanding using remaining dueAmount
     const pendingInvoices = await prisma.invoice.aggregate({
-      where: { ...UNPAID, customer: dealerFilter },
+      where: owed,
       _sum: { dueAmount: true }
     });
 
@@ -64,7 +79,7 @@ export const getSummary = async (req: AuthenticatedRequest, res: Response) => {
       }
     });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendServerError(res, err);
   }
 };
 
@@ -73,7 +88,7 @@ export const getReceivables = async (req: AuthenticatedRequest, res: Response) =
     const dealerFilter = req.user!.dealerId ? { dealerId: req.user!.dealerId } : {};
     
     const invoices = await prisma.invoice.findMany({
-      where: { ...UNPAID, customer: dealerFilter },
+      where: await owedBy(dealerFilter),
       include: { customer: true }
     });
 
@@ -92,45 +107,43 @@ export const getReceivables = async (req: AuthenticatedRequest, res: Response) =
 
     res.json({ success: true, data: grouped });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendServerError(res, err);
   }
 };
 
 export const getMonthlyCollection = async (req: AuthenticatedRequest, res: Response) => {
   try {
     const dealerFilter = req.user!.dealerId ? { dealerId: req.user!.dealerId } : {};
-    const oneYearAgo = new Date();
-    oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
+    // The last 12 India months, this one included. Months are counted from the 1st, so none is skipped on the 31st.
+    const { year, month } = indiaYearMonth();
+    const from = startOfIndiaMonth(year, month - 11);
 
     const payments = await prisma.payment.findMany({
-      where: { customer: dealerFilter, paymentDate: { gte: oneYearAgo } },
+      where: { customer: dealerFilter, paymentDate: { gte: from } },
       select: { amount: true, paymentDate: true }
     });
 
-    const monthlyMap = new Map();
+    const monthlyMap = new Map<string, number>();
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    
-    // Initialize exactly last 12 trailing months
-    const curr = new Date(oneYearAgo);
-    for (let i = 0; i < 12; i++) {
-        curr.setMonth(curr.getMonth() + 1);
-        const label = `${months[curr.getMonth()]} ${curr.getFullYear().toString().substring(2)}`;
-        monthlyMap.set(label, 0);
+    const labelOf = (y: number, m: number) => `${months[m - 1]} ${String(y).slice(2)}`;
+    for (let i = 11; i >= 0; i--) {
+      const d = new Date(Date.UTC(year, month - 1 - i, 1));
+      monthlyMap.set(labelOf(d.getUTCFullYear(), d.getUTCMonth() + 1), 0);
     }
 
     for (const p of payments) {
       if (!p.paymentDate) continue;
-      const d = new Date(p.paymentDate);
-      const label = `${months[d.getMonth()]} ${d.getFullYear().toString().substring(2)}`;
+      const at = indiaYearMonth(new Date(p.paymentDate));
+      const label = labelOf(at.year, at.month);
       if (monthlyMap.has(label)) {
-        monthlyMap.set(label, monthlyMap.get(label) + Number(p.amount));
+        monthlyMap.set(label, monthlyMap.get(label)! + Number(p.amount));
       }
     }
 
     const data = Array.from(monthlyMap, ([month, collection]) => ({ month, collection }));
     res.json({ success: true, data });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendServerError(res, err);
   }
 };
 
@@ -150,7 +163,7 @@ export const getCustomerFinancials = async (req: AuthenticatedRequest, res: Resp
     res.json({ success: true, data: customer });
   } catch (err: any) {
     if (err instanceof HttpError) return res.status(err.statusCode).json({ success: false, error: err.message });
-    res.status(500).json({ success: false, error: err.message });
+    sendServerError(res, err);
   }
 };
 
@@ -159,21 +172,25 @@ export const getCustomerFinancials = async (req: AuthenticatedRequest, res: Resp
 export const getInvoices = async (req: AuthenticatedRequest, res: Response) => {
   try {
     const dealerFilter = req.user!.dealerId ? { dealerId: req.user!.dealerId } : {};
-    const { page, limit, skip } = parsePageParams(req.query, 100);
+    const { page, limit, skip } = parsePageParams(req.query, 100, MAX_PAGE);
     const where = { customer: dealerFilter };
-    const [invoices, total] = await Promise.all([
+    const [invoices, total, cancelled] = await Promise.all([
       prisma.invoice.findMany({
         where,
         include: { customer: { select: { id: true, name: true, customerCode: true, phone: true } } },
-        orderBy: { createdAt: 'desc' },
+        // The id settles equal dates, so that no row is skipped or repeated between two pages
+        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
         skip,
         take: limit,
       }),
       prisma.invoice.count({ where }),
+      cancelledCustomerIds(),
     ]);
-    res.json({ success: true, data: invoices, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } });
+    const cancelledIds = new Set(cancelled);
+    const data = invoices.map((invoice) => ({ ...invoice, isCancelled: cancelledIds.has(invoice.customerId) }));
+    res.json({ success: true, data, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendServerError(res, err);
   }
 };
 
@@ -236,7 +253,7 @@ export const updateInvoice = async (req: AuthenticatedRequest, res: Response) =>
     });
     res.json({ success: true, data: updated });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendServerError(res, err);
   }
 };
 
@@ -252,6 +269,7 @@ export const markInvoiceOverdue = async (req: AuthenticatedRequest, res: Respons
     if (existing.status === 'PAID') {
       return res.status(400).json({ success: false, error: 'Paid invoices cannot be marked overdue' });
     }
+    await assertNotCancelled(existing.customerId);
 
     const updated = await prisma.invoice.update({
       where: { id },
@@ -259,7 +277,7 @@ export const markInvoiceOverdue = async (req: AuthenticatedRequest, res: Respons
     });
     res.json({ success: true, data: updated });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendServerError(res, err);
   }
 };
 
@@ -268,13 +286,13 @@ export const markInvoiceOverdue = async (req: AuthenticatedRequest, res: Respons
 export const getPaymentsReport = async (req: AuthenticatedRequest, res: Response) => {
   try {
     const dealerFilter = req.user!.dealerId ? { dealerId: req.user!.dealerId } : {};
-    const { page, limit, skip } = parsePageParams(req.query, 100);
+    const { page, limit, skip } = parsePageParams(req.query, 100, MAX_PAGE);
     const where = { customer: dealerFilter };
     const [payments, total] = await Promise.all([
       prisma.payment.findMany({
         where,
         include: { customer: { select: { id: true, name: true, customerCode: true } } },
-        orderBy: { paymentDate: 'desc' },
+        orderBy: [{ paymentDate: 'desc' }, { id: 'asc' }],
         skip,
         take: limit,
       }),
@@ -282,7 +300,7 @@ export const getPaymentsReport = async (req: AuthenticatedRequest, res: Response
     ]);
     res.json({ success: true, data: payments, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendServerError(res, err);
   }
 };
 
@@ -315,6 +333,6 @@ export const exportPayments = async (req: AuthenticatedRequest, res: Response) =
     res.send(csv);
 
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendServerError(res, err);
   }
 };

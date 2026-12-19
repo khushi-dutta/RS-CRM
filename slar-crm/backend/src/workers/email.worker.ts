@@ -1,10 +1,10 @@
 import { Worker, Job } from 'bullmq';
 import sgMail from '@sendgrid/mail';
-import { redis, prisma } from '../lib/clients';
+import { queueConnection, prisma } from '../lib/clients';
 
 sgMail.setApiKey(process.env.SENDGRID_API_KEY || '');
 
-export const emailWorker = redis
+export const emailWorker = queueConnection
   ? new Worker(
       'email-campaigns',
       async (job: Job) => {
@@ -41,6 +41,6 @@ export const emailWorker = redis
           throw err;
         }
       },
-      { connection: redis }
+      { connection: queueConnection }
     )
   : null;

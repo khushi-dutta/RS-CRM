@@ -1,19 +1,27 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useAuthStore } from './store/authStore';
+import { useNotificationStore } from './store/notificationStore';
 import App from './App.tsx';
 import './index.css';
 
 const queryClient = new QueryClient();
 
-class ErrorBoundary extends React.Component<{children: React.ReactNode}, {hasError: boolean, error: any}> {
+// Nothing the previous user loaded may show to the next one who signs in on this browser
+useAuthStore.subscribe((state, previous) => {
+  if (state.user?.id === previous.user?.id) return;
+  queryClient.clear();
+  useNotificationStore.setState({ notifications: [], unreadCount: 0 });
+});
+
+class ErrorBoundary extends React.Component<{children: React.ReactNode}, {hasError: boolean}> {
   constructor(props: any) {
     super(props);
-    this.state = { hasError: false, error: null };
+    this.state = { hasError: false };
   }
-  static getDerivedStateFromError(error: any) {
-    console.error('ErrorBoundary caught error:', error);
-    return { hasError: true, error };
+  static getDerivedStateFromError() {
+    return { hasError: true };
   }
   componentDidCatch(error: any, errorInfo: any) {
     console.error('Error details:', error, errorInfo);
@@ -21,10 +29,27 @@ class ErrorBoundary extends React.Component<{children: React.ReactNode}, {hasErr
   render() {
     if (this.state.hasError) {
       return (
-        <div style={{ padding: '20px', color: 'red', fontFamily: 'monospace', backgroundColor: 'white' }}>
-          <h2>Something went wrong.</h2>
-          <pre>{this.state.error?.toString()}</pre>
-          <pre>{this.state.error?.stack}</pre>
+        <div role="alert" className="min-h-screen flex flex-col items-center justify-center gap-3 p-6 text-center bg-white dark:bg-black">
+          <h1 className="text-[20px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] m-0">This page stopped working</h1>
+          <p className="text-[14px] text-[#6E6E73] max-w-sm m-0">
+            Please load it again. If it keeps happening, tell your admin which page you were on.
+          </p>
+          <div className="flex flex-wrap justify-center gap-2 mt-2">
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="h-9 px-4 rounded-[8px] border-0 bg-[#0071E3] text-white text-[14px] font-medium cursor-pointer"
+            >
+              Load Again
+            </button>
+            <button
+              type="button"
+              onClick={() => window.location.assign('/')}
+              className="h-9 px-4 rounded-[8px] border border-solid border-[rgba(0,0,0,0.16)] dark:border-white/20 bg-transparent text-[#1D1D1F] dark:text-[#F5F5F7] text-[14px] font-medium cursor-pointer"
+            >
+              Go to Start Page
+            </button>
+          </div>
         </div>
       );
     }
@@ -32,10 +57,7 @@ class ErrorBoundary extends React.Component<{children: React.ReactNode}, {hasErr
   }
 }
 
-console.log('main.tsx loading...');
-
 const rootElement = document.getElementById('root');
-console.log('Root element:', rootElement);
 
 if (rootElement) {
   ReactDOM.createRoot(rootElement).render(
@@ -47,7 +69,6 @@ if (rootElement) {
       </ErrorBoundary>
     </React.StrictMode>,
   );
-  console.log('React app rendered');
 } else {
   console.error('Root element not found!');
   document.body.innerHTML = '<div style="padding: 20px; color: red;">Error: Root element not found!</div>';

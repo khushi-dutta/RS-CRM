@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { escalationEngineService } from '../services/escalation-engine.service';
 import { AuthenticatedRequest } from '../middlewares/auth';
 import { HttpError } from '../utils/access';
+import { sendServerError } from '../utils/server-error';
 import { EscalationStatus } from '@prisma/client';
 
 export class EscalationController {
@@ -37,8 +38,7 @@ export class EscalationController {
       res.json({ success: true, message: 'Task escalated successfully' });
     } catch (error: any) {
       if (error instanceof HttpError) return res.status(error.statusCode).json({ success: false, error: error.message });
-      console.error('Error in escalateTask:', error);
-      res.status(400).json({ success: false, error: error.message || 'Failed to escalate task' });
+      sendServerError(res, error);
     }
   }
 

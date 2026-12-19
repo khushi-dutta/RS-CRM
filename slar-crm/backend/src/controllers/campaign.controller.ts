@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
-import { prisma, emailQueue, whatsappQueue } from '../lib/clients';
+import { prisma } from '../lib/clients';
 import { AuthenticatedRequest } from '../middlewares/auth';
+import { HttpError } from '../utils/access';
 
 // GET /api/campaigns
 export const listCampaigns = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
@@ -74,33 +75,20 @@ export const updateCampaignStatus = async (req: AuthenticatedRequest, res: Respo
     });
     if (!campaign) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Campaign not found' } });
 
+    // Nothing sends the messages yet, so a campaign must not look as if it were running
+    if (status === 'RUNNING' || status === 'SCHEDULED') {
+      throw new HttpError(503, 'COMING_SOON', 'Sending campaigns is coming soon. The campaign and its contacts stay saved.');
+    }
+
     const updatedCampaign = await prisma.campaign.update({
       where: { id: req.params.id },
       data: {
         status,
-        ...(status === 'RUNNING' && { startedAt: new Date() }),
         ...(status === 'COMPLETED' && { completedAt: new Date() }),
       },
     });
 
-    // Enqueue job when starting
-    if (status === 'RUNNING') {
-      if (campaign.type === 'WHATSAPP' || campaign.type === 'BOTH') {
-        await whatsappQueue.add('send-whatsapp', { campaignId: campaign.id });
-      }
-      if (campaign.type === 'EMAIL' || campaign.type === 'BOTH') {
-        await emailQueue.add('send-email', { campaignId: campaign.id });
-      }
-    }
-
-    res.json({
-      success: true,
-      data: updatedCampaign,
-      deliveryStatus: 'COMING_SOON',
-      message: status === 'RUNNING'
-        ? 'Campaign status marked RUNNING. Automated WhatsApp/Email worker delivery is coming soon.'
-        : 'Campaign status updated.',
-    });
+    res.json({ success: true, data: updatedCampaign, message: 'Campaign status updated.' });
   } catch (err) { next(err); }
 };
 

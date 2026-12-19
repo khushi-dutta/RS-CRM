@@ -50,7 +50,7 @@ import { useNotificationStore } from '../store/notificationStore';
 import { usePageHeaderContext } from '../components/ui/PageHeaderContext';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
-import { api } from '../lib/api';
+import { api, signOut } from '../lib/api';
 import backendApi from '../lib/axios';
 
 export interface NavItem {
@@ -131,6 +131,7 @@ const ROUTE_TITLES: Record<string, { module: string; title: string }> = {
   '/accountant/payments': { module: 'Finance', title: 'Payment History' },
   '/accountant/petrol-claims': { module: 'Finance', title: 'Petrol Claims' },
   '/accountant/payroll': { module: 'Finance', title: 'Staff Payroll' },
+  '/accountant/attendance': { module: 'Finance', title: 'Attendance & Leave' },
   '/accountant/tasks': { module: 'Finance', title: 'Tasks' },
 
   '/dealer/dashboard': { module: 'Dealer Portal', title: 'Overview' },
@@ -254,6 +255,7 @@ function getGroupedNav(role?: string, unreadCount = 0): NavGroup[] {
           items: [
             { key: '/accountant/petrol-claims', label: 'Petrol Claims', icon: <Fuel {...iconProps} /> },
             { key: '/accountant/payroll', label: 'Staff Payroll', icon: <Wallet {...iconProps} /> },
+            { key: '/accountant/attendance', label: 'Attendance & Leave', icon: <Clock {...iconProps} /> },
             { key: '/accountant/tasks', label: 'Tasks', icon: <CheckSquare {...iconProps} /> },
           ],
         },
@@ -348,10 +350,10 @@ function resolveRouteMeta(pathname: string) {
 export const AppShell: React.FC<{ roleBadgeOverride?: string }> = ({ roleBadgeOverride }) => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, logout } = useAuthStore();
+  const { user } = useAuthStore();
   const { isDarkMode, toggleTheme } = useThemeStore();
   const { settings, loading } = useDealer();
-  const { unreadCount, setNotifications: setStoreNotifications } = useNotificationStore();
+  const { unreadCount, load: loadNotifications } = useNotificationStore();
   const { config: pageHeader } = usePageHeaderContext();
 
   const [collapsed, setCollapsed] = useState(false);
@@ -363,18 +365,10 @@ export const AppShell: React.FC<{ roleBadgeOverride?: string }> = ({ roleBadgeOv
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
 
   useEffect(() => {
-    const fetchNotifications = async () => {
-      try {
-        const response = await api.get('/notifications?pageSize=10');
-        setStoreNotifications(response.data.notifications);
-      } catch (error) {
-        console.error('Error fetching initial notifications:', error);
-      }
-    };
     if (user) {
-      fetchNotifications();
+      loadNotifications().catch((error) => console.error('Error fetching initial notifications:', error));
     }
-  }, [user, setStoreNotifications]);
+  }, [user, loadNotifications]);
 
   // Global Cmd+K / Ctrl+K shortcut
   useEffect(() => {
@@ -416,12 +410,7 @@ export const AppShell: React.FC<{ roleBadgeOverride?: string }> = ({ roleBadgeOv
   }
 
   const handleLogout = async () => {
-    try {
-      await api.post('/auth/logout');
-    } catch {
-      // Clear local session even if server logout fails
-    }
-    logout();
+    await signOut();
     navigate('/login');
   };
 

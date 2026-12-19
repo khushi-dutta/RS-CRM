@@ -9,6 +9,7 @@ export interface DealerSettings {
   contactPhone: string;
   gstNumber: string;
   status: string;
+  office?: { lat: number; lng: number } | null;
 }
 
 interface DealerContextType {

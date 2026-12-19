@@ -4,10 +4,18 @@ import { haversineDistance, getAddressCoordinates } from '../utils/geo';
 import { optimizeRoute } from '../services/route.service';
 import { getIO } from '../lib/socket';
 import { uploadBufferToS3, uploadBase64ToS3 } from '../utils/s3';
-import { HttpError, assertNotCustomer, findLeadForUser, findSalesperson, findVisitForUser, parsePageParams, visitScope } from '../utils/access';
+import { indiaDate, indiaDayRange, startOfIndiaDay } from '../utils/india-time';
+import { HttpError, assertNotCancelled, assertNotCustomer, findLeadForUser, findSalesperson, findVisitForUser, parsePageParams, visitScope } from '../utils/access';
 import { followUpEvent, splitAddress } from '../utils/lead';
 
 const ONE_HOUR = 60 * 60 * 1000;
+
+/** Midnight on the 1st of this month in India, whatever time zone the server runs in. */
+const INDIA_OFFSET = 5.5 * ONE_HOUR;
+const startOfMonthInIndia = (now: Date) => {
+  const india = new Date(now.getTime() + INDIA_OFFSET);
+  return new Date(Date.UTC(india.getUTCFullYear(), india.getUTCMonth(), 1) - INDIA_OFFSET);
+};
 
 const parseDate = (value: any, label: string) => {
   const date = new Date(value);
@@ -48,10 +56,9 @@ export const listVisits = async (req: Request, res: Response, next: NextFunction
     if (leadId) where.leadId = leadId;
     
     if (date) {
-      const start = new Date(date as string);
-      start.setHours(0, 0, 0, 0);
-      const end = new Date(date as string);
-      end.setHours(23, 59, 59, 999);
+      // The India day asked for
+      const day = /^\d{4}-\d{2}-\d{2}$/.test(String(date)) ? String(date) : indiaDate(new Date(date as string));
+      const { start, end } = indiaDayRange(day);
       where.scheduledAt = { gte: start, lte: end };
     }
 
@@ -101,6 +108,7 @@ export const scheduleVisit = async (req: Request, res: Response, next: NextFunct
       : null;
     const target = lead || customer;
     if (!target) throw new HttpError(404, 'NOT_FOUND', 'Customer not found');
+    if (customer) await assertNotCancelled(customer.id);
 
     // A customer's site survey goes to their installer. Apart from that a salesperson books their own visits,
     // and others book for the person they name, else for the assigned salesperson.
@@ -241,9 +249,14 @@ export const cancelVisit = async (req: Request, res: Response, next: NextFunctio
 export const getMyRoute = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const user = (req as any).user;
-    
+    // A salesperson sees their own route; an admin sees the open visits they are allowed to see,
+    // or one salesperson's when the screen asks for them
+    const who = user.role === 'SALESPERSON'
+      ? { assignedTo: user.id }
+      : { ...visitScope(user), ...(req.query.assignedTo ? { assignedTo: String(req.query.assignedTo) } : {}) };
+
     const visits = await prisma.visit.findMany({
-      where: { assignedTo: user.id, status: { notIn: ['CANCELLED', 'COMPLETED'] } },
+      where: { ...who, status: { notIn: ['CANCELLED', 'COMPLETED'] } },
       include: {
         lead: { select: { name: true, address: true, phone: true, email: true } },
         customer: { select: { name: true, address: true, phone: true, email: true } },
@@ -541,17 +554,14 @@ export const getSalesDashboardStats = async (req: Request, res: Response, next: 
   try {
     const user = (req as any).user;
     const now = new Date();
-    const startOfToday = new Date(now);
-    startOfToday.setHours(0, 0, 0, 0);
-    const twoWeeksAgo = new Date(now);
-    twoWeeksAgo.setDate(now.getDate() - 13);
-    twoWeeksAgo.setHours(0, 0, 0, 0);
+    const startOfToday = startOfIndiaDay(now);
+    const twoWeeksAgo = new Date(startOfToday.getTime() - 13 * 24 * ONE_HOUR);
 
     const visitWhere: any = user.role === 'SALESPERSON' ? { assignedTo: user.id } : visitScope(user);
     const leadWhere: any = user.role === 'SALESPERSON' ? { assignedSalesperson: user.id } : {};
     if (user.dealerId) leadWhere.dealerId = user.dealerId;
 
-    const [todayVisits, recentVisits, recentLeads, unvisitedLeads] = await Promise.all([
+    const [todayVisits, recentVisits, recentLeads, unvisitedLeads, statusGroups, monthWins, me] = await Promise.all([
       prisma.visit.findMany({
         where: { ...visitWhere, scheduledAt: { gte: startOfToday } },
         orderBy: [{ checkInAt: 'asc' }, { scheduledAt: 'asc' }],
@@ -571,7 +581,22 @@ export const getSalesDashboardStats = async (req: Request, res: Response, next: 
         orderBy: { createdAt: 'asc' },
         take: 25,
       }),
+      prisma.lead.groupBy({ by: ['status'], where: leadWhere, _count: { _all: true } }),
+      // Closing the deal creates the customer, so that is the day the lead was won
+      prisma.lead.findMany({
+        where: { ...leadWhere, status: 'WON', customer: { createdAt: { gte: startOfMonthInIndia(now) } } },
+        select: { customerId: true },
+      }),
+      prisma.user.findUnique({
+        where: { id: user.id },
+        select: { zone: { select: { id: true, name: true, city: true, coordinates: true } } },
+      }),
     ]);
+
+    const leadCounts = Object.fromEntries(statusGroups.map((g) => [g.status, g._count._all]));
+    const cancelledWins = await prisma.systemSetting.count({
+      where: { key: { in: monthWins.map((l) => `CANCELLED_CUSTOMER_${l.customerId}`) } },
+    });
 
     // Real consecutive Haversine distance across today's checked-in / completed stops
     const doneStops = todayVisits.filter((v) => v.status === 'CHECKED_IN' || v.status === 'COMPLETED');
@@ -592,20 +617,16 @@ export const getSalesDashboardStats = async (req: Request, res: Response, next: 
     // Weekly activity comparison (last 7 days vs previous 7 days)
     const weeklyActivity = [];
     for (let offset = 6; offset >= 0; offset--) {
-      const currDate = new Date(now);
-      currDate.setDate(now.getDate() - offset);
-      const currKey = currDate.toISOString().slice(0, 10);
-
-      const prevDate = new Date(currDate);
-      prevDate.setDate(currDate.getDate() - 7);
-      const prevKey = prevDate.toISOString().slice(0, 10);
+      const currDate = new Date(now.getTime() - offset * 24 * ONE_HOUR);
+      const currKey = indiaDate(currDate);
+      const prevKey = indiaDate(new Date(currDate.getTime() - 7 * 24 * ONE_HOUR));
 
       const countFor = (key: string) =>
-        recentVisits.filter((v) => new Date(v.scheduledAt).toISOString().slice(0, 10) === key).length +
-        recentLeads.filter((l) => new Date(l.createdAt).toISOString().slice(0, 10) === key).length;
+        recentVisits.filter((v) => indiaDate(new Date(v.scheduledAt)) === key).length +
+        recentLeads.filter((l) => indiaDate(new Date(l.createdAt)) === key).length;
 
       weeklyActivity.push({
-        day: currDate.toLocaleDateString('en-US', { weekday: 'short' }),
+        day: currDate.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'Asia/Kolkata' }),
         current: countFor(currKey),
         prev: countFor(prevKey),
       });
@@ -642,6 +663,9 @@ export const getSalesDashboardStats = async (req: Request, res: Response, next: 
         distanceTodayKm,
         weeklyActivity,
         closestLead,
+        leadCounts,
+        wonThisMonth: monthWins.length - cancelledWins,
+        zone: me?.zone ?? null,
       },
     });
   } catch (err) { next(err); }

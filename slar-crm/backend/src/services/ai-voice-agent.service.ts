@@ -1,10 +1,10 @@
 import axios from 'axios';
 import { Queue, Worker } from 'bullmq';
-import { prisma, redis } from '../lib/clients';
+import { prisma, queueConnection } from '../lib/clients';
 import { parseSpreadsheetFile } from '../utils/spreadsheet';
 
 // Reuse shared Redis when available; otherwise no-op queue so startup stays safe
-const callQueue = redis ? new Queue('ai-voice-calls', { connection: redis }) : ({ add: async () => null } as any);
+const callQueue = queueConnection ? new Queue('ai-voice-calls', { connection: queueConnection }) : ({ add: async () => null } as any);
 
 interface LeadData {
   name: string;
@@ -409,7 +409,7 @@ At the end of the call, provide a JSON summary with:
  * Initialize call queue worker
  */
 export function initializeCallWorker() {
-  if (!redis) {
+  if (!queueConnection) {
     console.warn('AI voice call worker disabled: Redis not available');
     return null;
   }
@@ -445,7 +445,7 @@ export function initializeCallWorker() {
         }
       });
     }
-  }, { connection: redis as any });
+  }, { connection: queueConnection as any });
 
   worker.on('completed', (job) => {
     console.log(`Call job ${job.id} completed`);

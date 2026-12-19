@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../lib/clients';
-import { HttpError, customerScope, findCustomerForUser, requireCustomerPermission } from '../utils/access';
+import { HttpError, assertNotCancelled, customerScope, findCustomerForUser, requireCustomerPermission } from '../utils/access';
 import { closeDeal, previewDeal } from '../services/deal.service';
 import { generateInvoicePDF, InvoiceLineItem } from '../services/invoice.service';
 import { requireCompanyProfile } from '../services/settings.service';
@@ -95,6 +95,8 @@ export const sendInvoice = async (req: Request, res: Response, next: NextFunctio
       include: { customer: true },
     });
     if (!invoice) return res.status(404).json({ success: false, error: { message: 'Invoice not found' } });
+
+    await assertNotCancelled(invoice.customerId);
 
     // Only a draft becomes SENT: an invoice that is paid, part-paid or overdue keeps that status
     await prisma.invoice.updateMany({ where: { id: invoice.id, status: 'DRAFT' }, data: { status: 'SENT' } });

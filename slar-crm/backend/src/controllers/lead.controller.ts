@@ -3,7 +3,7 @@ import { parseSpreadsheetBuffer } from "../utils/spreadsheet";
 
 import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../lib/clients';
-import { HttpError, assertNotCustomer, findLeadForUser, findSalesperson, leadScope } from '../utils/access';
+import { HttpError, assertNotCustomer, findLeadForUser, findSalesperson, leadScope, parsePageParams } from '../utils/access';
 import { followUpEvent, joinAddress, splitAddress } from '../utils/lead';
 
 const toCoordinate = (value: any, label: string) => {
@@ -34,22 +34,34 @@ const phoneVariantsFor = (raw: any): string[] => {
   return [...new Set([String(raw).trim(), n, digits, `+91${digits}`, `91${digits}`])];
 };
 
+/** The leads this user may see that match the board's filters and search box. The list and the export share it. */
+function leadFilters(user: any, query: Request['query']) {
+  const { status, assignedSalesperson, zoneId, dateFrom, dateTo } = query;
+  const where: any = leadScope(user);
+
+  if (status) where.status = status;
+  if (assignedSalesperson && user.role !== 'SALESPERSON') where.assignedSalesperson = assignedSalesperson;
+  if (zoneId) where.zoneId = zoneId;
+  if (dateFrom || dateTo) {
+    where.createdAt = {};
+    if (dateFrom) where.createdAt.gte = new Date(dateFrom as string);
+    if (dateTo) where.createdAt.lte = new Date(dateTo as string);
+  }
+
+  const search = String(query.search ?? '').trim();
+  if (search) {
+    const text = { contains: search, mode: 'insensitive' };
+    where.OR = [{ name: text }, { leadCode: text }, { phone: { contains: search } }];
+    // Phones are saved without spaces, so "98765 43210" has to match too
+    if (/^[\d\s\-()+]+$/.test(search) && normalizePhone(search)) where.OR.push({ phone: { contains: normalizePhone(search) } });
+  }
+  return where;
+}
+
 export const listLeads = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { status, assignedSalesperson, zoneId, dateFrom, dateTo, page = '1', limit = '20' } = req.query;
-    const skip = (parseInt(page as string) - 1) * parseInt(limit as string);
-
-    const user = (req as any).user;
-    const where: any = leadScope(user);
-
-    if (status) where.status = status;
-    if (assignedSalesperson && user.role !== 'SALESPERSON') where.assignedSalesperson = assignedSalesperson;
-    if (zoneId) where.zoneId = zoneId;
-    if (dateFrom || dateTo) {
-      where.createdAt = {};
-      if (dateFrom) where.createdAt.gte = new Date(dateFrom as string);
-      if (dateTo) where.createdAt.lte = new Date(dateTo as string);
-    }
+    const { page, limit, skip } = parsePageParams(req.query, 20);
+    const where = leadFilters((req as any).user, req.query);
 
     const [leads, total] = await Promise.all([
       prisma.lead.findMany({
@@ -58,15 +70,15 @@ export const listLeads = async (req: Request, res: Response, next: NextFunction)
           salesperson: { select: { name: true } },
           zone: { select: { name: true } },
         },
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip,
-        take: parseInt(limit as string),
+        take: limit,
       }),
       prisma.lead.count({ where }),
     ]);
 
     const data = leads.map((lead) => ({ ...lead, ...splitAddress(lead.address) }));
-    res.json({ success: true, data: { leads: data, total, page: parseInt(page as string), limit: parseInt(limit as string) } });
+    res.json({ success: true, data: { leads: data, total, page, limit } });
   } catch (err) { next(err); }
 };
 
@@ -324,17 +336,7 @@ export const bulkUploadLeads = async (req: Request, res: Response, next: NextFun
 
 export const exportLeads = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { status, zoneId, assignedSalesperson, dateFrom, dateTo } = req.query;
-    const user = (req as any).user;
-    const where: any = leadScope(user);
-    if (status) where.status = status;
-    if (zoneId) where.zoneId = zoneId;
-    if (assignedSalesperson && user.role !== "SALESPERSON") where.assignedSalesperson = assignedSalesperson;
-    if (dateFrom || dateTo) {
-      where.createdAt = {};
-      if (dateFrom) where.createdAt.gte = new Date(dateFrom as string);
-      if (dateTo) where.createdAt.lte = new Date(dateTo as string);
-    }
+    const where = leadFilters((req as any).user, req.query);
     const leads = await prisma.lead.findMany({ where, include: { salesperson: { select: { name: true } }, zone: { select: { name: true } } }, orderBy: { createdAt: "desc" } });
     if (leads.length === 0) return res.status(400).json({ success: false, error: { code: "NO_DATA", message: "No leads found" } });
 

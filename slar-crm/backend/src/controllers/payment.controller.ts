@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../lib/clients';
 import { syncCompletion } from '../services/fulfilment.service';
-import { HttpError, findCustomerForUser, requireCustomerPermission } from '../utils/access';
+import { HttpError, assertNotCancelled, findCustomerForUser, requireCustomerPermission } from '../utils/access';
 
 // ─── List payments for customer ───────────────────────────────────────────────
 
@@ -34,6 +34,7 @@ export const recordPayment = async (req: Request, res: Response, next: NextFunct
     const amountText = `₹${amount.toLocaleString('en-IN')}`;
 
     const payment = await prisma.$transaction(async (tx) => {
+      await assertNotCancelled(customerId, tx);
       // Checking the balance inside the update means two payments sent at once cannot both use the same balance
       const { count } = await tx.invoice.updateMany({
         where: { id: invoiceId, customerId, dueAmount: { gte: amount } },

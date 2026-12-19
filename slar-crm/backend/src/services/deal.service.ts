@@ -10,7 +10,7 @@ import { generateAgreementPDF } from './agreement.service';
 import { uploadBufferToS3 } from '../utils/s3';
 import { JwtPayload } from '@slar-crm/shared';
 import { checklistFromProposal } from './fulfilment.service';
-import { HttpError, assertNotCustomer, findLeadForUser, findProposalForUser } from '../utils/access';
+import { HttpError, assertNotCancelled, assertNotCustomer, findCustomerForUser, findLeadForUser, findProposalForUser, requireCustomerPermission } from '../utils/access';
 import { nextCode, withUniqueRetry } from '../utils/codes';
 import { splitAddress } from '../utils/lead';
 import {
@@ -118,12 +118,23 @@ async function pickDocOfficer(dealerId: string | null) {
   const findLeastBusy = async (scope: string | null) => {
     const officers = await prisma.user.findMany({
       where: { role: 'DOCUMENTATION', isActive: true, dealerId: scope },
-      select: { id: true, _count: { select: { docCustomers: true } } },
+      // Only customers still waiting for their documents count, not every one they ever had
+      select: { id: true, _count: { select: { docCustomers: { where: { status: 'ACTIVE', OR: [{ docChecklist: { is: null } }, { docChecklist: { is: { completedAt: null } } }] } } } } },
       orderBy: { id: 'asc' },
     });
     return officers.sort((x, y) => x._count.docCustomers - y._count.docCustomers)[0]?.id ?? null;
   };
   return (dealerId && (await findLeastBusy(dealerId))) || findLeastBusy(null);
+}
+
+/** Rounds each milestone to whole rupees; the last one takes what is left, so they always add up to the total. */
+export function splitMilestones<T extends { pct: number }>(milestones: T[], total: number) {
+  let left = Math.round(total);
+  return milestones.map((m, i) => {
+    const amount = i === milestones.length - 1 ? left : Math.round((total * m.pct) / 100);
+    left -= amount;
+    return { ...m, amount };
+  });
 }
 
 // ─── Documents ────────────────────────────────────────────────────────────────
@@ -140,6 +151,86 @@ async function storePdf(
     console.error(`[deal] Could not store ${key}: ${err.message}`);
     return null;
   }
+}
+
+/** What the agreement PDF shows, for a new deal and for one made again later. */
+function agreementData(
+  company: Awaited<ReturnType<typeof requireCompanyProfile>>,
+  customer: { name: string; address: string; phone: string; email: string | null; customerCode: string },
+  proposal: any,
+  netPayable: number,
+  financeSettings: Awaited<ReturnType<typeof getFinanceSettings>>,
+  date: Date,
+) {
+  return {
+    agreementNumber: `AGR-${date.getFullYear()}-${customer.customerCode.split('-').pop()}`,
+    date,
+    companyName: company.name,
+    companyAddress: company.address,
+    companyGSTIN: company.gstin,
+    companyRep: 'Authorised Signatory',
+    customerName: customer.name,
+    customerAddress: customer.address,
+    customerPhone: customer.phone,
+    customerEmail: customer.email || '',
+    systemKw: proposal.systemSizeKw,
+    panelBrand: proposal.panelBrand,
+    panelModel: proposal.panelModel,
+    panelWattage: proposal.panelWattage,
+    panelCount: proposal.panelCount,
+    inverterBrand: proposal.inverterBrand,
+    inverterModel: proposal.inverterModel,
+    inverterKw: proposal.inverterCapacity,
+    roofType: proposal.roofType,
+    structureType: proposal.structureType,
+    estimatedInstallDays: financeSettings.installDays,
+    totalCost: proposal.totalCost,
+    subsidyAmount: proposal.subsidyAmount || 0,
+    netCost: netPayable,
+    milestones: splitMilestones(financeSettings.paymentMilestones, netPayable),
+  };
+}
+
+/**
+ * Makes the agreement PDF again from the accepted proposal, for one that was never stored or needs the
+ * current company details. The new file replaces the old one in the customer's documents.
+ */
+export async function remakeAgreement(user: JwtPayload, customerId: string) {
+  requireCustomerPermission(user, 'documents');
+  const customer = await findCustomerForUser(user, customerId);
+  await assertNotCancelled(customer.id);
+  const [proposal, invoice, company, financeSettings] = await Promise.all([
+    prisma.solarProposal.findFirst({ where: { customerId: customer.id, status: 'ACCEPTED' }, orderBy: { acceptedAt: 'desc' } }),
+    prisma.invoice.findFirst({ where: { customerId: customer.id }, orderBy: { createdAt: 'asc' }, select: { totalAmount: true } }),
+    requireCompanyProfile(),
+    getFinanceSettings(),
+  ]);
+  if (!proposal) throw new HttpError(409, 'NO_PROPOSAL', 'This customer has no accepted proposal to make the agreement from');
+  const netPayable = invoice?.totalAmount ?? Math.round(proposal.netCost);
+
+  let pdf: Buffer;
+  try {
+    pdf = await generateAgreementPDF(agreementData(company, customer, proposal, netPayable, financeSettings, customer.createdAt));
+  } catch (err: any) {
+    console.error(`[deal] Agreement for ${customer.customerCode} could not be made: ${err?.message}`);
+    throw new HttpError(500, 'PDF_FAILED', 'The agreement could not be made');
+  }
+  let url: string;
+  try {
+    url = await uploadBufferToS3(pdf, `agreements/AGR-${customer.customerCode}-${Date.now()}.pdf`, 'application/pdf');
+  } catch (err: any) {
+    console.error(`[deal] Agreement for ${customer.customerCode} could not be stored: ${err?.message}`);
+    throw new HttpError(502, 'STORAGE_FAILED', 'The agreement was made but could not be saved to storage. Try again later');
+  }
+
+  return prisma.$transaction(async (tx) => {
+    await tx.document.deleteMany({ where: { customerId: customer.id, type: 'AGREEMENT' } });
+    const document = await tx.document.create({ data: { customerId: customer.id, leadId: customer.leadId, type: 'AGREEMENT', url, uploadedBy: user.id } });
+    await tx.timelineEvent.create({
+      data: { customerId: customer.id, eventType: 'AGREEMENT_REMADE', description: 'Agreement PDF made again', performedBy: user.id },
+    });
+    return document;
+  });
 }
 
 // ─── Close deal ───────────────────────────────────────────────────────────────
@@ -325,36 +416,7 @@ export async function closeDeal(user: JwtPayload, leadId: string, proposalId: st
       netPayable,
     }));
   const agreementPdfUrl = await storePdf('AGREEMENT', `agreements/AGR-${customerCode}.pdf`, customer.id, userId, () =>
-    generateAgreementPDF({
-      agreementNumber: `AGR-${now.getFullYear()}-${customerCode.split('-').pop()}`,
-      date: now,
-      companyName: company.name,
-      companyAddress: company.address,
-      companyGSTIN: company.gstin,
-      companyRep: 'Authorised Signatory',
-      customerName: customer.name,
-      customerAddress: customer.address,
-      customerPhone: customer.phone,
-      customerEmail: customer.email || '',
-      systemKw: proposal.systemSizeKw,
-      panelBrand: proposal.panelBrand,
-      panelModel: proposal.panelModel,
-      panelWattage: proposal.panelWattage,
-      panelCount: proposal.panelCount,
-      inverterBrand: proposal.inverterBrand,
-      inverterModel: proposal.inverterModel,
-      inverterKw: proposal.inverterCapacity,
-      roofType: proposal.roofType,
-      structureType: proposal.structureType,
-      estimatedInstallDays: 15,
-      totalCost: proposal.totalCost,
-      subsidyAmount: proposal.subsidyAmount || 0,
-      netCost: netPayable,
-      milestones: financeSettings.paymentMilestones.map((m) => ({
-        ...m,
-        amount: Math.round((netPayable * m.pct) / 100),
-      })),
-    }));
+    generateAgreementPDF(agreementData(company, customer, proposal, netPayable, financeSettings, now)));
 
   const warnings: string[] = [];
   if (!docOfficerId) warnings.push('No active documentation officer was found. Ask the project head to assign one.');

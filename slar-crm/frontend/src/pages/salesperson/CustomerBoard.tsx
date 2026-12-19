@@ -5,7 +5,7 @@ import { Phone, MapPin, Mail, FileText, Sun, ArrowUpRight } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import type { ColumnsType } from 'antd/es/table';
 import { ScheduleVisitModal } from '../../components/ScheduleVisitModal';
-import { api } from '../../lib/api';
+import { getAllPages } from '../../lib/api';
 import { DataTable } from '../../components/ui/DataTable';
 import { Button } from '../../components/ui/Button';
 import { StatusBadge } from '../../components/ui/Badge';
@@ -18,7 +18,10 @@ const STATUS_LABELS: Record<string, string> = {
   ACTIVE: 'Active',
   INSTALLATION_DONE: 'Installed',
   COMPLETED: 'Completed',
+  CANCELLED: 'Cancelled',
 };
+
+const statusOf = (customer: Customer) => (customer.isCancelled ? 'CANCELLED' : customer.status);
 
 interface Customer {
   id: string;
@@ -29,6 +32,7 @@ interface Customer {
   city?: string;
   address?: string;
   status: string;
+  isCancelled?: boolean;
   createdAt?: string;
 }
 
@@ -47,7 +51,7 @@ export default function CustomerBoard() {
 
   const { data: customers, isLoading, isError } = useQuery({
     queryKey: ['my-customers'],
-    queryFn: async () => (await api.get('/customers')).data.data as Customer[],
+    queryFn: () => getAllPages<Customer>('/customers'),
   });
 
   const filteredCustomers = (customers || []).filter(
@@ -57,7 +61,7 @@ export default function CustomerBoard() {
       (c.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
         c.phone.includes(searchTerm) ||
         c.customerCode.toLowerCase().includes(searchTerm.toLowerCase())) &&
-      (status === 'ALL' || c.status === status)
+      (status === 'ALL' || statusOf(c) === status)
   );
 
   const columns: ColumnsType<Customer> = [
@@ -118,9 +122,11 @@ export default function CustomerBoard() {
     },
     {
       title: 'Status',
-      dataIndex: 'status',
       key: 'status',
-      render: (s: string) => <StatusBadge status={s} label={STATUS_LABELS[s] || s} />,
+      render: (_, record: Customer) => {
+        const s = statusOf(record);
+        return <StatusBadge status={s} label={STATUS_LABELS[s] || s} />;
+      },
     },
     {
       title: 'Actions',
@@ -130,7 +136,9 @@ export default function CustomerBoard() {
         <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
           <Button variant="ghost" size="icon" tooltip="Customer Record" icon={<FileText size={14} strokeWidth={1.5} />} onClick={() => navigate('/customer/' + record.id)} />
           <Button variant="ghost" size="icon" tooltip="Solar Studio" icon={<Sun size={14} strokeWidth={1.5} />} onClick={() => navigate('/studio')} />
-          <Button variant="ghost" size="icon" tooltip="Schedule Visit" icon={<MapPin size={14} strokeWidth={1.5} />} onClick={() => setVisitCustomer(record)} />
+          {!record.isCancelled && (
+            <Button variant="ghost" size="icon" tooltip="Schedule Visit" icon={<MapPin size={14} strokeWidth={1.5} />} onClick={() => setVisitCustomer(record)} />
+          )}
         </div>
       ),
     },
@@ -167,6 +175,7 @@ export default function CustomerBoard() {
             { key: 'ACTIVE', label: 'Active' },
             { key: 'INSTALLATION_DONE', label: 'Installed' },
             { key: 'COMPLETED', label: 'Completed' },
+            { key: 'CANCELLED', label: 'Cancelled' },
           ],
           filters: <RangePicker onChange={setDateRange} />,
         }}
@@ -180,7 +189,7 @@ export default function CustomerBoard() {
           drawerCustomer ? (
             <>
               <span className="font-mono tabular-nums">{drawerCustomer.customerCode}</span>
-              <StatusBadge status={drawerCustomer.status} label={STATUS_LABELS[drawerCustomer.status] || drawerCustomer.status} />
+              <StatusBadge status={statusOf(drawerCustomer)} label={STATUS_LABELS[statusOf(drawerCustomer)] || statusOf(drawerCustomer)} />
             </>
           ) : null
         }
@@ -208,9 +217,11 @@ export default function CustomerBoard() {
               <Button variant="secondary" icon={<Sun size={14} />} onClick={() => navigate('/studio')}>
                 Open Solar Studio
               </Button>
-              <Button variant="secondary" icon={<MapPin size={14} />} onClick={() => setVisitCustomer(drawerCustomer)}>
-                Schedule Visit
-              </Button>
+              {!drawerCustomer.isCancelled && (
+                <Button variant="secondary" icon={<MapPin size={14} />} onClick={() => setVisitCustomer(drawerCustomer)}>
+                  Schedule Visit
+                </Button>
+              )}
             </div>
           </div>
         )}

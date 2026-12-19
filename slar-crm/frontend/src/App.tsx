@@ -403,6 +403,7 @@ export default function App() {
             <Route path="payments" element={<PaymentHistory />} />
             <Route path="petrol-claims" element={<PetrolClaims />} />
             <Route path="payroll" element={<Payroll />} />
+            <Route path="attendance" element={<AdminAttendance />} />
             <Route path="tasks" element={<TasksPage />} />
           </Route>
 

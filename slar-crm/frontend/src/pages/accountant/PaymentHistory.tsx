@@ -3,7 +3,7 @@ import { DatePicker, Select, message } from 'antd';
 import { Download } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import dayjs from 'dayjs';
-import { api } from '../../lib/api';
+import { api, getAllPages } from '../../lib/api';
 import CustomerLink from '../../components/CustomerLink';
 import { DataTable } from '../../components/ui/DataTable';
 import { Button } from '../../components/ui/Button';
@@ -21,7 +21,7 @@ const PaymentHistory: React.FC = () => {
 
   const { data: payments = [], isLoading } = useQuery<any[]>({
     queryKey: ['finance-payments'],
-    queryFn: async () => (await api.get('/payments/report')).data.data || [],
+    queryFn: () => getAllPages('/payments/report'),
     refetchInterval: 30000,
   });
 

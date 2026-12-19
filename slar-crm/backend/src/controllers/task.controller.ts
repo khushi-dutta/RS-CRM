@@ -380,7 +380,7 @@ export const getTaskStats = async (req: AuthenticatedRequest, res: Response) => 
       prisma.task.count({
         where: {
           ...where,
-          status: { not: TaskStatus.COMPLETED },
+          status: { notIn: [TaskStatus.COMPLETED, TaskStatus.CANCELLED] },
           dueDate: { lt: new Date() }
         }
       })

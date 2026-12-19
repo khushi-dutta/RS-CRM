@@ -3,6 +3,9 @@ import { prisma } from '../lib/clients';
 import { Prisma, ProposalStatus } from '@prisma/client';
 import { HttpError, assertNotCustomer, findLeadForUser, findProposalForUser, leadScope } from '../utils/access';
 import { ensurePublicLink } from '../services/proposal-link.service';
+import { generateProposalPDF } from '../services/proposal-pdf.service';
+import { getCompanyProfile } from '../services/settings.service';
+import { splitAddress } from '../utils/lead';
 
 const num = (...values: any[]) => {
   const value = values.find((v) => v !== undefined);
@@ -127,6 +130,27 @@ export const getProposal = async (req: Request, res: Response, next: NextFunctio
     });
     if (!proposal) return res.status(404).json({ success: false, error: { message: 'Proposal not found' } });
     res.json({ success: true, data: proposal });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const downloadProposalPDF = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const proposal = await prisma.solarProposal.findFirst({
+      where: { id: req.params.id, lead: leadScope((req as any).user) },
+      include: { lead: { select: { leadCode: true, name: true, phone: true, address: true, city: true } } },
+    });
+    if (!proposal) throw new HttpError(404, 'NOT_FOUND', 'Proposal not found');
+
+    const { address } = splitAddress(proposal.lead.address);
+    const place = [address, proposal.lead.city].filter(Boolean).join(', ');
+    const buffer = await generateProposalPDF(proposal, await getCompanyProfile(), place);
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `attachment; filename="Proposal-${proposal.lead.leadCode}-v${proposal.versionNumber}.pdf"`,
+      'Content-Length': buffer.length,
+    }).send(buffer);
   } catch (err) {
     next(err);
   }

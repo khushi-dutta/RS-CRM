@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { Input, Select } from 'antd';
 import { Search, Bell, CheckCheck } from 'lucide-react';
-import { useNotificationStore, AppNotification } from '../../store/notificationStore';
+import type { AppNotification } from '../../store/notificationStore';
+import { useLoadNotifications, useNotifications } from '../../hooks/useNotifications';
 import { formatDistanceToNow, format } from 'date-fns';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
@@ -12,11 +13,12 @@ import { usePageHeader } from '../../components/ui/PageHeaderContext';
 const { Option } = Select;
 
 const NotificationsPage: React.FC = () => {
-  const { notifications, markAsRead, markAllAsRead } = useNotificationStore();
+  const { notifications, unreadCount, markAsRead, markAllAsRead } = useNotifications();
+  useLoadNotifications(100);
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('ALL');
 
-  const allRead = notifications.every((n) => n.isRead);
+  const allRead = unreadCount === 0;
 
   usePageHeader(
     {

@@ -1,5 +1,20 @@
 import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../lib/clients';
+import { HttpError } from '../utils/access';
+
+/** A zone's area is a list of at least three [lat, lng] corners. */
+const assertCorners = (coordinates: any) => {
+  const valid = Array.isArray(coordinates) && coordinates.length >= 3 && coordinates.every((c) =>
+    Array.isArray(c) && c.length === 2 && c.every((n) => typeof n === 'number' && Number.isFinite(n)) &&
+    Math.abs(c[0]) <= 90 && Math.abs(c[1]) <= 180);
+  if (!valid) throw new HttpError(400, 'INVALID_GEOJSON', 'The zone area needs at least three valid [lat, lng] corners');
+};
+
+const requiredName = (value: any, label: string) => {
+  const text = String(value ?? '').trim();
+  if (!text) throw new HttpError(400, 'VALIDATION_ERROR', `${label} is required`);
+  return text;
+};
 
 export const listZones = async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -24,12 +39,10 @@ export const listZones = async (req: Request, res: Response, next: NextFunction)
 
 export const createZone = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { name, coordinates, city, parentZoneId } = req.body;
-    
-    // basic validation
-    if (!coordinates || !Array.isArray(coordinates)) {
-      return res.status(400).json({ success: false, error: { code: 'INVALID_GEOJSON', message: 'coordinates must be a valid GeoJSON-like polygon array' } });
-    }
+    const { coordinates, parentZoneId } = req.body;
+    const name = requiredName(req.body.name, 'Zone name');
+    const city = requiredName(req.body.city, 'City');
+    assertCorners(coordinates);
 
     const zone = await prisma.zone.create({
       data: { name, coordinates, city, parentZoneId }
@@ -41,13 +54,14 @@ export const createZone = async (req: Request, res: Response, next: NextFunction
 export const updateZone = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { name, coordinates, city, parentZoneId } = req.body;
-    
+    if (coordinates !== undefined) assertCorners(coordinates);
+
     const zone = await prisma.zone.update({
       where: { id: req.params.id },
       data: {
-        ...(name && { name }),
-        ...(coordinates && { coordinates }),
-        ...(city && { city }),
+        ...(name !== undefined && { name: requiredName(name, 'Zone name') }),
+        ...(coordinates !== undefined && { coordinates }),
+        ...(city !== undefined && { city: requiredName(city, 'City') }),
         ...(parentZoneId !== undefined && { parentZoneId })
       }
     });

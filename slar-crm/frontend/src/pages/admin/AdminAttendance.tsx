@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Table, DatePicker, Select, Modal, Form, Input, List, Popconfirm, message } from 'antd';
 import dayjs from 'dayjs';
 import backendApi from '../../lib/axios';
@@ -7,6 +7,22 @@ import { CheckCircle2, XCircle, Calendar, Trash2, Plus } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
+import { useAuthStore } from '../../store/authStore';
+import { errorText } from '../../lib/documents';
+
+const DAY_STATUSES = [
+  { value: 'PRESENT', label: 'Present' },
+  { value: 'HALF_DAY', label: 'Half Day' },
+  { value: 'PAID_LEAVE', label: 'Paid Leave' },
+  { value: 'LEAVE', label: 'Leave' },
+  { value: 'ABSENT', label: 'Absent' },
+];
+/** Short marks for the matrix */
+const MARK: Record<string, { text: string; color: string; title: string }> = {
+  HALF_DAY: { text: '½', color: '#B45309', title: 'Half day' },
+  PAID_LEAVE: { text: 'PL', color: '#1D4ED8', title: 'Paid leave' },
+  LEAVE: { text: 'L', color: '#6D28D9', title: 'Leave' },
+};
 
 const { Option } = Select;
 
@@ -15,12 +31,37 @@ const AdminAttendance: React.FC = () => {
   const [roleFilter, setRoleFilter] = useState<string>('ALL');
   const [isHolidayModalVisible, setIsHolidayModalVisible] = useState(false);
   const [form] = Form.useForm();
+  const [dayForm] = Form.useForm();
+  const queryClient = useQueryClient();
+  const role = useAuthStore((s) => s.user?.role);
+  const dealerId = useAuthStore((s) => s.user?.dealerId);
+  // Admins and accountants record leave and half days; holidays belong to the main company
+  const canRecord = role === 'ADMIN' || role === 'ACCOUNTANT' || role === 'DEALER_ADMIN';
+  const canManageHolidays = (role === 'ADMIN' || role === 'ACCOUNTANT') && !dealerId;
+  const [editing, setEditing] = useState<{ user: any; date: string; record?: any } | null>(null);
+  const [savingDay, setSavingDay] = useState(false);
+
+  const saveDay = async () => {
+    if (!editing) return;
+    const values = await dayForm.validateFields();
+    setSavingDay(true);
+    try {
+      await backendApi.post('/attendance/record', { userId: editing.user.id, date: editing.date, ...values });
+      message.success(`${editing.user.name}: ${dayjs(editing.date).format('DD MMM')} saved`);
+      setEditing(null);
+      queryClient.invalidateQueries({ queryKey: ['attendance-matrix'] });
+    } catch (err) {
+      message.error(errorText(err, 'The day was not saved'));
+    } finally {
+      setSavingDay(false);
+    }
+  };
 
   usePageHeader(
     {
-      breadcrumbs: ['Admin', 'Attendance Logs'],
+      breadcrumbs: [role === 'ACCOUNTANT' ? 'Finance' : 'Admin', 'Attendance & Leave'],
       title: 'Attendance Tracker',
-      primaryAction: (
+      primaryAction: canManageHolidays ? (
         <Button
           variant="primary"
           size="compact"
@@ -29,9 +70,9 @@ const AdminAttendance: React.FC = () => {
         >
           Manage Holidays
         </Button>
-      ),
+      ) : undefined,
     },
-    []
+    [canManageHolidays, role]
   );
 
   const month = selectedMonth.month() + 1;
@@ -115,12 +156,27 @@ const AdminAttendance: React.FC = () => {
       width: 52,
       align: 'center' as const,
       className: isWeekend || isHoliday ? 'bg-[#F9FAFB] dark:bg-white/5' : '',
+      onCell: (row: any) =>
+        canRecord
+          ? {
+              onClick: () => {
+                setEditing({ user: row.user, date: dateStr, record: row.records?.[i] });
+                dayForm.setFieldsValue({ status: row.records?.[i]?.status ?? 'PAID_LEAVE', notes: row.records?.[i]?.notes ?? '' });
+              },
+              className: 'cursor-pointer hover:bg-[#F2F7FD]',
+              title: 'Click to record leave, a half day or a correction',
+            }
+          : {},
       render: (record: any) => {
         if (!record) {
           if (isHoliday) {
             return <span className="text-[11px] text-[#B45309] font-semibold">H</span>;
           }
           return <span className="text-[#86868B]/50">—</span>;
+        }
+        const mark = MARK[record.status];
+        if (mark) {
+          return <span className="text-[11px] font-semibold" style={{ color: mark.color }} title={mark.title}>{mark.text}</span>;
         }
         if (record.status === 'PRESENT') {
           return (
@@ -195,8 +251,50 @@ const AdminAttendance: React.FC = () => {
             <span className="font-semibold text-[#B45309]">H</span>
             <span>Public Holiday</span>
           </div>
+          <div className="flex items-center gap-1.5">
+            <span className="font-semibold text-[#B45309]">½</span>
+            <span>Half Day</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="font-semibold text-[#1D4ED8]">PL</span>
+            <span>Paid Leave</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="font-semibold text-[#6D28D9]">L</span>
+            <span>Leave</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <XCircle size={14} strokeWidth={1.75} className="text-[#B91C1C]" />
+            <span>Absent</span>
+          </div>
+          {canRecord && <span className="text-[#86868B]">Click a day to record leave or a half day.</span>}
         </div>
       </Card>
+
+      <Modal
+        title={editing ? `${editing.user.name}: ${dayjs(editing.date).format('ddd, DD MMM YYYY')}` : ''}
+        open={!!editing}
+        onCancel={() => setEditing(null)}
+        onOk={saveDay}
+        okText="Save"
+        confirmLoading={savingDay}
+        width={400}
+        destroyOnClose
+      >
+        <Form form={dayForm} layout="vertical" requiredMark={false}>
+          <Form.Item name="status" label="Day" rules={[{ required: true }]}>
+            <Select options={DAY_STATUSES} />
+          </Form.Item>
+          <Form.Item name="notes" label="Note (optional)">
+            <Input.TextArea rows={2} maxLength={500} placeholder="e.g. Sick leave, doctor's note received" />
+          </Form.Item>
+        </Form>
+        {editing?.record?.locationType && editing.record.locationType !== 'MANUAL' && (
+          <p className="text-[12px] text-[#6E6E73] m-0">
+            Checked in by GPS at {editing.record.locationType === 'OFFICE' ? 'the office' : 'a site'}. Saving replaces it.
+          </p>
+        )}
+      </Modal>
 
       <Modal
         title="Manage Holidays"

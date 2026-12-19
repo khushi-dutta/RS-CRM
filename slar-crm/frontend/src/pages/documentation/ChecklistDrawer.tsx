@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Input, Progress, Select, Spin, Switch, message } from 'antd';
-import { CheckCircle2, Download, FileText, Upload as UploadIcon } from 'lucide-react';
+import { Alert, Input, Popconfirm, Progress, Select, Spin, Switch, message } from 'antd';
+import { CheckCircle2, Download, FileText, RefreshCw, Trash2, Upload as UploadIcon } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { ACCEPTED_FILES, errorText, fileProblem, openDocument, saveFile, uploadCustomerFiles } from '../../lib/documents';
@@ -95,9 +95,37 @@ const ChecklistDrawer: React.FC<ChecklistDrawerProps> = ({ customer, onClose }) 
   };
 
   const downloadAll = useMutation({
-    mutationFn: async () => (await api.get(`/documents/customer/${id}/download-all`, { responseType: 'blob' })).data,
-    onSuccess: (zip) => saveFile(zip, `${customer?.customerCode}-documents.zip`),
-    onError: () => message.error('The documents could not be downloaded'),
+    mutationFn: async () => {
+      const res = await api.get(`/documents/customer/${id}/download-all`, { responseType: 'blob' });
+      return { zip: res.data as Blob, missing: Number(res.headers['x-missing-files'] || 0) };
+    },
+    onSuccess: ({ zip, missing }) => {
+      saveFile(zip, `${customer?.customerCode}-documents.zip`);
+      // The ZIP lists the missing ones in MISSING_FILES.txt
+      if (missing) message.warning(`${missing} file${missing === 1 ? ' is' : 's are'} missing from the ZIP. See MISSING_FILES.txt inside it.`, 8);
+    },
+    onError: (err: any) =>
+      message.error(err?.response?.status === 502
+        ? 'None of the files could be fetched from storage. Try again later.'
+        : 'The documents could not be downloaded'),
+  });
+
+  const removeDocument = useMutation({
+    mutationFn: (documentId: string) => api.delete(`/documents/${documentId}`),
+    onSuccess: () => {
+      message.success('Document deleted');
+      queryClient.invalidateQueries({ queryKey: ['customer', id] });
+    },
+    onError: (err) => message.error(errorText(err, 'The document was not deleted')),
+  });
+
+  const remakeAgreement = useMutation({
+    mutationFn: () => api.post(`/documents/customer/${id}/agreement`),
+    onSuccess: () => {
+      message.success('The agreement was made again');
+      queryClient.invalidateQueries({ queryKey: ['customer', id] });
+    },
+    onError: (err) => message.error(errorText(err, 'The agreement could not be made')),
   });
 
   const active = form ? APPLICATIONS.filter((a) => !a.toggle || form[a.toggle]) : [];
@@ -183,6 +211,38 @@ const ChecklistDrawer: React.FC<ChecklistDrawerProps> = ({ customer, onClose }) 
             <span>Upload application proof or another document</span>
             <input type="file" multiple className="sr-only" accept={ACCEPTED_FILES} onChange={pickFiles('OTHER')} disabled={upload.isPending} />
           </label>
+
+          {uploaded.length > 0 && (
+            <div className="mt-4 border-t border-[rgba(0,0,0,0.07)] dark:border-white/10 pt-3">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-[12px] font-semibold uppercase tracking-[0.04em] text-[#6E6E73]">All Files</span>
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  icon={<RefreshCw size={13} strokeWidth={1.5} />}
+                  loading={remakeAgreement.isPending}
+                  onClick={() => remakeAgreement.mutate()}
+                >
+                  Make Agreement Again
+                </Button>
+              </div>
+              <ul className="space-y-1 m-0 p-0 list-none">
+                {uploaded.map((doc: any) => (
+                  <li key={doc.id} className="flex items-center justify-between gap-2 text-[12.5px]">
+                    <button type="button" className="text-left text-[#0071E3] hover:underline truncate" onClick={() => openDocument(doc.id)}>
+                      {String(doc.type).replace(/_/g, ' ').toLowerCase()}
+                      <span className="text-[#86868B] ml-2 tabular-nums">{String(doc.createdAt || '').slice(0, 10)}</span>
+                    </button>
+                    {doc.type !== 'INVOICE' && (
+                      <Popconfirm title="Delete this document?" okText="Delete" onConfirm={() => removeDocument.mutate(doc.id)}>
+                        <Button variant="ghost" size="icon" aria-label="Delete document" icon={<Trash2 size={13} className="text-[#B91C1C]" />} />
+                      </Popconfirm>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </Card>
 
         {checklist.isError && (

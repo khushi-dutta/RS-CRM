@@ -3,6 +3,8 @@ import { TravelLogStatus } from '@prisma/client';
 import { UserRole } from '@slar-crm/shared';
 import { prisma } from '../lib/clients';
 import { AuthenticatedRequest } from '../middlewares/auth';
+import { getOfficeLocation } from '../services/settings.service';
+import { indiaDate, indiaDayRange } from '../utils/india-time';
 
 const VALID_TRAVEL_STATUSES = new Set<string>(Object.values(TravelLogStatus));
 
@@ -33,9 +35,12 @@ export const submitTravelLog = async (req: AuthenticatedRequest, res: Response, 
       return res.status(400).json({ success: false, message: 'A valid date is required.' });
     }
 
-    const dayKey = parsedDate.toISOString().slice(0, 10);
+    // The day the person names; a full time stamp counts by India time, so a 1 am trip is not filed under yesterday
+    const dayKey = /^\d{4}-\d{2}-\d{2}$/.test(String(date)) ? String(date) : indiaDate(parsedDate);
+    // The claim's date column holds the day only, stored at midnight UTC
     const startOfDay = new Date(`${dayKey}T00:00:00.000Z`);
     const endOfDay = new Date(`${dayKey}T23:59:59.999Z`);
+    const visitDay = indiaDayRange(dayKey);
 
     // Allow only one non-rejected claim per employee per day
     const existingClaim = await prisma.travelLog.findFirst({
@@ -55,18 +60,15 @@ export const submitTravelLog = async (req: AuthenticatedRequest, res: Response, 
 
     // Load petrol rate, office location, and employee's real visits for that day
     let petrolRate = 5;
-    let officeLat = 28.7041;
-    let officeLng = 77.1025;
-    const [rateSetting, latSetting, lngSetting, visits] = await Promise.all([
+    const [rateSetting, office, visits] = await Promise.all([
       prisma.systemSetting.findUnique({ where: { key: 'PETROL_RATE_PER_KM' } }),
-      prisma.systemSetting.findUnique({ where: { key: 'OFFICE_LAT' } }),
-      prisma.systemSetting.findUnique({ where: { key: 'OFFICE_LNG' } }),
+      getOfficeLocation(req.user?.dealerId ?? null),
       prisma.visit.findMany({
         where: {
           assignedTo: userId,
           OR: [
-            { scheduledAt: { gte: startOfDay, lte: endOfDay } },
-            { checkInAt: { gte: startOfDay, lte: endOfDay } },
+            { scheduledAt: { gte: visitDay.start, lte: visitDay.end } },
+            { checkInAt: { gte: visitDay.start, lte: visitDay.end } },
           ],
         },
         select: {
@@ -84,12 +86,6 @@ export const submitTravelLog = async (req: AuthenticatedRequest, res: Response, 
 
     if (rateSetting && !isNaN(parseFloat(rateSetting.value))) {
       petrolRate = parseFloat(rateSetting.value);
-    }
-    if (latSetting && !isNaN(parseFloat(latSetting.value))) {
-      officeLat = parseFloat(latSetting.value);
-    }
-    if (lngSetting && !isNaN(parseFloat(lngSetting.value))) {
-      officeLng = parseFloat(lngSetting.value);
     }
 
     const VISIT_MATCH_RADIUS_KM = 0.3; // 300m tolerance
@@ -126,7 +122,7 @@ export const submitTravelLog = async (req: AuthenticatedRequest, res: Response, 
         }
       }
 
-      const officeDistKm = haversineDistance(current.lat, current.lng, officeLat, officeLng);
+      const officeDistKm = office ? haversineDistance(current.lat, current.lng, office.lat, office.lng) : Infinity;
       let verificationStatus: 'VERIFIED' | 'SCHEDULED_ONLY' | 'OFFICE' | 'UNVERIFIED' = 'UNVERIFIED';
       if (matchedVisit) {
         verificationStatus =
@@ -213,8 +209,9 @@ export const getTravelLogs = async (req: AuthenticatedRequest, res: Response, ne
       if (Number.isNaN(m) || Number.isNaN(y) || m < 1 || m > 12) {
         return res.status(400).json({ success: false, message: 'Invalid month or year.' });
       }
-      const startDate = new Date(y, m - 1, 1);
-      const endDate = new Date(y, m, 0, 23, 59, 59);
+      // Claim dates are stored as midnight UTC of the day
+      const startDate = new Date(Date.UTC(y, m - 1, 1));
+      const endDate = new Date(Date.UTC(y, m, 0, 23, 59, 59, 999));
       where.date = {
         gte: startDate,
         lte: endDate,
@@ -392,11 +389,23 @@ export const updateSegmentStatus = async (req: AuthenticatedRequest, res: Respon
       newStatus = 'PENDING';
     }
 
+    // Rejected stretches are not paid: the claim is the distance still accepted, at the rate it was filed with
+    const rate = log.totalDistanceKm > 0 ? log.petrolAmount / log.totalDistanceKm : 0;
+    const originalAmount = (log.routeDetails as any[])?.[0]?.claimedAmount ?? log.petrolAmount;
+    const acceptedKm = routeDetails
+      .slice(1)
+      .filter((s: any) => s.status !== 'REJECTED')
+      .reduce((sum: number, s: any) => sum + (Number(s.distanceFromPrev) || 0), 0);
+    const ratePerKm = (routeDetails[0] as any).ratePerKm ?? rate;
+    routeDetails[0] = { ...routeDetails[0], ratePerKm, claimedAmount: originalAmount };
+    const petrolAmount = Math.round(acceptedKm * ratePerKm * 100) / 100;
+
     const updatedLog = await prisma.travelLog.update({
       where: { id },
       data: { 
         routeDetails,
-        status: newStatus 
+        status: newStatus,
+        petrolAmount,
       }
     });
 

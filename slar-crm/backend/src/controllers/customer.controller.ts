@@ -1,17 +1,18 @@
 import { NextFunction, Response } from 'express';
 import { prisma } from '../lib/clients';
+import { sendServerError } from '../utils/server-error';
 import { AuthenticatedRequest } from '../middlewares/auth';
 import { UserRole } from '@slar-crm/shared';
 import { stageOf, cancelCustomer as runCancelCustomer } from '../services/fulfilment.service';
-import { HttpError, customerPermissions, customerScope, documentScope, parsePageParams } from '../utils/access';
+import { HttpError, cancelledCustomerIds, customerPermissions, customerScope, documentScope, parsePageParams } from '../utils/access';
 import { canViewAadhaar, maskAadhaar } from '../utils/aadhaar';
 
 export const listCustomers = async (req: AuthenticatedRequest, res: Response) => {
   try {
     const showMaskedAadhaar = canViewAadhaar(req.user!.role);
-    const { page, limit, skip } = parsePageParams(req.query, 100);
+    const { page, limit, skip } = parsePageParams(req.query, 100, 1000);
     const where = customerScope(req.user!);
-    const [customers, total] = await Promise.all([
+    const [customers, total, cancelled] = await Promise.all([
       prisma.customer.findMany({
         where,
         include: {
@@ -22,21 +23,25 @@ export const listCustomers = async (req: AuthenticatedRequest, res: Response) =>
           zone: { select: { name: true } },
           docChecklist: true,
         },
-        orderBy: { createdAt: 'desc' },
+        // The id settles equal dates, so that no row is skipped or repeated between two pages
+        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
         skip,
         take: limit,
       }),
       prisma.customer.count({ where }),
+      cancelledCustomerIds(),
     ]);
+    const cancelledIds = new Set(cancelled);
 
     const sanitized = customers.map(({ aadhaarNumber, ...c }) => ({
       ...c,
+      isCancelled: cancelledIds.has(c.id),
       ...(showMaskedAadhaar && aadhaarNumber ? { aadhaarMasked: maskAadhaar(aadhaarNumber) } : {}),
     }));
 
     res.json({ success: true, data: sanitized, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } });
   } catch (error: any) {
-    res.status(500).json({ success: false, error: error.message });
+    sendServerError(res, error);
   }
 };
 
@@ -193,7 +198,7 @@ export const assignDocumentation = async (req: AuthenticatedRequest, res: Respon
 
     res.json({ success: true, data: updatedCustomer });
   } catch (error: any) {
-    res.status(500).json({ success: false, error: error.message });
+    sendServerError(res, error);
   }
 };
 

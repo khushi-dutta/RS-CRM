@@ -52,6 +52,13 @@ export const deleteTemplate = async (req: AuthenticatedRequest, res: Response, n
     if (req.user?.dealerId) where.dealerId = req.user.dealerId;
     const existing = await prisma.campaignTemplate.findFirst({ where });
     if (!existing) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Template not found' } });
+    const inUse = await prisma.campaign.count({ where: { templateId: existing.id } });
+    if (inUse) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'TEMPLATE_IN_USE', message: `This template is used by ${inUse} campaign${inUse === 1 ? '' : 's'}. Delete or change those campaigns first.` },
+      });
+    }
     await prisma.campaignTemplate.delete({ where: { id: req.params.id } });
     res.json({ success: true });
   } catch (err) { next(err); }

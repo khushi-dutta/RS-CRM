@@ -4,15 +4,24 @@ import { useQuery } from '@tanstack/react-query';
 import backendApi from '../../lib/axios';
 import { useNavigate } from 'react-router-dom';
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, Tooltip as RechartsTooltip, ResponsiveContainer, Cell } from 'recharts';
-import { useState, useMemo } from 'react';
+import { useState } from 'react';
+import dayjs from 'dayjs';
 import { ScheduleVisitModal } from '../../components/ScheduleVisitModal';
-import { MapContainer, TileLayer, Circle } from 'react-leaflet';
+import { MapContainer, TileLayer, Polygon } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import { Card, KpiCard, KpiStrip } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { StatusBadge } from '../../components/ui/Badge';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
+
+/** A zone's corners as [lat, lng], or null when the zone was saved without an area. */
+const zoneCorners = (coordinates: unknown): [number, number][] | null =>
+  Array.isArray(coordinates) &&
+  coordinates.length >= 3 &&
+  coordinates.every((c) => Array.isArray(c) && Number.isFinite(c[0]) && Number.isFinite(c[1]))
+    ? (coordinates as [number, number][])
+    : null;
 
 export default function SalesDashboard() {
   const navigate = useNavigate();
@@ -41,27 +50,33 @@ export default function SalesDashboard() {
 
   const { data: leadsData, isLoading: leadsLoading } = useQuery({
     queryKey: ['my-leads-summary'],
-    queryFn: async () => (await backendApi.get('/leads', { params: { limit: 100 } })).data.data.leads,
+    queryFn: async () => (await backendApi.get('/leads', { params: { limit: 6 } })).data.data.leads,
     refetchInterval: 30000,
   });
 
-  const { data: salesStats } = useQuery({
+  const { data: salesStats, isLoading: statsLoading } = useQuery({
     queryKey: ['sales-dashboard-stats'],
     queryFn: async () => (await backendApi.get('/visits/dashboard-stats')).data.data,
     refetchInterval: 30000,
   });
 
-  const visits = routeData || [];
+  // The route holds every open visit, whatever its date
+  const visits = (routeData || []).filter((v: any) => dayjs(v.scheduledAt).isSame(dayjs(), 'day'));
   const leads = leadsData || [];
 
+  // Counted on the server over every lead, not only the ones loaded here
+  const leadCounts = salesStats?.leadCounts ?? {};
   const pipelineData = [
-    { name: 'New', count: leads.filter((l: any) => l.status === 'NEW').length, color: '#86868B' },
-    { name: 'Follow-up', count: leads.filter((l: any) => l.status === 'FOLLOW_UP').length, color: '#0071E3' },
-    { name: 'Scheduled', count: leads.filter((l: any) => l.status === 'VISIT_SCHEDULED').length, color: '#F59E0B' },
-    { name: 'Proposal', count: leads.filter((l: any) => l.status === 'PROPOSAL_SENT').length, color: '#6366F1' },
-    { name: 'Negotiation', count: leads.filter((l: any) => l.status === 'NEGOTIATION').length, color: '#EC4899' },
-    { name: 'Won', count: leads.filter((l: any) => l.status === 'WON').length, color: '#22C55E' },
+    { name: 'New', count: leadCounts.NEW ?? 0, color: '#86868B' },
+    { name: 'Follow-up', count: leadCounts.FOLLOW_UP ?? 0, color: '#0071E3' },
+    { name: 'Scheduled', count: leadCounts.VISIT_SCHEDULED ?? 0, color: '#F59E0B' },
+    { name: 'Proposal', count: leadCounts.PROPOSAL_SENT ?? 0, color: '#6366F1' },
+    { name: 'Negotiation', count: leadCounts.NEGOTIATION ?? 0, color: '#EC4899' },
+    { name: 'Won', count: leadCounts.WON ?? 0, color: '#22C55E' },
   ];
+
+  const zone = salesStats?.zone;
+  const corners = zoneCorners(zone?.coordinates);
 
   const sparklineData = salesStats?.weeklyActivity || [];
   const distanceTraveled = Number(salesStats?.distanceTodayKm ?? 0).toFixed(1);
@@ -87,16 +102,16 @@ export default function SalesDashboard() {
       </div>
 
       <KpiStrip cols={4}>
-        <KpiCard label="Distance Today" value={`${distanceTraveled} km`} loading={leadsLoading} hint="Logged check-in route" icon={<Map size={16} strokeWidth={1.5} />} />
+        <KpiCard label="Distance Today" value={salesStats ? `${distanceTraveled} km` : '—'} loading={statsLoading} hint="Logged check-in route" icon={<Map size={16} strokeWidth={1.5} />} />
         <KpiCard
           label="Closest Unvisited Lead"
-          value={closestLead?.name || 'None'}
-          loading={leadsLoading}
-          hint={closestLead ? closestLead.hint : 'Queue clear'}
+          value={salesStats ? closestLead?.name || 'None' : '—'}
+          loading={statsLoading}
+          hint={salesStats ? closestLead?.hint ?? 'Queue clear' : undefined}
           icon={<MapPin size={16} strokeWidth={1.5} />}
         />
         <KpiCard label="Today's Visits" value={visits.length} loading={routeLoading} trend="Scheduled stops" trendVariant="info" icon={<Calendar size={16} strokeWidth={1.5} />} onClick={() => navigate('/salesperson/route')} />
-        <KpiCard label="Won This Month" value={pipelineData[5].count} loading={leadsLoading} trend="Closed deals" trendVariant="success" icon={<Trophy size={16} strokeWidth={1.5} />} />
+        <KpiCard label="Won This Month" value={salesStats?.wonThisMonth ?? '—'} loading={statsLoading} trend="Closed deals" trendVariant="success" icon={<Trophy size={16} strokeWidth={1.5} />} />
       </KpiStrip>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
@@ -116,23 +131,32 @@ export default function SalesDashboard() {
           </div>
         </Card>
 
-        <Card title="My Territory Zone" subtitle="Central Delhi · 8 km radius">
+        <Card
+          title="My Territory Zone"
+          subtitle={zone ? [...new Set([zone.name, zone.city])].filter(Boolean).join(' · ') : undefined}
+          loading={statsLoading}
+          empty={!corners}
+          emptyTitle={!salesStats ? 'Could not load your zone' : zone ? 'No map area saved for this zone' : 'No zone assigned'}
+          emptyDescription={!salesStats ? undefined : zone ? 'An admin can set it in System Settings' : 'Ask an admin to assign you a zone'}
+        >
+          {corners && (
           <div
             className="h-48 w-full rounded-[8px] overflow-hidden relative cursor-pointer border border-[rgba(0,0,0,0.07)]"
             onClick={() => navigate('/salesperson/route')}
           >
             <MapContainer
-              center={[28.6139, 77.209]}
-              zoom={10}
+              key={JSON.stringify(corners)}
+              bounds={corners}
               zoomControl={false}
               scrollWheelZoom={false}
               dragging={false}
               style={{ height: '100%', width: '100%', zIndex: 0 }}
             >
               <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
-              <Circle center={[28.6139, 77.209]} radius={8000} pathOptions={{ color: '#0071E3', fillColor: '#0071E3', fillOpacity: 0.16 }} />
+              <Polygon positions={corners} pathOptions={{ color: '#0071E3', fillColor: '#0071E3', fillOpacity: 0.16 }} />
             </MapContainer>
           </div>
+          )}
         </Card>
 
         <Card
@@ -146,7 +170,7 @@ export default function SalesDashboard() {
           }
         >
           {visits.length === 0 ? (
-            <EmptyState title="No visits scheduled" className="py-8" />
+            <EmptyState title="No visits scheduled today" className="py-8" />
           ) : (
             <div className="divide-y divide-[rgba(0,0,0,0.07)] dark:divide-white/10">
               {visits.map((item: any, idx: number) => (
@@ -180,7 +204,7 @@ export default function SalesDashboard() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <Card title="My Leads Pipeline" loading={leadsLoading}>
+        <Card title="My Leads Pipeline" loading={statsLoading} empty={!salesStats} emptyTitle="Could not load the pipeline">
           <div className="h-60">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={pipelineData} layout="vertical" margin={{ top: 4, right: 24, left: 16, bottom: 4 }}>
@@ -211,7 +235,7 @@ export default function SalesDashboard() {
             <EmptyState title="No leads assigned yet" className="py-10" />
           ) : (
             <div className="divide-y divide-[rgba(0,0,0,0.07)] dark:divide-white/10">
-              {leads.slice(0, 6).map((lead: any) => (
+              {leads.map((lead: any) => (
                 <div
                   key={lead.id}
                   onClick={() => navigate(`/salesperson/leads/${lead.id}`)}
@@ -235,7 +259,7 @@ export default function SalesDashboard() {
         </Card>
       </div>
 
-      <ScheduleVisitModal visible={scheduleModalOpen} leads={leads} onClose={() => setScheduleModalOpen(false)} />
+      <ScheduleVisitModal visible={scheduleModalOpen} onClose={() => setScheduleModalOpen(false)} />
     </div>
   );
 }

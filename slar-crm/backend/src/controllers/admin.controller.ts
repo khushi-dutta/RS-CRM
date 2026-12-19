@@ -2,6 +2,7 @@ import os from 'os';
 import { Response } from 'express';
 import { UserRole } from '@slar-crm/shared';
 import { prisma, redis, redisAvailable } from '../lib/clients';
+import { sendServerError } from '../utils/server-error';
 import { AuthenticatedRequest } from '../middlewares/auth';
 import { createTemporaryPassword } from '../utils/temporary-password';
 import {
@@ -12,14 +13,46 @@ import {
 import {
   getCompanyProfile,
   getFinanceSettings,
+  getOfficeLocation,
   getPayrollSettings,
   getSlaSettings,
   saveCompanyProfile,
   saveFinanceSettings,
+  saveOfficeLocation,
   savePayrollSettings,
   saveSlaSettings,
 } from '../services/settings.service';
 import { HttpError, parsePageParams } from '../utils/access';
+import { deactivateWithHandover, handOverWork } from '../services/handover.service';
+import { recordAudit } from '../utils/audit';
+import { indiaDate, startOfIndiaDay } from '../utils/india-time';
+
+function cpuTimes() {
+  return os.cpus().reduce(
+    (sum, cpu) => {
+      const t = cpu.times;
+      return { busy: sum.busy + t.user + t.nice + t.sys + t.irq, total: sum.total + t.user + t.nice + t.sys + t.irq + t.idle };
+    },
+    { busy: 0, total: 0 },
+  );
+}
+
+let lastCpu: { busy: number; total: number; at: number } | null = null;
+
+/** Share of processor time in use since the last reading, or over a short sample when there is none recent. */
+async function cpuBusyPercent(): Promise<number> {
+  let before = lastCpu;
+  if (!before || Date.now() - before.at > 60_000) {
+    before = { ...cpuTimes(), at: Date.now() };
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  const now = { ...cpuTimes(), at: Date.now() };
+  lastCpu = now;
+  const total = now.total - before.total;
+  return total > 0 ? Math.min(100, Math.max(0, Math.round(((now.busy - before.busy) / total) * 100))) : 0;
+}
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const VALID_ROLES = new Set<string>(Object.values(UserRole));
 
@@ -46,7 +79,7 @@ export const getUsers = async (req: AuthenticatedRequest, res: Response) => {
     ]);
     res.json({ success: true, data: users, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendServerError(res, err);
   }
 };
 
@@ -57,6 +90,9 @@ export const createUser = async (req: AuthenticatedRequest, res: Response) => {
 
     if (!name || !String(name).trim() || !email) {
       return res.status(400).json({ success: false, error: 'Name and email are required' });
+    }
+    if (!EMAIL_PATTERN.test(email)) {
+      return res.status(400).json({ success: false, error: 'Enter a valid email address' });
     }
     if (!role || !VALID_ROLES.has(role)) {
       return res.status(400).json({ success: false, error: 'Invalid role' });
@@ -110,21 +146,41 @@ export const createUser = async (req: AuthenticatedRequest, res: Response) => {
     });
 
     await setMustChangePassword(user.id, true);
+    await recordAudit(req, 'USER_CREATED', `${user.name} (${user.role}) added`, { userId: user.id });
 
     // The only time anyone sees this password: the admin passes it on
     const { password: _hash, ...data } = user;
     res.json({ success: true, data, message: 'User created', temporaryPassword: temporary.password });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendServerError(res, err);
   }
 };
 
 export const updateUser = async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { id } = req.params;
-    const { name, email, phone, role, dealerId, zoneId, isActive, monthlySalary } = req.body;
+    const { name, phone, role, dealerId, zoneId, isActive, monthlySalary, reassignToId } = req.body;
     const existing = await prisma.user.findUnique({ where: { id } });
     if (!existing) return res.status(404).json({ success: false, error: 'User not found' });
+
+    const cleanName = name !== undefined ? String(name ?? '').trim() : undefined;
+    if (cleanName !== undefined && !cleanName) {
+      return res.status(400).json({ success: false, error: 'Name cannot be empty' });
+    }
+    const email = req.body.email !== undefined ? String(req.body.email ?? '').trim().toLowerCase() : undefined;
+    if (email !== undefined && !EMAIL_PATTERN.test(email)) {
+      return res.status(400).json({ success: false, error: 'Enter a valid email address' });
+    }
+    if (email && email !== existing.email) {
+      const taken = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+      if (taken) return res.status(409).json({ success: false, error: 'Another user already has this email' });
+    }
+    if (isActive === false && id === req.user?.id) {
+      return res.status(400).json({ success: false, error: 'You cannot deactivate your own account' });
+    }
+    if (monthlySalary !== undefined && !(Number(monthlySalary) >= 0)) {
+      return res.status(400).json({ success: false, error: 'Salary must be a number of 0 or more' });
+    }
 
     if (role !== undefined && !VALID_ROLES.has(role)) {
       return res.status(400).json({ success: false, error: 'Invalid role' });
@@ -150,11 +206,16 @@ export const updateUser = async (req: AuthenticatedRequest, res: Response) => {
       }
     }
 
-    const updated = await prisma.user.update({
+    const roleChanges = role !== undefined && role !== existing.role;
+    const leaving = existing.isActive && (isActive === false || roleChanges || (dealerId !== undefined && nextDealerId !== existing.dealerId));
+    const updated = await prisma.$transaction(async (tx) => {
+     // Someone who leaves, or stops doing this job, hands their open work to a colleague first
+     if (leaving) await handOverWork(tx, existing, reassignToId);
+     return tx.user.update({
       where: { id },
       data: { 
-        name,
-        email: email?.trim().toLowerCase(),
+        name: cleanName,
+        email,
         phone,
         role,
         ...(dealerId !== undefined && { dealerId: nextDealerId }),
@@ -180,7 +241,15 @@ export const updateUser = async (req: AuthenticatedRequest, res: Response) => {
         profilePhoto: true,
         monthlySalary: true,
       },
-    });
+     });
+    }, { timeout: 15000 });
+
+    const changed = ['name', 'email', 'phone', 'role', 'dealerId', 'zoneId', 'isActive', 'monthlySalary']
+      .filter((k) => req.body[k] !== undefined && String(req.body[k] ?? '') !== String((existing as any)[k] ?? ''));
+    if (changed.length) {
+      await recordAudit(req, isActive === false ? 'USER_DEACTIVATED' : 'USER_UPDATED',
+        `${updated.name}: ${changed.join(', ')} changed`, { userId: id, changed });
+    }
 
     if (isActive === false) {
       await invalidateUserSessions(id, { isDeactivated: true });
@@ -192,7 +261,7 @@ export const updateUser = async (req: AuthenticatedRequest, res: Response) => {
 
     res.json({ success: true, data: updated });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendServerError(res, err);
   }
 };
 
@@ -202,43 +271,21 @@ export const deleteUser = async (req: AuthenticatedRequest, res: Response) => {
     if (id === req.user?.id) {
       return res.status(400).json({ success: false, error: 'You cannot deactivate your own account' });
     }
-    const { reassignSalespersonId, reassignDocId, reassignInstallerId } = req.body || {};
-    
-    // Run in transaction
-    await prisma.$transaction(async (tx) => {
-      const targetUser = await tx.user.findUnique({ where: { id } });
-      if (!targetUser) throw new Error('User not found');
+    const { reassignToId, reassignSalespersonId, reassignDocId, reassignInstallerId } = req.body || {};
+    const chosen = reassignToId || reassignSalespersonId || reassignDocId || reassignInstallerId || null;
 
-      // Reassign specific customers mathematically depending on user role
-      if (targetUser.role === 'SALESPERSON' && reassignSalespersonId) {
-        await tx.customer.updateMany({
-           where: { assignedSalesperson: id, status: { not: 'COMPLETED' } },
-           data: { assignedSalesperson: reassignSalespersonId }
-        });
-      } else if (targetUser.role === 'DOCUMENTATION' && reassignDocId) {
-        await tx.customer.updateMany({
-           where: { assignedDocumentation: id, status: { not: 'COMPLETED' } },
-           data: { assignedDocumentation: reassignDocId }
-        });
-      } else if (targetUser.role === 'INSTALLATION' && reassignInstallerId) {
-        await tx.customer.updateMany({
-           where: { assignedInstallation: id, status: { not: 'COMPLETED' } },
-           data: { assignedInstallation: reassignInstallerId }
-        });
-      }
-
-      // Soft delete
-      await tx.user.update({
-        where: { id },
-        data: { isActive: false }
-      });
-    });
-
+    // Leads, visits, customers, tasks and raw leads go to a colleague with the same role
+    const { replacementId, moved } = await deactivateWithHandover(id, chosen, req.user!.id);
     await invalidateUserSessions(id, { isDeactivated: true });
 
-    res.json({ success: true, message: 'User deactivated and tasks reassigned' });
+    const total = Object.values(moved).reduce((a, b) => a + b, 0);
+    res.json({
+      success: true,
+      data: { replacementId, moved },
+      message: total ? 'User deactivated and their open work handed over' : 'User deactivated',
+    });
   } catch (err: any) {
-    res.status(err.message === 'User not found' ? 404 : 500).json({ success: false, error: err.message });
+    sendServerError(res, err);
   }
 };
 
@@ -256,11 +303,12 @@ export const resetPassword = async (req: AuthenticatedRequest, res: Response) =>
     });
 
     await invalidateUserSessions(id, { mustChangePassword: true });
+    await recordAudit(req, 'PASSWORD_RESET', `Password reset for ${user.name}`, { userId: id });
 
     // The only time anyone sees this password: the admin passes it on
     res.json({ success: true, message: 'Password reset', temporaryPassword: temporary.password });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendServerError(res, err);
   }
 };
 
@@ -315,7 +363,7 @@ export const getDealers = async (req: AuthenticatedRequest, res: Response) => {
 
     res.json({ success: true, data: mapped });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendServerError(res, err);
   }
 };
 
@@ -394,7 +442,7 @@ export const createDealer = async (req: AuthenticatedRequest, res: Response) => 
       temporaryPassword: tempPassword,
     });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendServerError(res, err);
   }
 };
 
@@ -417,6 +465,13 @@ export const updateDealer = async (req: AuthenticatedRequest, res: Response) => 
       },
     });
 
+    if (existing.isActive && !updated.isActive) {
+      // Its people are signed out now and cannot sign in again until the dealer is active
+      const people = await prisma.user.findMany({ where: { dealerId: id }, select: { id: true } });
+      await Promise.all(people.map((person) => invalidateUserSessions(person.id)));
+    }
+    await recordAudit(req, 'DEALER_UPDATED', `Dealer ${updated.companyName} updated${existing.isActive !== updated.isActive ? (updated.isActive ? ' and switched on' : ' and switched off') : ''}`, { dealerId: id });
+
     res.json({
       success: true,
       data: {
@@ -426,7 +481,7 @@ export const updateDealer = async (req: AuthenticatedRequest, res: Response) => 
       },
     });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendServerError(res, err);
   }
 };
 
@@ -437,12 +492,13 @@ export const updateDealer = async (req: AuthenticatedRequest, res: Response) => 
 
 export const getConfig = async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const [company, finance, payroll, sla, petrolSetting] = await Promise.all([
+    const [company, finance, payroll, sla, petrolSetting, office] = await Promise.all([
       getCompanyProfile(),
       getFinanceSettings(),
       getPayrollSettings(),
       getSlaSettings(),
       prisma.systemSetting.findUnique({ where: { key: 'PETROL_RATE_PER_KM' } }),
+      getOfficeLocation(null),
     ]);
 
     const petrolRatePerKm = petrolSetting && !Number.isNaN(parseFloat(petrolSetting.value))
@@ -463,22 +519,24 @@ export const getConfig = async (req: AuthenticatedRequest, res: Response) => {
         finance,
         payroll,
         sla,
+        office,
       },
     });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendServerError(res, err);
   }
 };
 
 export const updateConfig = async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = req.user?.id;
-    const { company, finance, payroll, sla, petrolRatePerKm } = req.body;
+    const { company, finance, payroll, sla, petrolRatePerKm, office } = req.body;
 
     if (company) await saveCompanyProfile(company, userId);
     if (finance) await saveFinanceSettings(finance, userId);
     if (payroll) await savePayrollSettings(payroll, userId);
     if (sla) await saveSlaSettings(sla, userId);
+    if (office) await saveOfficeLocation(null, office, userId);
 
     if (petrolRatePerKm !== undefined) {
       const rate = Number(petrolRatePerKm);
@@ -492,12 +550,16 @@ export const updateConfig = async (req: AuthenticatedRequest, res: Response) => 
       });
     }
 
+    const sections = Object.entries({ company, finance, payroll, sla, office, petrolRatePerKm })
+      .filter(([, v]) => v !== undefined).map(([k]) => k);
+    if (sections.length) await recordAudit(req, 'SETTINGS_CHANGED', `Settings changed: ${sections.join(', ')}`, { sections });
+
     return getConfig(req, res);
   } catch (err: any) {
     if (err instanceof HttpError) {
       return res.status(err.statusCode).json({ success: false, error: err.message });
     }
-    res.status(500).json({ success: false, error: err.message });
+    sendServerError(res, err);
   }
 };
 
@@ -552,7 +614,8 @@ export const getAudit = async (req: AuthenticatedRequest, res: Response) => {
             ? `${e.lead.leadCode} (${e.lead.name})`
             : e.description,
           details: e.description,
-          ip: 'Server',
+          // Recorded with the change; older lines and automatic ones have none
+          ip: String((e.metadata as any)?.ip || '—'),
           status,
         };
       }),
@@ -588,7 +651,7 @@ export const getAudit = async (req: AuthenticatedRequest, res: Response) => {
 
     res.json({ success: true, data: rows.slice(0, take) });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendServerError(res, err);
   }
 };
 
@@ -628,9 +691,8 @@ export const getHealth = async (req: AuthenticatedRequest, res: Response) => {
   const totalMem = os.totalmem();
   const freeMem = os.freemem();
   const memoryPct = totalMem > 0 ? Math.round(((totalMem - freeMem) / totalMem) * 100) : 0;
-  const cpuCores = os.cpus().length || 1;
-  const load1m = os.loadavg()[0] || 0;
-  const cpuPct = Math.min(100, Math.round((load1m / cpuCores) * 100));
+  // Measured from the processors' busy time; the load average this used before is always 0 on Windows
+  const cpuPct = await cpuBusyPercent();
 
   res.json({
     success: true,
@@ -650,9 +712,8 @@ export const getDashboardStats = async (req: AuthenticatedRequest, res: Response
   try {
     const now = new Date();
     const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
-    const weekStart = new Date(now);
-    weekStart.setDate(now.getDate() - 6);
-    weekStart.setHours(0, 0, 0, 0);
+    // The last 7 India days, today included
+    const weekStart = new Date(startOfIndiaDay(now).getTime() - 6 * 24 * 60 * 60 * 1000);
 
     const [
       activeUsers,
@@ -671,13 +732,15 @@ export const getDashboardStats = async (req: AuthenticatedRequest, res: Response
       prisma.dealer.count({ where: { isActive: true } }),
       prisma.customer.count(),
       prisma.document.count(),
-      prisma.user.findMany({ where: { lastLoginAt: { gte: weekStart } }, select: { lastLoginAt: true } }),
+      // Sign-ins are counted from the record of each one, so somebody who signs in daily counts every day
+      prisma.timelineEvent.findMany({ where: { eventType: 'USER_LOGIN', createdAt: { gte: weekStart } }, select: { createdAt: true, performedBy: true } }),
       prisma.lead.findMany({ where: { createdAt: { gte: weekStart } }, select: { createdAt: true } }),
       prisma.customer.findMany({ where: { createdAt: { gte: weekStart } }, select: { createdAt: true } }),
       prisma.invoice.findMany({
         select: { paidAmount: true, totalAmount: true, customer: { select: { dealerId: true } } },
       }),
       prisma.timelineEvent.findMany({
+        where: { eventType: { not: 'USER_LOGIN' } },
         take: 6,
         orderBy: { createdAt: 'desc' },
         include: {
@@ -690,15 +753,16 @@ export const getDashboardStats = async (req: AuthenticatedRequest, res: Response
 
     const activityByDay: Array<{ date: string; logins: number; leads: number; customers: number }> = [];
     for (let i = 6; i >= 0; i--) {
-      const d = new Date(now);
-      d.setDate(now.getDate() - i);
-      const dayKey = d.toISOString().slice(0, 10);
-      const label = d.toLocaleDateString('en-US', { weekday: 'short' });
+      const d = new Date(now.getTime() - i * 24 * 60 * 60 * 1000);
+      const dayKey = indiaDate(d);
+      const label = d.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'Asia/Kolkata' });
+      // People who signed in that day, each once
+      const signedIn = new Set(weekUsers.filter((e) => indiaDate(e.createdAt) === dayKey).map((e) => e.performedBy));
       activityByDay.push({
         date: label,
-        logins: weekUsers.filter((u) => u.lastLoginAt && u.lastLoginAt.toISOString().slice(0, 10) === dayKey).length,
-        leads: weekLeads.filter((l) => l.createdAt.toISOString().slice(0, 10) === dayKey).length,
-        customers: weekCustomers.filter((c) => c.createdAt.toISOString().slice(0, 10) === dayKey).length,
+        logins: signedIn.size,
+        leads: weekLeads.filter((l) => indiaDate(l.createdAt) === dayKey).length,
+        customers: weekCustomers.filter((c) => indiaDate(c.createdAt) === dayKey).length,
       });
     }
 
@@ -751,6 +815,6 @@ export const getDashboardStats = async (req: AuthenticatedRequest, res: Response
       },
     });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendServerError(res, err);
   }
 };

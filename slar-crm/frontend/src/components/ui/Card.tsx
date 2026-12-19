@@ -33,7 +33,7 @@ export const Card: React.FC<CardProps> = ({
     <div
       onClick={onClick}
       className={[
-        'min-w-0 bg-white dark:bg-[#1C1C1E] rounded-[12px] shadow-card dark:shadow-[0_1px_2px_rgba(0,0,0,0.3),0_0_0_1px_rgba(255,255,255,0.08)] overflow-hidden',
+        'min-w-0 bg-white dark:bg-[#1C1C1E] rounded-[12px] shadow-card dark:shadow-[0_1px_2px_rgba(0,0,0,0.3),0_0_0_1px_rgba(255,255,255,0.08)] overflow-clip',
         onClick ? 'cursor-pointer hover:shadow-apple-hover transition-shadow duration-150' : '',
         className,
       ]

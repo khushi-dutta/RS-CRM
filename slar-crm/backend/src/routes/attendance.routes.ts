@@ -10,7 +10,7 @@ router.use(authenticate);
 router.post('/mark', markAttendance);
 router.post(
   '/record',
-  authorize(UserRole.ADMIN, UserRole.ACCOUNTANT),
+  authorize(UserRole.ADMIN, UserRole.ACCOUNTANT, UserRole.DEALER_ADMIN),
   recordAttendanceStatus
 );
 router.get(

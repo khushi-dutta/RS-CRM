@@ -7,8 +7,23 @@ export const prisma = new PrismaClient();
 // Add global middleware to sync changes up to frontend instantaneously
 prisma.$use(async (params, next) => {
   const result = await next(params);
-  
-  if (['update', 'upsert', 'delete'].includes(params.action)) {
+
+  // Notifications saved in bulk, or without the notification service, still reach the people at once
+  if (params.model === 'Notification' && (params.action === 'create' || params.action === 'createMany')) {
+    try {
+      const rows = ([] as any[]).concat(params.args?.data ?? []);
+      const { emitNotificationsChanged } = require('./socket');
+      emitNotificationsChanged(
+        rows.map((r: any) => ({ userId: r.userId, title: r.title, message: r.message })),
+        // A single one from the notification service is already shown with its own event
+        params.action === 'createMany',
+      );
+    } catch {
+      // A missing socket never stops the save
+    }
+  }
+
+  if (['create', 'update', 'upsert', 'delete'].includes(params.action)) {
     if (params.model === 'Customer' || params.model === 'Lead') {
       try {
         const { broadcastEntityUpdate } = require('./socket');
@@ -41,14 +56,25 @@ const REDIS_URL = process.env.REDIS_URL || 'redis://localhost:6379';
 const redisEnabled = process.env.DISABLE_REDIS !== 'true';
 
 export let redis: Redis | null = null;
+/** For BullMQ, whose commands have to wait for Redis. Everything else uses `redis`, which gives up quickly. */
+export let queueConnection: Redis | null = null;
 export let redisAvailable = false;
 
 if (redisEnabled) {
-  const client = new Redis(REDIS_URL, {
+  const options = {
     lazyConnect: true,
-    maxRetriesPerRequest: null,
     enableReadyCheck: true,
     retryStrategy: (times: number) => Math.min(times * 1000, 30000),
+  };
+  queueConnection = new Redis(REDIS_URL, { ...options, maxRetriesPerRequest: null });
+  queueConnection.on('error', () => {});
+
+  // Without Redis a command fails at once, so that nobody's request waits for it; callers then use the database
+  const client = new Redis(REDIS_URL, {
+    ...options,
+    maxRetriesPerRequest: 1,
+    enableOfflineQueue: false,
+    commandTimeout: 2000,
   });
 
   client.on('ready', () => {
@@ -80,5 +106,5 @@ const noopQueue: QueueLike = {
   },
 };
 
-export const emailQueue: QueueLike = redis ? new Queue('email-campaigns', { connection: redis }) : noopQueue;
-export const whatsappQueue: QueueLike = redis ? new Queue('whatsapp-campaigns', { connection: redis }) : noopQueue;
+export const emailQueue: QueueLike = queueConnection ? new Queue('email-campaigns', { connection: queueConnection }) : noopQueue;
+export const whatsappQueue: QueueLike = queueConnection ? new Queue('whatsapp-campaigns', { connection: queueConnection }) : noopQueue;

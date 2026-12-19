@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Dropdown } from 'antd';
 import { Bell, CheckCheck, ArrowRight, AlertCircle, CreditCard, Package, Clock, User } from 'lucide-react';
-import { useNotificationStore, AppNotification } from '../store/notificationStore';
+import type { AppNotification } from '../store/notificationStore';
+import { useNotifications } from '../hooks/useNotifications';
 import { useNavigate } from 'react-router-dom';
 import { formatDistanceToNow } from 'date-fns';
 import { Button } from './ui/Button';
@@ -42,7 +43,7 @@ function NotificationItem({ n, onRead }: { n: AppNotification; onRead: (id: stri
 export function NotificationBell() {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
-  const { notifications, unreadCount, markAsRead, markAllAsRead } = useNotificationStore();
+  const { notifications, unreadCount, markAsRead, markAllAsRead } = useNotifications();
 
   const recent = notifications.slice(0, 8);
 

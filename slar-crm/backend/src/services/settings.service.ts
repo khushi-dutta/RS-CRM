@@ -39,6 +39,8 @@ export interface FinanceSettings {
   gstInstallPct: number;
   deductSubsidyOnInvoice: boolean;
   invoiceDueDays: number;
+  /** Days from signing to a finished installation, printed on the agreement */
+  installDays: number;
   paymentMilestones: PaymentMilestoneConfig[];
   subsidySlabs: SubsidySlabRule[];
 }
@@ -84,6 +86,7 @@ export const DEFAULT_FINANCE_SETTINGS: FinanceSettings = {
   gstInstallPct: 18,
   deductSubsidyOnInvoice: true,
   invoiceDueDays: 15,
+  installDays: 15,
   paymentMilestones: [
     { label: 'Booking Advance', pct: 10 },
     { label: 'Material Procurement', pct: 40 },
@@ -220,6 +223,11 @@ export async function saveFinanceSettings(input: Partial<FinanceSettings>, updat
     throw new HttpError(400, 'VALIDATION_ERROR', 'Invoice due days must be between 0 and 365');
   }
 
+  const installDays = input.installDays !== undefined ? Number(input.installDays) : current.installDays;
+  if (!Number.isFinite(installDays) || installDays < 1 || installDays > 365) {
+    throw new HttpError(400, 'VALIDATION_ERROR', 'Installation days must be between 1 and 365');
+  }
+
   let paymentMilestones = current.paymentMilestones;
   if (input.paymentMilestones !== undefined) {
     if (!Array.isArray(input.paymentMilestones) || input.paymentMilestones.length === 0) {
@@ -266,10 +274,59 @@ export async function saveFinanceSettings(input: Partial<FinanceSettings>, updat
       ? Boolean(input.deductSubsidyOnInvoice)
       : current.deductSubsidyOnInvoice,
     invoiceDueDays: Math.round(invoiceDueDays),
+    installDays: Math.round(installDays),
     paymentMilestones,
     subsidySlabs,
   };
   return writeJsonSetting('FINANCE_SETTINGS', next, updatedBy);
+}
+
+// ─── Office location ──────────────────────────────────────────────────────────
+
+export interface OfficeLocation {
+  lat: number;
+  lng: number;
+}
+
+/** The main company keeps its office under OFFICE_LAT and OFFICE_LNG; each dealer has its own pair. */
+const officeKeys = (dealerId: string | null) => {
+  const suffix = dealerId ? `_${dealerId}` : '';
+  return { lat: `OFFICE_LAT${suffix}`, lng: `OFFICE_LNG${suffix}` };
+};
+
+/** The office of a dealer, or of the main company when dealerId is null. Null until somebody saved it. */
+export async function getOfficeLocation(dealerId: string | null): Promise<OfficeLocation | null> {
+  const keys = officeKeys(dealerId);
+  const [latSetting, lngSetting] = await Promise.all([
+    prisma.systemSetting.findUnique({ where: { key: keys.lat } }),
+    prisma.systemSetting.findUnique({ where: { key: keys.lng } }),
+  ]);
+  const lat = parseFloat(latSetting?.value ?? '');
+  const lng = parseFloat(lngSetting?.value ?? '');
+  return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+}
+
+export async function saveOfficeLocation(
+  dealerId: string | null,
+  input: { lat?: unknown; lng?: unknown },
+  updatedBy?: string
+): Promise<OfficeLocation> {
+  const read = (value: unknown) => (typeof value === 'number' || (typeof value === 'string' && value.trim()) ? Number(value) : NaN);
+  const office = { lat: read(input?.lat), lng: read(input?.lng) };
+  if (!(Math.abs(office.lat) <= 90) || !(Math.abs(office.lng) <= 180)) {
+    throw new HttpError(400, 'VALIDATION_ERROR', 'Enter a valid latitude and longitude for the office');
+  }
+  const keys = officeKeys(dealerId);
+  await prisma.$transaction(
+    (['lat', 'lng'] as const).map((part) =>
+      prisma.systemSetting.upsert({
+        where: { key: keys[part] },
+        update: { value: String(office[part]), updatedBy },
+        create: { key: keys[part], value: String(office[part]), updatedBy },
+      })
+    )
+  );
+  return office;
 }
 
 export async function getPayrollSettings(): Promise<PayrollSettings> {

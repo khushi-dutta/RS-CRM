@@ -1,8 +1,8 @@
 import { Worker, Job } from 'bullmq';
 import axios from 'axios';
-import { redis, prisma } from '../lib/clients';
+import { queueConnection, prisma } from '../lib/clients';
 
-export const whatsappWorker = redis
+export const whatsappWorker = queueConnection
   ? new Worker(
       'whatsapp-campaigns',
       async (job: Job) => {
@@ -54,6 +54,6 @@ export const whatsappWorker = redis
           data: { sent: { increment: sent }, failed: { increment: failed } },
         });
       },
-      { connection: redis }
+      { connection: queueConnection }
     )
   : null;

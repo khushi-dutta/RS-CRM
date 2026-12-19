@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Form, Input, Modal, Alert, message } from 'antd';
 import { KeyRound } from 'lucide-react';
-import { api } from '../lib/api';
+import { api, signOut } from '../lib/api';
 import { errorText } from '../lib/documents';
 import { useAuthStore } from '../store/authStore';
 import { Button } from './ui/Button';
@@ -21,7 +21,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const setTokens = useAuthStore((s) => s.setTokens);
-  const logout = useAuthStore((s) => s.logout);
+  const logout = () => void signOut();
 
   const handleSubmit = async () => {
     try {

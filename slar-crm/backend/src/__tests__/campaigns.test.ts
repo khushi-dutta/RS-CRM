@@ -136,18 +136,19 @@ describe('Campaigns', () => {
     expect(res.body.data.id).toBe(campaignId);
   });
 
-  it('PATCH /api/campaigns/:id/status — should update status to RUNNING', async () => {
+  it('PATCH /api/campaigns/:id/status — should refuse RUNNING while sending is not built', async () => {
     if (!campaignId) return;
     const res = await request(app)
       .patch(`/api/campaigns/${campaignId}/status`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ status: 'RUNNING' })
-      .expect(200);
-    expect(res.body.data.status).toBe('RUNNING');
+      .expect(503);
+    expect(res.body.error.code).toBe('COMING_SOON');
   });
 
   it('DELETE /api/campaigns/:id — should fail on non-DRAFT campaign', async () => {
     if (!campaignId) return;
+    await prisma.campaign.update({ where: { id: campaignId }, data: { status: 'COMPLETED' } });
     const res = await request(app)
       .delete(`/api/campaigns/${campaignId}`)
       .set('Authorization', `Bearer ${adminToken}`)

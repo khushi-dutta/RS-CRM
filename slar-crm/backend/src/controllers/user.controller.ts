@@ -1,16 +1,20 @@
-import { Response } from 'express';
+import { NextFunction, Response } from 'express';
 import { prisma } from '../lib/clients';
 import { AuthenticatedRequest } from '../middlewares/auth';
 import { parsePageParams } from '../utils/access';
 
-export const listUsers = async (req: AuthenticatedRequest, res: Response) => {
+export const listUsers = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
     const { role } = req.query;
     const { page, limit, skip } = parsePageParams(req.query, 200);
     const where: any = { isActive: true };
+    const actor = req.user!;
+    const leader = ['ADMIN', 'PROJECT_HEAD', 'DEALER_ADMIN', 'CALLING_STAFF'].includes(actor.role);
 
     if (role) where.role = role;
-    if (req.user?.dealerId) where.dealerId = req.user.dealerId;
+    // A dealer's people see their own company; the main company's staff see theirs, the admin sees all
+    if (actor.dealerId) where.dealerId = actor.dealerId;
+    else if (actor.role !== 'ADMIN' && actor.role !== 'PROJECT_HEAD') where.dealerId = null;
 
     const [users, total] = await Promise.all([
       prisma.user.findMany({
@@ -18,8 +22,8 @@ export const listUsers = async (req: AuthenticatedRequest, res: Response) => {
         select: {
           id: true,
           name: true,
-          email: true,
-          phone: true,
+          email: leader,
+          phone: leader,
           role: true,
           dealerId: true,
           zoneId: true,
@@ -33,12 +37,12 @@ export const listUsers = async (req: AuthenticatedRequest, res: Response) => {
 
     res.json({ success: true, data: users, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: err.message } });
+    next(err);
   }
 };
 
 
-export const updateUserPreferences = async (req: AuthenticatedRequest, res: Response) => {
+export const updateUserPreferences = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
     const { language } = req.body;
     const userId = req.user!.id;
@@ -65,11 +69,11 @@ export const updateUserPreferences = async (req: AuthenticatedRequest, res: Resp
 
     res.json({ success: true, data: updatedUser });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: err.message } });
+    next(err);
   }
 };
 
-export const getUserPreferences = async (req: AuthenticatedRequest, res: Response) => {
+export const getUserPreferences = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
     const userId = req.user!.id;
 
@@ -89,6 +93,6 @@ export const getUserPreferences = async (req: AuthenticatedRequest, res: Respons
 
     res.json({ success: true, data: user });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: err.message } });
+    next(err);
   }
 };

@@ -336,6 +336,9 @@ const seedUsers = () => {
     dealerId: null,
     isActive: true,
     monthlySalary: 60000,
+    // Real users always have these; payroll counts a person's days from joining
+    createdAt: new Date('2024-01-01T00:00:00Z'),
+    updatedAt: new Date('2024-01-01T00:00:00Z'),
   });
   users.set('sales-1', {
     id: 'sales-1',
@@ -345,6 +348,9 @@ const seedUsers = () => {
     dealerId: null,
     isActive: true,
     monthlySalary: 30000,
+    // Real users always have these; payroll counts a person's days from joining
+    createdAt: new Date('2024-01-01T00:00:00Z'),
+    updatedAt: new Date('2024-01-01T00:00:00Z'),
   });
   users.set('acc-1', {
     id: 'acc-1',
@@ -354,6 +360,9 @@ const seedUsers = () => {
     dealerId: null,
     isActive: true,
     monthlySalary: 40000,
+    // Real users always have these; payroll counts a person's days from joining
+    createdAt: new Date('2024-01-01T00:00:00Z'),
+    updatedAt: new Date('2024-01-01T00:00:00Z'),
   });
 };
 

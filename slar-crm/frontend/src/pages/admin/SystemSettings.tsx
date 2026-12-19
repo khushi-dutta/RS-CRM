@@ -4,6 +4,7 @@ import {
   Form,
   Input,
   InputNumber,
+  Modal,
   Select,
   Switch,
   Tabs,
@@ -16,6 +17,7 @@ import {
   CheckCircle2,
   Coins,
   MapPin,
+  Pencil,
   Plus,
   Receipt,
   Save,
@@ -27,6 +29,7 @@ import { api } from '../../lib/api';
 import { errorText } from '../../lib/documents';
 import { Badge, Button, Card, DataTable, EmptyState, usePageHeader } from '../../components/ui';
 import { useAuthStore } from '../../store/authStore';
+import { OfficeLocationForm } from '../../components/OfficeLocationForm';
 
 interface SubsidySlabRule {
   id: string;
@@ -70,6 +73,36 @@ const STAGE_LABELS: Record<'DOCUMENTS' | 'SURVEY' | 'MATERIAL' | 'INSTALLATION' 
   PAYMENT: 'Payment Collection',
 };
 
+interface ZoneArea {
+  centerLat: number;
+  centerLng: number;
+  radiusKm: number;
+}
+
+const KM_PER_DEGREE = 111;
+
+/** The square a zone covers, as [lat, lng] corners. */
+const cornersOf = ({ centerLat, centerLng, radiusKm }: ZoneArea): [number, number][] => {
+  const d = (radiusKm || 5) / KM_PER_DEGREE;
+  const lat = Number(centerLat);
+  const lng = Number(centerLng);
+  return [[lat + d, lng - d], [lat + d, lng + d], [lat - d, lng + d], [lat - d, lng - d]];
+};
+
+/** The centre and size of a saved zone, or null when no area was saved for it. */
+const areaOf = (coordinates: unknown): ZoneArea | null => {
+  if (!Array.isArray(coordinates) || coordinates.length < 3) return null;
+  const lats = coordinates.map((c) => Number(c?.[0]));
+  const lngs = coordinates.map((c) => Number(c?.[1]));
+  if (![...lats, ...lngs].every(Number.isFinite)) return null;
+  const round = (n: number, digits: number) => Number(n.toFixed(digits));
+  return {
+    centerLat: round((Math.min(...lats) + Math.max(...lats)) / 2, 5),
+    centerLng: round((Math.min(...lngs) + Math.max(...lngs)) / 2, 5),
+    radiusKm: round(((Math.max(...lats) - Math.min(...lats)) / 2) * KM_PER_DEGREE, 1),
+  };
+};
+
 const SystemSettings: React.FC = () => {
   const { user } = useAuthStore();
   const isAdmin = user?.role === 'ADMIN';
@@ -79,6 +112,8 @@ const SystemSettings: React.FC = () => {
   const [financeForm] = Form.useForm();
   const [payrollSlaForm] = Form.useForm();
   const [zoneForm] = Form.useForm();
+  const [editZoneForm] = Form.useForm();
+  const [editingZone, setEditingZone] = useState<any>(null);
 
   const [logoDataUrl, setLogoDataUrl] = useState<string>('');
   const [subsidySlabs, setSubsidySlabs] = useState<SubsidySlabRule[]>([]);
@@ -115,6 +150,7 @@ const SystemSettings: React.FC = () => {
         gstInstallPct: configData.finance.gstInstallPct,
         deductSubsidyOnInvoice: configData.finance.deductSubsidyOnInvoice,
         invoiceDueDays: configData.finance.invoiceDueDays,
+        installDays: configData.finance.installDays ?? 15,
         petrolRatePerKm: configData.petrolRatePerKm ?? 8,
       });
       setSubsidySlabs(Array.isArray(configData.finance.subsidySlabs) ? configData.finance.subsidySlabs : []);
@@ -146,29 +182,42 @@ const SystemSettings: React.FC = () => {
   });
 
   const createZoneMutation = useMutation({
-    mutationFn: async (values: { name: string; city?: string; centerLat: number; centerLng: number; radiusKm: number }) => {
-      const dLat = (values.radiusKm || 5) / 111;
-      const dLng = (values.radiusKm || 5) / 111;
-      const lat = Number(values.centerLat);
-      const lng = Number(values.centerLng);
-      const coordinates = [
-        [lat + dLat, lng - dLng],
-        [lat + dLat, lng + dLng],
-        [lat - dLat, lng + dLng],
-        [lat - dLat, lng - dLng],
-      ];
-      return api.post('/zones', {
-        name: values.name,
-        city: values.city,
-        coordinates,
-      });
-    },
+    mutationFn: async (values: { name: string; city: string } & ZoneArea) =>
+      api.post('/zones', { name: values.name, city: values.city, coordinates: cornersOf(values) }),
     onSuccess: () => {
       message.success('Geofence zone created');
       zoneForm.resetFields();
       queryClient.invalidateQueries({ queryKey: ['zones'] });
     },
     onError: (err) => message.error(errorText(err, 'Could not create zone.')),
+  });
+
+  const openZoneEditor = (zone: any) => {
+    editZoneForm.resetFields();
+    editZoneForm.setFieldsValue({ name: zone.name, city: zone.city, radiusKm: 5, ...areaOf(zone.coordinates) });
+    setEditingZone(zone);
+  };
+
+  const updateZoneMutation = useMutation({
+    mutationFn: async (values: { name: string; city: string } & ZoneArea) => {
+      const saved = areaOf(editingZone.coordinates);
+      const hasArea = values.centerLat != null && values.centerLng != null;
+      // Left alone, the saved outline is kept exactly as it is
+      const areaChanged =
+        hasArea &&
+        (!saved || (['centerLat', 'centerLng', 'radiusKm'] as const).some((key) => values[key] !== saved[key]));
+      return api.put(`/zones/${editingZone.id}`, {
+        name: values.name,
+        city: values.city,
+        ...(areaChanged && { coordinates: cornersOf(values) }),
+      });
+    },
+    onSuccess: () => {
+      message.success('Zone saved');
+      setEditingZone(null);
+      queryClient.invalidateQueries({ queryKey: ['zones'] });
+    },
+    onError: (err) => message.error(errorText(err, 'Could not save the zone.')),
   });
 
   const deleteZoneMutation = useMutation({
@@ -285,6 +334,7 @@ const SystemSettings: React.FC = () => {
                 </span>
               ),
               children: (
+                <>
                 <Form form={companyForm} layout="vertical" disabled={!isAdmin} className="pt-2">
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <Form.Item name="name" label="Legal Company Name" rules={[{ required: true }]}>
@@ -366,6 +416,15 @@ const SystemSettings: React.FC = () => {
                     </div>
                   )}
                 </Form>
+                <div className="mt-6 pt-5 border-t border-[rgba(0,0,0,0.07)] dark:border-white/10">
+                  <OfficeLocationForm
+                    office={configData?.office}
+                    disabled={!isAdmin}
+                    saving={saveConfigMutation.isPending}
+                    onSave={(office) => saveConfigMutation.mutate({ office })}
+                  />
+                </div>
+                </>
               ),
             },
             {
@@ -409,6 +468,14 @@ const SystemSettings: React.FC = () => {
                     </Form.Item>
                     <Form.Item name="invoiceDueDays" label="Invoice Payment Due (Days)" rules={[{ required: true }]}>
                       <InputNumber min={1} max={180} className="w-full" />
+                    </Form.Item>
+                    <Form.Item
+                      name="installDays"
+                      label="Installation Time (Days)"
+                      rules={[{ required: true }]}
+                      extra="Printed on each new agreement as the time to finish the installation."
+                    >
+                      <InputNumber min={1} max={365} className="w-full" />
                     </Form.Item>
                     <Form.Item name="petrolRatePerKm" label="Petrol Allowance (₹ / km)" rules={[{ required: true }]}>
                       <InputNumber min={1} max={100} step={0.5} className="w-full" />
@@ -670,10 +737,20 @@ const SystemSettings: React.FC = () => {
                       ))}
                     </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
-                      <Form.Item name="escalation2DayEnabled" label="In-App Escalation Alerts (Warning)" valuePropName="checked">
+                      <Form.Item
+                        name="escalation2DayEnabled"
+                        label="2-Day Escalation Alerts (Warning)"
+                        valuePropName="checked"
+                        extra="Tasks 2 days late, and customers with no progress for 2 days, are raised to the manager."
+                      >
                         <Switch />
                       </Form.Item>
-                      <Form.Item name="escalation4DayEnabled" label="Management Escalation Alerts (Critical)" valuePropName="checked">
+                      <Form.Item
+                        name="escalation4DayEnabled"
+                        label="4-Day Escalation Alerts (Critical)"
+                        valuePropName="checked"
+                        extra="Tasks 4 days late are raised again, as critical."
+                      >
                         <Switch />
                       </Form.Item>
                     </div>
@@ -721,14 +798,14 @@ const SystemSettings: React.FC = () => {
                       <Form.Item name="name" rules={[{ required: true, message: 'Zone name' }]}>
                         <Input placeholder="Zone name (e.g. Pune West)" />
                       </Form.Item>
-                      <Form.Item name="city">
+                      <Form.Item name="city" rules={[{ required: true, whitespace: true, message: 'City' }]}>
                         <Input placeholder="City" />
                       </Form.Item>
                       <Form.Item name="centerLat" rules={[{ required: true, message: 'Lat' }]}>
-                        <InputNumber placeholder="Center Lat" step={0.01} />
+                        <InputNumber placeholder="Center Lat" step={0.01} min={-90} max={90} />
                       </Form.Item>
                       <Form.Item name="centerLng" rules={[{ required: true, message: 'Lng' }]}>
-                        <InputNumber placeholder="Center Lng" step={0.01} />
+                        <InputNumber placeholder="Center Lng" step={0.01} min={-180} max={180} />
                       </Form.Item>
                       <Form.Item name="radiusKm" initialValue={5}>
                         <InputNumber min={1} max={100} addonAfter="km" />
@@ -755,6 +832,18 @@ const SystemSettings: React.FC = () => {
                         { title: 'Zone Name', dataIndex: 'name', key: 'name' },
                         { title: 'City', dataIndex: 'city', key: 'city', render: (v: string) => v || '—' },
                         {
+                          title: 'Area',
+                          key: 'area',
+                          render: (_: any, r: any) => {
+                            const area = areaOf(r.coordinates);
+                            return area ? (
+                              <span className="tabular-nums">{area.centerLat}, {area.centerLng} · {area.radiusKm} km</span>
+                            ) : (
+                              <Badge variant="warning">Not set</Badge>
+                            );
+                          },
+                        },
+                        {
                           title: 'Active Salespersons',
                           dataIndex: 'salespersonCount',
                           key: 'salespersonCount',
@@ -765,14 +854,23 @@ const SystemSettings: React.FC = () => {
                           key: 'actions',
                           render: (_: any, r: any) =>
                             isAdmin ? (
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                aria-label="Delete zone"
-                                loading={deleteZoneMutation.isPending}
-                                onClick={() => deleteZoneMutation.mutate(r.id)}
-                                icon={<Trash2 size={14} className="text-[#B91C1C]" />}
-                              />
+                              <div className="flex items-center gap-1">
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  aria-label={`Edit zone ${r.name}`}
+                                  onClick={() => openZoneEditor(r)}
+                                  icon={<Pencil size={14} />}
+                                />
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  aria-label="Delete zone"
+                                  loading={deleteZoneMutation.isPending}
+                                  onClick={() => deleteZoneMutation.mutate(r.id)}
+                                  icon={<Trash2 size={14} className="text-[#B91C1C]" />}
+                                />
+                              </div>
                             ) : null,
                         },
                       ]}
@@ -784,6 +882,58 @@ const SystemSettings: React.FC = () => {
           ]}
         />
       </Card>
+
+      <Modal
+        title={`Edit zone${editingZone ? ` — ${editingZone.name}` : ''}`}
+        open={!!editingZone}
+        onCancel={() => setEditingZone(null)}
+        footer={null}
+        width={480}
+        forceRender
+      >
+        <Form form={editZoneForm} layout="vertical" requiredMark={false} onFinish={(vals) => updateZoneMutation.mutate(vals)}>
+          <div className="grid grid-cols-2 gap-x-3">
+            <Form.Item name="name" label="Zone name" rules={[{ required: true, whitespace: true, message: 'Enter the zone name' }]}>
+              <Input />
+            </Form.Item>
+            <Form.Item name="city" label="City" rules={[{ required: true, whitespace: true, message: 'Enter the city' }]}>
+              <Input />
+            </Form.Item>
+            {(['centerLat', 'centerLng'] as const).map((key) => {
+              const isLat = key === 'centerLat';
+              const other = isLat ? 'centerLng' : 'centerLat';
+              return (
+                <Form.Item
+                  key={key}
+                  name={key}
+                  label={isLat ? 'Center latitude' : 'Center longitude'}
+                  dependencies={[other]}
+                  rules={[
+                    ({ getFieldValue }) => ({
+                      // A zone may stay without an area, but half a centre is a mistake
+                      required: getFieldValue(other) != null || !!areaOf(editingZone?.coordinates),
+                      message: `Enter the ${isLat ? 'latitude' : 'longitude'}`,
+                    }),
+                  ]}
+                >
+                  <InputNumber className="!w-full" step={0.01} min={isLat ? -90 : -180} max={isLat ? 90 : 180} placeholder={isLat ? 'e.g. 28.61' : 'e.g. 77.21'} />
+                </Form.Item>
+              );
+            })}
+          </div>
+          <Form.Item name="radiusKm" label="Distance from the center to each side" rules={[{ required: true, message: 'Enter a distance' }]}>
+            <InputNumber min={1} max={100} addonAfter="km" />
+          </Form.Item>
+          <div className="flex justify-end gap-2 pt-4 border-t border-[rgba(0,0,0,0.07)] dark:border-white/10">
+            <Button variant="secondary" onClick={() => setEditingZone(null)} disabled={updateZoneMutation.isPending}>
+              Cancel
+            </Button>
+            <Button variant="primary" type="submit" loading={updateZoneMutation.isPending}>
+              Save Zone
+            </Button>
+          </div>
+        </Form>
+      </Modal>
     </div>
   );
 };

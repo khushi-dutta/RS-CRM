@@ -1,26 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { List } from 'antd';
 import { Bell, CheckCheck, Trash2, Clock, Package, User } from 'lucide-react';
-import { api } from '../lib/api';
-import { useNotificationStore } from '../store/notificationStore';
+import { useNotifications } from '../hooks/useNotifications';
 import { formatDistanceToNow } from 'date-fns';
-import { NotificationDemo } from './NotificationDemo';
 import { SlideOverDrawer } from './ui/SlideOverDrawer';
 import { Button } from './ui/Button';
 import { StatusBadge } from './ui/Badge';
 import { EmptyState } from './ui/EmptyState';
 import '../styles/notifications.css';
-
-interface Notification {
-  id: string;
-  type: string;
-  title: string;
-  message: string;
-  isRead: boolean;
-  entityType?: string;
-  entityId?: string;
-  createdAt: string;
-}
 
 interface NotificationPanelProps {
   visible: boolean;
@@ -45,69 +32,16 @@ const getNotificationIcon = (type: string) => {
 };
 
 export const NotificationPanel: React.FC<NotificationPanelProps> = ({ visible, onClose }) => {
-  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const { notifications, unreadCount, load, markAsRead, markAllAsRead, remove } = useNotifications();
   const [loading, setLoading] = useState(false);
-  const [unreadCount, setUnreadCount] = useState(0);
-  const { setNotifications: setStoreNotifications } = useNotificationStore();
-
-  const fetchNotifications = async () => {
-    try {
-      setLoading(true);
-      const response = await api.get('/notifications');
-      setNotifications(response.data.notifications);
-      setUnreadCount(response.data.unreadCount);
-      setStoreNotifications(response.data.notifications);
-    } catch (error) {
-      console.error('Error fetching notifications:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   useEffect(() => {
-    if (visible) {
-      fetchNotifications();
-    }
-  }, [visible]);
-
-  const markAsRead = async (id: string) => {
-    try {
-      await api.patch(`/notifications/${id}/read`);
-      setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
-      setUnreadCount((prev) => Math.max(0, prev - 1));
-    } catch (error) {
-      console.error('Error marking notification as read:', error);
-    }
-  };
-
-  const markAllAsRead = async () => {
-    try {
-      await api.patch('/notifications/read-all');
-      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
-      setUnreadCount(0);
-    } catch (error) {
-      console.error('Error marking all notifications as read:', error);
-    }
-  };
-
-  const deleteNotification = async (id: string) => {
-    try {
-      await api.delete(`/notifications/${id}`);
-      const notification = notifications.find((n) => n.id === id);
-      setNotifications((prev) => prev.filter((n) => n.id !== id));
-      if (notification && !notification.isRead) {
-        setUnreadCount((prev) => Math.max(0, prev - 1));
-      }
-    } catch (error) {
-      console.error('Error deleting notification:', error);
-    }
-  };
-
-  const handleNotificationClick = (notification: Notification) => {
-    if (!notification.isRead) {
-      markAsRead(notification.id);
-    }
-  };
+    if (!visible) return;
+    setLoading(true);
+    load()
+      .catch((err) => console.error('Error fetching notifications:', err))
+      .finally(() => setLoading(false));
+  }, [visible, load]);
 
   return (
     <SlideOverDrawer
@@ -137,8 +71,6 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({ visible, o
         ) : null
       }
     >
-      <NotificationDemo onRefresh={fetchNotifications} />
-
       {loading ? (
         <div className="p-6 space-y-3">
           {Array.from({ length: 4 }).map((_, i) => (
@@ -149,7 +81,7 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({ visible, o
         <EmptyState
           icon={<Bell size={20} strokeWidth={1.5} />}
           title="No notifications yet"
-          description="Use the sample controls above to preview real-time alerts."
+          description="Updates about your work will appear here."
         />
       ) : (
         <List
@@ -157,7 +89,7 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({ visible, o
           renderItem={(notification) => (
             <div
               key={notification.id}
-              onClick={() => handleNotificationClick(notification)}
+              onClick={() => markAsRead(notification.id)}
               className={`flex items-start gap-3 px-5 py-3.5 border-b border-[rgba(0,0,0,0.07)] dark:border-white/10 cursor-pointer hover:bg-[#F5F5F7] dark:hover:bg-white/5 transition-colors ${
                 !notification.isRead ? 'bg-[rgba(0,113,227,0.04)]' : ''
               }`}
@@ -184,7 +116,7 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({ visible, o
                       aria-label="Delete notification"
                       onClick={(e) => {
                         e.stopPropagation();
-                        deleteNotification(notification.id);
+                        remove(notification.id);
                       }}
                       icon={<Trash2 size={14} strokeWidth={1.5} />}
                     />

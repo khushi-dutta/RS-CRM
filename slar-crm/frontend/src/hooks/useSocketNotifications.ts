@@ -11,6 +11,7 @@ export function useSocketNotifications() {
   const user = useAuthStore((s) => s.user);
   const accessToken = useAuthStore((s) => s.accessToken);
   const addNotification = useNotificationStore((s) => s.addNotification);
+  const loadNotifications = useNotificationStore((s) => s.load);
   const queryClient = useQueryClient();
 
   useEffect(() => {
@@ -32,6 +33,19 @@ export function useSocketNotifications() {
         duration: 5,
       });
     });
+
+    // Notifications saved together (a deal closed, parts dispatched): reload the list once they are stored
+    let reloadTimer: ReturnType<typeof setTimeout> | undefined;
+    socket.on('notifications_changed', (data: { items?: { title: string; message: string }[] }) => {
+      for (const item of (data?.items ?? []).slice(0, 3)) {
+        antdNotification.open({ message: item.title, description: item.message, placement: 'topRight', duration: 5 });
+      }
+      clearTimeout(reloadTimer);
+      reloadTimer = setTimeout(() => void loadNotifications().catch(() => undefined), 1000);
+    });
+
+    // In case the connection dropped for a while, the list is also refreshed every two minutes
+    const poll = setInterval(() => void loadNotifications().catch(() => undefined), 120_000);
 
     socket.on('escalation_triggered', (data: any) => {
       // High-priority alert
@@ -55,8 +69,10 @@ export function useSocketNotifications() {
     });
 
     return () => {
+      clearTimeout(reloadTimer);
+      clearInterval(poll);
       socket?.disconnect();
       socket = null;
     };
-  }, [user?.id, accessToken, queryClient, addNotification]);
+  }, [user?.id, accessToken, queryClient, addNotification, loadNotifications]);
 }

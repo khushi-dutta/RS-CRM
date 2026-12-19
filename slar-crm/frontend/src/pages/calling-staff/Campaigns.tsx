@@ -105,7 +105,11 @@ const Campaigns: React.FC = () => {
 
       if (mappedContacts.length > 0) {
         const records = mappedContacts.map((m) => ({ ...m, campaignId: newCamp.id, source: 'EXCEL_UPLOAD' }));
-        await bulkUpload.mutateAsync(records);
+        const { inserted, attached } = await bulkUpload.mutateAsync(records);
+        const left = records.length - inserted - attached;
+        if (left > 0) {
+          message.warning(`${left} of ${records.length} contacts were not added: they are leads already, belong to another campaign, or are incomplete.`, 8);
+        }
       }
 
       message.info('Campaign saved as draft. Automated WhatsApp & Email dispatch is coming soon.');
@@ -197,7 +201,7 @@ const Campaigns: React.FC = () => {
           Campaigns
         </h1>
         <p className="text-[13.5px] text-[#6E6E73] mt-0.5 mb-0">
-          Launch and monitor WhatsApp and email outreach sequences
+          Prepare WhatsApp and email campaigns. Sending them is coming soon.
         </p>
       </div>
 
@@ -219,6 +223,8 @@ const Campaigns: React.FC = () => {
           onTabChange: setStatusTab,
           tabs: [
             { key: 'ALL', label: 'All', count: campaigns.length },
+            { key: 'DRAFT', label: 'Draft', count: campaigns.filter((c: any) => c.status === 'DRAFT').length },
+            { key: 'PAUSED', label: 'Paused', count: campaigns.filter((c: any) => c.status === 'PAUSED').length },
             { key: 'RUNNING', label: 'Running', count: campaigns.filter((c: any) => c.status === 'RUNNING').length },
             { key: 'SCHEDULED', label: 'Scheduled', count: campaigns.filter((c: any) => c.status === 'SCHEDULED').length },
             { key: 'COMPLETED', label: 'Completed', count: campaigns.filter((c: any) => c.status === 'COMPLETED').length },
@@ -238,7 +244,7 @@ const Campaigns: React.FC = () => {
             onBack={() => setCurrentStep((c) => Math.max(0, c - 1))}
             backDisabled={currentStep === 0}
             onNext={currentStep < 2 ? handleNext : handleFinish}
-            nextLabel={currentStep < 2 ? 'Continue' : 'Create & Launch'}
+            nextLabel={currentStep < 2 ? 'Continue' : 'Save Draft'}
             nextLoading={createCampaign.isPending || bulkUpload.isPending}
           />
         }

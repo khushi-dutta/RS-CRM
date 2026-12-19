@@ -83,6 +83,7 @@ const mockPrisma: any = {
   },
   systemSetting: {
     findUnique: jest.fn(async ({ where }: any) => settings.get(where.key) || null),
+    findMany: jest.fn(async () => []),
     upsert: jest.fn(async ({ where, update, create }: any) => {
       const next = settings.get(where.key) ? { ...settings.get(where.key), ...update } : create;
       settings.set(where.key, next);

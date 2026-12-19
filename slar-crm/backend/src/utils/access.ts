@@ -72,6 +72,19 @@ export async function assertNotCustomer(leadId: string) {
   }
 }
 
+const CANCELLED_PREFIX = 'CANCELLED_CUSTOMER_';
+
+/** Cancelled customers keep their records, but nobody has work left with them and they owe nothing. */
+export async function cancelledCustomerIds(): Promise<string[]> {
+  const settings = await prisma.systemSetting.findMany({ where: { key: { startsWith: CANCELLED_PREFIX } }, select: { key: true } });
+  return settings.map((s) => s.key.slice(CANCELLED_PREFIX.length));
+}
+
+export async function assertNotCancelled(customerId: string, db: Pick<typeof prisma, 'systemSetting'> = prisma) {
+  const cancelled = await db.systemSetting.findUnique({ where: { key: CANCELLED_PREFIX + customerId } });
+  if (cancelled) throw new HttpError(409, 'CUSTOMER_CANCELLED', 'This customer has been cancelled');
+}
+
 /** Dealers see only their own customers; field staff see only customers assigned to them. */
 export function customerScope(user: JwtPayload) {
   const where: any = {};

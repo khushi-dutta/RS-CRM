@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { sendServerError } from '../utils/server-error';
 import { AuthenticatedRequest } from '../middlewares/auth';
 import AIVoiceAgentService from '../services/ai-voice-agent.service';
 import { prisma } from '../lib/clients';
@@ -54,7 +55,7 @@ export const uploadAndStartCampaign = async (req: AuthenticatedRequest, res: Res
     });
   } catch (error: any) {
     console.error('Upload campaign error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    sendServerError(res, error);
   }
 };
 
@@ -101,7 +102,7 @@ export const getCampaignStatus = async (req: AuthenticatedRequest, res: Response
     });
   } catch (error: any) {
     console.error('Get campaign status error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    sendServerError(res, error);
   }
 };
 
@@ -141,7 +142,7 @@ export const getCallLogs = async (req: AuthenticatedRequest, res: Response) => {
     });
   } catch (error: any) {
     console.error('Get call logs error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    sendServerError(res, error);
   }
 };
 
@@ -158,7 +159,7 @@ export const handleVoiceWebhook = async (req: Request, res: Response) => {
     res.json({ success: true, message: 'Webhook processed' });
   } catch (error: any) {
     console.error('Webhook error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    sendServerError(res, error);
   }
 };
 
@@ -208,7 +209,7 @@ export const getAgentConfig = async (req: AuthenticatedRequest, res: Response) =
     res.json({ success: true, data: config });
   } catch (error: any) {
     console.error('Get agent config error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    sendServerError(res, error);
   }
 };
 
@@ -237,7 +238,7 @@ export const testAgentCall = async (req: AuthenticatedRequest, res: Response) =>
     });
   } catch (error: any) {
     console.error('Test call error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    sendServerError(res, error);
   }
 };
 

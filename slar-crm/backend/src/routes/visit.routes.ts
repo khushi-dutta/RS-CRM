@@ -15,7 +15,7 @@ router.use(authenticate);
 // List, Schedules & Top-level Operations
 router.get('/', listVisits);
 router.post('/', authorize(...VISIT_SCHEDULERS), scheduleVisit);
-router.get('/my-route', authorize(UserRole.SALESPERSON), getMyRoute);
+router.get('/my-route', authorize(UserRole.SALESPERSON, UserRole.ADMIN, UserRole.DEALER_ADMIN), getMyRoute);
 router.get('/dashboard-stats', getSalesDashboardStats);
 router.get('/calendar', getCalendar);
 

@@ -286,10 +286,12 @@ export default function TasksPage() {
       title: 'Due Date',
       dataIndex: 'dueDate',
       key: 'dueDate',
-      render: (date: string) => {
+      render: (date: string, task: any) => {
         if (!date) return <span className="text-[#86868B]">—</span>;
         const dueDate = dayjs(date);
-        const isOverdue = dueDate.isBefore(dayjs()) && dueDate.isValid();
+        // A finished or cancelled task is never late
+        const isOpen = task?.status !== 'COMPLETED' && task?.status !== 'CANCELLED';
+        const isOverdue = isOpen && dueDate.isBefore(dayjs()) && dueDate.isValid();
         return (
           <span className={`tabular-nums ${isOverdue ? 'text-[#B91C1C] font-semibold' : 'text-[#6E6E73]'}`}>
             {dueDate.format('MMM DD, YYYY')}

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Modal, Form, Input, DatePicker, Select, message } from "antd";
-import { useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import dayjs from "dayjs";
 import { api } from "../lib/api";
 import { Button } from "./ui/Button";
@@ -9,7 +9,6 @@ interface ScheduleVisitModalProps {
   visible: boolean;
   lead?: any;
   customer?: any;
-  leads?: any[];
   onClose: () => void;
   onSuccess?: () => void;
 }
@@ -21,7 +20,6 @@ export const ScheduleVisitModal: React.FC<ScheduleVisitModalProps> = ({
   visible,
   lead,
   customer,
-  leads,
   onClose,
   onSuccess,
 }) => {
@@ -30,9 +28,25 @@ export const ScheduleVisitModal: React.FC<ScheduleVisitModalProps> = ({
   const queryClient = useQueryClient();
   const target = lead || customer;
 
+  // Without a given lead the user picks one; the server searches all of them
+  const [searchTerm, setSearchTerm] = useState("");
+  const [search, setSearch] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(searchTerm.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
+  const { data: leads = [], isFetching } = useQuery<any[]>({
+    queryKey: ["visit-lead-options", search],
+    queryFn: async () =>
+      (await api.get("/leads", { params: { limit: 50, search: search || undefined } })).data.data.leads,
+    enabled: visible && !target,
+    placeholderData: keepPreviousData,
+  });
+
   useEffect(() => {
     if (visible) {
       form.resetFields();
+      setSearchTerm("");
       form.setFieldsValue({ address: addressOf(target) });
     }
   }, [visible, target?.id, form]);
@@ -48,7 +62,7 @@ export const ScheduleVisitModal: React.FC<ScheduleVisitModalProps> = ({
         notes: values.notes,
       });
       message.success("Visit scheduled and added to the route");
-      ["my-route", "sales-leads", "my-leads-summary", "lead"].forEach((key) =>
+      ["my-route", "sales-leads", "my-leads-summary", "sales-dashboard-stats", "visit-lead-options", "lead"].forEach((key) =>
         queryClient.invalidateQueries({ queryKey: [key] })
       );
       onSuccess?.();
@@ -84,12 +98,14 @@ export const ScheduleVisitModal: React.FC<ScheduleVisitModalProps> = ({
           <Form.Item name="leadId" label="Lead" rules={[{ required: true, message: "Please choose a lead" }]}>
             <Select
               showSearch
-              optionFilterProp="label"
-              placeholder="Choose a lead"
-              options={(leads || [])
+              filterOption={false}
+              onSearch={setSearchTerm}
+              loading={isFetching}
+              placeholder="Search by name or phone"
+              options={leads
                 .filter((l) => l.status !== "WON")
                 .map((l) => ({ value: l.id, label: `${l.name} (${l.phone})` }))}
-              onChange={(id) => form.setFieldsValue({ address: addressOf(leads?.find((l) => l.id === id)) })}
+              onChange={(id) => form.setFieldsValue({ address: addressOf(leads.find((l) => l.id === id)) })}
             />
           </Form.Item>
         )}

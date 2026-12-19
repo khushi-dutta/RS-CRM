@@ -79,6 +79,14 @@ export const authorize = (...roles: UserRole[]) => {
   };
 };
 
+/** For what belongs to the whole company, such as the holiday calendar: a dealer's people may not change it. */
+export const mainCompanyOnly = (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  if (req.user?.dealerId) {
+    return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Only the main company can change this' } });
+  }
+  next();
+};
+
 export const dealerScope = (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   if (req.user?.dealerId) {
     if (req.method === 'GET') {

@@ -6,7 +6,7 @@
 import { AppStatus, BOMCategory, LoanStatus, Prisma, TxType } from '@prisma/client';
 import { JwtPayload, UserRole } from '@slar-crm/shared';
 import { prisma } from '../lib/clients';
-import { HttpError, customerScope, findCustomerForUser } from '../utils/access';
+import { HttpError, assertNotCancelled, cancelledCustomerIds, customerScope, findCustomerForUser } from '../utils/access';
 
 type Tx = Prisma.TransactionClient;
 type CustomerRef = { id: string; name: string; customerCode: string; dealerId: string | null };
@@ -66,8 +66,7 @@ const nameOf = (customer: CustomerRef) => `${customer.name} (${customer.customer
 
 /** Locks the customer until the transaction ends, so two people cannot do the same step at once. */
 async function lockActiveCustomer(tx: Tx, id: string) {
-  const cancelled = await tx.systemSetting.findUnique({ where: { key: `CANCELLED_CUSTOMER_${id}` } });
-  if (cancelled) throw new HttpError(409, 'CUSTOMER_CANCELLED', 'This customer has been cancelled');
+  await assertNotCancelled(id, tx);
   const { count } = await tx.customer.updateMany({ where: { id, status: 'ACTIVE' }, data: { updatedAt: new Date() } });
   if (!count) throw new HttpError(409, 'ALREADY_INSTALLED', 'This customer is already installed');
 }
@@ -188,6 +187,7 @@ export async function updateChecklist(user: JwtPayload, customerId: string, body
   }
 
   return prisma.$transaction(async (tx) => {
+    await assertNotCancelled(customerId, tx);
     const before = await ensureChecklist(tx, customerId, customer.assignedDocumentation || user.id);
     let after = await tx.documentationChecklist.update({ where: { customerId }, data });
     const isComplete = checklistPercent(after) === 100;
@@ -452,7 +452,7 @@ export async function saveSurvey(user: JwtPayload, body: any) {
 /** Surveyed customers whose parts are still in the warehouse, with what is missing for each. */
 export async function getPipeline(user: JwtPayload) {
   const customers = await prisma.customer.findMany({
-    where: { ...customerScope(user), status: 'ACTIVE', bomItems: { some: { status: { not: 'DISPATCHED' } } } },
+    where: { ...customerScope(user), id: { notIn: await cancelledCustomerIds() }, status: 'ACTIVE', bomItems: { some: { status: { not: 'DISPATCHED' } } } },
     select: {
       id: true, name: true, customerCode: true, city: true, dealerId: true,
       installationUser: { select: { name: true } },
@@ -544,7 +544,7 @@ export async function completeInstallation(user: JwtPayload, customerId: string,
     const items = await tx.bOMItem.findMany({ where: { customerId }, select: { status: true } });
     if (!items.length) throw new HttpError(409, 'SURVEY_PENDING', 'Do the site survey first');
     if (items.some((i) => i.status !== 'DISPATCHED')) {
-      throw new HttpError(409, 'MATERIAL_PENDING', 'The warehouse has not dispatched the parts for this customer yet');
+      throw new HttpError(409, 'MATERIAL_PENDING', 'Some parts have not reached the site yet. The warehouse has to send them first');
     }
 
     await tx.customer.update({ where: { id: customerId }, data: { status: 'INSTALLATION_DONE' } });
@@ -646,7 +646,22 @@ export async function confirmDispatchDelivery(
     throw new HttpError(400, 'VALIDATION_ERROR', 'List the missing parts or explain the delivery discrepancy');
   }
 
+  // The parts reported missing, as the warehouse knows them
+  const sent = (Array.isArray(dispatch.items) ? dispatch.items : []) as { itemName: string; sku: string; quantity: number; unit: string }[];
+  const missingSkus = [...new Set(sent
+    .filter((it) => missingItems.some((m) => m === it.sku || m === it.itemName || m.startsWith(`${it.itemName} (`)))
+    .map((it) => it.sku))];
+
   return prisma.$transaction(async (tx) => {
+    // Missing parts go back on the warehouse's list to be sent again, and the installation waits for them
+    if (missingSkus.length) {
+      await assertNotCancelled(dispatch.customer.id, tx);
+      await tx.bOMItem.updateMany({
+        where: { customerId: dispatch.customer.id, sku: { in: missingSkus }, status: 'DISPATCHED' },
+        data: { status: 'PENDING' },
+      });
+    }
+
     const nextNotes = hasShortage
       ? `[SHORTAGE REPORTED] ${missingItems.length ? `Missing: ${missingItems.join(', ')}. ` : ''}${noteText || ''}`.trim()
       : noteText || dispatch.notes;
@@ -660,7 +675,7 @@ export async function confirmDispatchDelivery(
     });
 
     const summary = hasShortage
-      ? `Installer reported missing parts on dispatch: ${missingItems.join(', ') || noteText}`
+      ? `Installer reported missing parts on dispatch: ${missingItems.join(', ') || noteText}${missingSkus.length ? '. They are back on the warehouse list to be sent again' : ''}`
       : `All dispatched parts confirmed delivered at site${noteText ? `. ${noteText}` : ''}`;
 
     await tx.timelineEvent.create({
@@ -709,6 +724,13 @@ export async function cancelCustomer(
   const returnStock = Boolean(body?.returnStock);
 
   return prisma.$transaction(async (tx) => {
+    const paid = (await tx.payment.aggregate({ where: { customerId }, _sum: { amount: true } }))._sum.amount ?? 0;
+    if (refundAmount > paid + 0.01) {
+      throw invalid(paid > 0
+        ? `The refund cannot be more than the ₹${paid.toLocaleString('en-IN')} this customer has paid`
+        : 'This customer has not paid anything, so there is nothing to refund');
+    }
+
     let returnedItemsCount = 0;
 
     if (returnStock) {
@@ -744,6 +766,8 @@ export async function cancelCustomer(
       },
       data: { status: 'CANCELLED' },
     });
+
+    await tx.visit.updateMany({ where: { customerId, status: 'SCHEDULED' }, data: { status: 'CANCELLED' } });
 
     // Zero out unpaid DRAFT invoices (preserving paid invoices for accounting/refund audit)
     await tx.invoice.updateMany({
@@ -794,9 +818,14 @@ export async function cancelCustomer(
 // ─── Installer's lists ────────────────────────────────────────────────────────
 
 export async function getInstallerCustomers(user: JwtPayload) {
+  const notCancelled = { id: { notIn: await cancelledCustomerIds() } };
   const customers = await prisma.customer.findMany({
     // An installer gets their own customers; others see everyone who has an installer
-    where: user.role === UserRole.INSTALLATION ? customerScope(user) : { ...customerScope(user), assignedInstallation: { not: null } },
+    where: {
+      ...customerScope(user),
+      ...notCancelled,
+      ...(user.role === UserRole.INSTALLATION ? {} : { assignedInstallation: { not: null } }),
+    },
     select: {
       id: true, name: true, customerCode: true, phone: true, address: true, city: true, lat: true, lng: true, status: true,
       installationUser: { select: { name: true } },
@@ -846,7 +875,7 @@ export async function getInstallerRoute(user: JwtPayload) {
     where: {
       assignedTo: user.id,
       visitType: 'SITE_SURVEY',
-      customerId: { not: null },
+      customerId: { not: null, notIn: await cancelledCustomerIds() },
       OR: [
         { status: { in: ['SCHEDULED', 'CHECKED_IN'] }, scheduledAt: { lt: dayEnd } },
         { status: 'COMPLETED', scheduledAt: { gte: dayStart, lt: dayEnd } },

@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { publicError } from '../utils/server-error';
 import { AuthenticatedRequest } from '../middlewares/auth';
 import { prisma } from '../lib/clients';
 import aiVoiceService from '../services/ai-voice.service';
@@ -28,7 +29,7 @@ export class AIVoiceCampaignController {
       res.json(campaign);
     } catch (error: any) {
       console.error('Error creating campaign:', error);
-      res.status(500).json({ error: error.message });
+      res.status(publicError(error).status).json({ error: publicError(error).message });
     }
   }
 
@@ -66,7 +67,7 @@ export class AIVoiceCampaignController {
       res.json(campaigns);
     } catch (error: any) {
       console.error('Error fetching campaigns:', error);
-      res.status(500).json({ error: error.message });
+      res.status(publicError(error).status).json({ error: publicError(error).message });
     }
   }
 
@@ -102,7 +103,7 @@ export class AIVoiceCampaignController {
       res.json(campaign);
     } catch (error: any) {
       console.error('Error fetching campaign:', error);
-      res.status(500).json({ error: error.message });
+      res.status(publicError(error).status).json({ error: publicError(error).message });
     }
   }
 
@@ -143,7 +144,7 @@ export class AIVoiceCampaignController {
       });
     } catch (error: any) {
       console.error('Error uploading contacts:', error);
-      res.status(500).json({ error: error.message });
+      res.status(publicError(error).status).json({ error: publicError(error).message });
     }
   }
 
@@ -162,7 +163,7 @@ export class AIVoiceCampaignController {
       });
     } catch (error: any) {
       console.error('Error starting campaign:', error);
-      res.status(500).json({ error: error.message });
+      res.status(publicError(error).status).json({ error: publicError(error).message });
     }
   }
 
@@ -181,7 +182,7 @@ export class AIVoiceCampaignController {
       });
     } catch (error: any) {
       console.error('Error pausing campaign:', error);
-      res.status(500).json({ error: error.message });
+      res.status(publicError(error).status).json({ error: publicError(error).message });
     }
   }
 
@@ -200,7 +201,7 @@ export class AIVoiceCampaignController {
       });
     } catch (error: any) {
       console.error('Error resuming campaign:', error);
-      res.status(500).json({ error: error.message });
+      res.status(publicError(error).status).json({ error: publicError(error).message });
     }
   }
 
@@ -216,7 +217,7 @@ export class AIVoiceCampaignController {
       res.json(stats);
     } catch (error: any) {
       console.error('Error fetching campaign stats:', error);
-      res.status(500).json({ error: error.message });
+      res.status(publicError(error).status).json({ error: publicError(error).message });
     }
   }
 
@@ -242,7 +243,7 @@ export class AIVoiceCampaignController {
       res.json(calls);
     } catch (error: any) {
       console.error('Error fetching calls:', error);
-      res.status(500).json({ error: error.message });
+      res.status(publicError(error).status).json({ error: publicError(error).message });
     }
   }
 
@@ -268,7 +269,7 @@ export class AIVoiceCampaignController {
       res.json(call);
     } catch (error: any) {
       console.error('Error fetching call:', error);
-      res.status(500).json({ error: error.message });
+      res.status(publicError(error).status).json({ error: publicError(error).message });
     }
   }
 
@@ -285,7 +286,7 @@ export class AIVoiceCampaignController {
       res.json({ success: true });
     } catch (error: any) {
       console.error('Error handling webhook:', error);
-      res.status(500).json({ error: error.message });
+      res.status(publicError(error).status).json({ error: publicError(error).message });
     }
   }
 
@@ -308,7 +309,7 @@ export class AIVoiceCampaignController {
       });
     } catch (error: any) {
       console.error('Error converting call:', error);
-      res.status(500).json({ error: error.message });
+      res.status(publicError(error).status).json({ error: publicError(error).message });
     }
   }
 
@@ -326,7 +327,7 @@ export class AIVoiceCampaignController {
       res.json({ message: 'Campaign deleted successfully' });
     } catch (error: any) {
       console.error('Error deleting campaign:', error);
-      res.status(500).json({ error: error.message });
+      res.status(publicError(error).status).json({ error: publicError(error).message });
     }
   }
 }

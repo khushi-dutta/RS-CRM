@@ -27,6 +27,7 @@ import type { RoofSection } from '../../components/solar-designer/RoofMapper';
 import { api } from '../../lib/api';
 import { generateSLDConfiguration, SLDConfiguration } from '../../utils/sld-calculator';
 import SLDViewer from '../../components/solar-designer/SLDViewer';
+import { errorText, saveFile } from '../../lib/documents';
 import { useShareProposal } from '../../components/proposal/useShareProposal';
 
 const { Title, Text } = Typography;
@@ -857,8 +858,12 @@ export default function SolarDesigner() {
   };
 
   const proposalAction = useMutation({
-    mutationFn: async (action: 'save' | 'link' | 'send' | 'accept') => {
+    mutationFn: async (action: 'save' | 'pdf' | 'link' | 'send' | 'accept') => {
       const id = await saveProposal();
+      if (action === 'pdf') {
+        const res = await api.get(`/proposals/${id}/pdf`, { responseType: 'blob' });
+        saveFile(res.data, `Solar proposal - ${leadData?.name || 'customer'}.pdf`);
+      }
       if (action === 'link') await share(id, { markSent: false });
       if (action === 'send') await share(id, { markSent: true });
       if (action === 'accept') await api.post(`/proposals/${id}/accept`);
@@ -868,9 +873,10 @@ export default function SolarDesigner() {
       if (action === 'save') message.success('Proposal saved');
       if (action === 'accept') navigate(`/salesperson/leads/${leadId}?closeDeal=1`);
     },
-    onError: (err: any) => message.error(err.response?.data?.error?.message || 'The proposal was not saved. Please try again.'),
+    onError: (err: any, action) =>
+      message.error(errorText(err, action === 'pdf' ? 'The PDF could not be downloaded. Please try again.' : 'The proposal was not saved. Please try again.')),
   });
-  const actionProps = (action: 'save' | 'link' | 'send' | 'accept') => ({
+  const actionProps = (action: 'save' | 'pdf' | 'link' | 'send' | 'accept') => ({
     disabled: !leadId || (proposalAction.isPending && proposalAction.variables !== action),
     loading: proposalAction.isPending && proposalAction.variables === action,
     onClick: () => proposalAction.mutate(action),
@@ -898,15 +904,16 @@ export default function SolarDesigner() {
       )}
 
       {/* Summary preview card */}
-      <Card bordered={false} className="!bg-[#1D1D1F] text-white">
+      {/* Not a Card: the global .ant-card style forces a light background */}
+      <div className="rounded-[12px] p-5 bg-[#1D1D1F] text-white">
         <div className="flex justify-between items-start">
           <div>
-            <div className="text-apple-gray text-sm">Solar Installation Proposal</div>
+            <div className="text-slate-400 text-sm">Solar Installation Proposal</div>
             <div className="text-2xl font-bold mt-1">{fmtKw(state.systemKw)} Rooftop Solar System</div>
             <div className="text-slate-300 mt-1">{leadData?.name || 'Customer'} · {address || 'Site Address'}</div>
           </div>
           <div className="text-right">
-            <div className="text-apple-gray text-xs">Prepared</div>
+            <div className="text-slate-400 text-xs">Prepared</div>
             <div className="text-sm font-medium">{new Date().toLocaleDateString('en-IN', { day:'numeric', month:'long', year:'numeric' })}</div>
           </div>
         </div>
@@ -919,12 +926,12 @@ export default function SolarDesigner() {
             { label: 'Payback', value: `${state.paybackYears} yrs` },
           ].map(item => (
             <Col key={item.label} span={6}>
-              <div className="text-apple-gray text-xs">{item.label}</div>
+              <div className="text-slate-400 text-xs">{item.label}</div>
               <div className="text-white font-bold">{item.value}</div>
             </Col>
           ))}
         </Row>
-      </Card>
+      </div>
 
       {/* Action buttons */}
       <Row gutter={[12, 12]}>
@@ -940,8 +947,7 @@ export default function SolarDesigner() {
           </Button>
         </Col>
         <Col xs={24} sm={6}>
-          <Button block size="large" icon={<DownloadOutlined />} type="default"
-            onClick={() => message.info('PDF download requires react-pdf renderer to be fully initialized')}>
+          <Button block size="large" icon={<DownloadOutlined />} type="default" {...actionProps('pdf')}>
             Download PDF
           </Button>
         </Col>

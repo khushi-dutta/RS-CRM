@@ -2,13 +2,13 @@ import { NextFunction, Response } from 'express';
 import { prisma } from '../lib/clients';
 import { AuthenticatedRequest } from '../middlewares/auth';
 import { checklistPercent, ensureChecklist, updateChecklist as saveChecklist } from '../services/fulfilment.service';
-import { customerScope, findCustomerForUser } from '../utils/access';
+import { cancelledCustomerIds, customerScope, findCustomerForUser } from '../utils/access';
 
 export const getMyCustomers = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
     const customers = await prisma.customer.findMany({
       // Admins and project heads see every customer that has a documentation officer
-      where: { assignedDocumentation: { not: null }, ...customerScope(req.user!) },
+      where: { assignedDocumentation: { not: null }, ...customerScope(req.user!), id: { notIn: await cancelledCustomerIds() } },
       select: {
         id: true, name: true, customerCode: true, phone: true, status: true, createdAt: true,
         docChecklist: true,

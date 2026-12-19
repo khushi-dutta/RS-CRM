@@ -24,6 +24,8 @@ interface PayrollRow {
   deductions: number;
   overtimePay: number;
   finalPayout: number;
+  joinedOn?: string;
+  leftOn?: string | null;
 }
 
 const Payroll: React.FC = () => {
@@ -113,6 +115,11 @@ const Payroll: React.FC = () => {
           <div className="text-[11px] uppercase tracking-[0.04em] text-[#6E6E73]">
             {r.role?.replace(/_/g, ' ')}
           </div>
+          {/* Paid only for the days they belonged to the company this month */}
+          {r.joinedOn?.startsWith(selectedMonth.format('YYYY-MM')) && (
+            <div className="text-[11px] text-[#0071E3]">Joined {dayjs(r.joinedOn).format('DD MMM')}</div>
+          )}
+          {r.leftOn && <div className="text-[11px] text-[#B45309]">Left {dayjs(r.leftOn).format('DD MMM')}</div>}
         </div>
       ),
     },

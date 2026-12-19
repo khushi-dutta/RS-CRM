@@ -307,8 +307,11 @@ export const CustomerPage: React.FC = () => {
   };
 
   const amountPaid = invoices.reduce((sum: number, i: any) => sum + i.paidAmount, 0);
-  const balanceDue = invoices.reduce((sum: number, i: any) => sum + i.dueAmount, 0);
-  const openInvoices = invoices.filter((i: any) => i.dueAmount > 0);
+  const contractTotal = invoices.reduce((sum: number, i: any) => sum + i.paidAmount + i.dueAmount, 0);
+  // Nobody pays the open invoices of a cancelled customer any more
+  const openInvoices = customer.isCancelled ? [] : invoices.filter((i: any) => i.dueAmount > 0);
+  const balanceDue = openInvoices.reduce((sum: number, i: any) => sum + i.dueAmount, 0);
+  const received = payments.reduce((sum: number, p: any) => sum + p.amount, 0);
   const payingInvoice = openInvoices.find((i: any) => i.id === paymentInvoiceId);
   const openPayment = () => {
     paymentForm.resetFields();
@@ -324,7 +327,7 @@ export const CustomerPage: React.FC = () => {
     { title: 'Installation', done: customer.status !== 'ACTIVE' },
     { title: 'Completed', done: customer.status === 'COMPLETED' },
   ];
-  const nextStep = NEXT_STEP[stage];
+  const nextStep = customer.isCancelled ? undefined : NEXT_STEP[stage];
   const needsInstaller = !customer.installationUser && ['SURVEY', 'MATERIAL', 'INSTALLATION'].includes(stage);
   const currentStep = steps.findIndex((s) => !s.done);
 
@@ -479,16 +482,16 @@ export const CustomerPage: React.FC = () => {
           <>
             <KpiCard
               label="Total Contract"
-              value={invoices.length ? formatCurrency(amountPaid + balanceDue) : 'No invoice'}
+              value={invoices.length ? formatCurrency(contractTotal) : 'No invoice'}
               trend={`${invoices.length} invoice${invoices.length === 1 ? '' : 's'}`}
               trendVariant="info"
               icon={<IndianRupee size={16} strokeWidth={1.5} />}
             />
             <KpiCard
               label="Balance Due"
-              value={invoices.length ? (balanceDue <= 0 ? 'Paid in Full' : formatCurrency(balanceDue)) : '—'}
+              value={invoices.length ? (customer.isCancelled ? 'Cancelled' : balanceDue <= 0 ? 'Paid in Full' : formatCurrency(balanceDue)) : '—'}
               trend={`Paid: ${formatCurrency(amountPaid)}`}
-              trendVariant={balanceDue <= 0 && invoices.length ? 'success' : 'warning'}
+              trendVariant={customer.isCancelled ? 'neutral' : balanceDue <= 0 && invoices.length ? 'success' : 'warning'}
               icon={<CreditCard size={16} strokeWidth={1.5} />}
             />
           </>
@@ -502,7 +505,7 @@ export const CustomerPage: React.FC = () => {
       </KpiStrip>
 
       {/* Fulfillment Journey Grid */}
-      <Card title="Fulfillment Journey" subtitle={nextStep ? nextStep.text : 'All milestone stages are complete'}>
+      <Card title="Fulfillment Journey" subtitle={customer.isCancelled ? 'Stopped because the customer was cancelled' : nextStep ? nextStep.text : 'All milestone stages are complete'}>
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
           {steps.map((s, idx) => {
             const active = currentStep === idx;
@@ -697,7 +700,10 @@ export const CustomerPage: React.FC = () => {
                         {inv.invoiceNumber}
                       </div>
                       <div className="mt-1">
-                        <StatusBadge status={inv.status} label={humanize(inv.status)} />
+                        <StatusBadge
+                          status={customer.isCancelled && inv.status !== 'PAID' ? 'CANCELLED' : inv.status}
+                          label={customer.isCancelled && inv.status !== 'PAID' ? 'Cancelled' : humanize(inv.status)}
+                        />
                       </div>
                     </div>
                     <div className="text-right shrink-0">
@@ -740,7 +746,7 @@ export const CustomerPage: React.FC = () => {
                   <div className="text-[13px] text-[#86868B] py-2">No payments recorded yet</div>
                 )}
 
-                {invoices.length > 0 && (
+                {invoices.length > 0 && !customer.isCancelled && (
                   <div
                     className={`p-3.5 rounded-[10px] flex justify-between items-center border ${
                       balanceDue <= 0
@@ -990,7 +996,19 @@ export const CustomerPage: React.FC = () => {
           >
             <Input.TextArea rows={3} placeholder="Customer cancelled project due to..." />
           </Form.Item>
-          <Form.Item name="refundAmount" label="Planned Refund Amount (₹)">
+          <Form.Item
+            name="refundAmount"
+            label="Planned Refund Amount (₹)"
+            extra={can.viewFinance && `${formatCurrency(received)} received from this customer`}
+            rules={[
+              {
+                validator: (_, value) =>
+                  can.viewFinance && value > received
+                    ? Promise.reject(new Error('The refund cannot be more than the customer has paid'))
+                    : Promise.resolve(),
+              },
+            ]}
+          >
             <InputNumber min={0} className="w-full" />
           </Form.Item>
           <Form.Item name="returnStock" valuePropName="checked">

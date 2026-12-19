@@ -1,16 +1,11 @@
 import { Router } from 'express';
-import { authenticate, authorize } from '../middlewares/auth';
-import { UserRole } from '@slar-crm/shared';
+import { authenticate } from '../middlewares/auth';
 import { listUsers, updateUserPreferences, getUserPreferences } from '../controllers/user.controller';
 
 const router = Router();
 
-router.get(
-  '/',
-  authenticate,
-  authorize(UserRole.ADMIN, UserRole.CALLING_STAFF, UserRole.DEALER_ADMIN, UserRole.PROJECT_HEAD),
-  listUsers
-);
+// Everybody may list their colleagues, so that anyone can assign a task. Contact details only for leaders.
+router.get('/', authenticate, listUsers);
 
 router.get(
   '/me/preferences',

@@ -56,8 +56,9 @@ export interface InvoiceData {
   ifsc?: string;
 }
 
+// The built-in PDF fonts have no rupee sign: "₹" was printed as a small "1" in front of the amount
 function rupees(n: number): string {
-  return `₹${Math.round(n).toLocaleString('en-IN')}`;
+  return `Rs. ${Math.round(n).toLocaleString('en-IN')}`;
 }
 
 function numToWords(n: number): string {

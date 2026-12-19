@@ -120,7 +120,11 @@ export const useBulkUploadLeads = () => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (records: any[]) => (await api.post('/raw-leads/bulk', { records })).data.data,
-    onSuccess: () => qc.invalidateQueries(['rawLeads'] as any),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['rawLeads'] });
+      qc.invalidateQueries({ queryKey: ['campaigns'] });
+      qc.invalidateQueries({ queryKey: ['campaign'] });
+    },
   });
 };
 

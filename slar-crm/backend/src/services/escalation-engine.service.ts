@@ -4,6 +4,7 @@ import { prisma } from '../lib/clients';
 import { getIO } from '../lib/socket';
 import { sendNotification } from './notification.service';
 import { HttpError, escalationScope } from '../utils/access';
+import { getSlaSettings } from './settings.service';
 
 export interface EscalationEvent {
   taskId: string;
@@ -29,7 +30,8 @@ const DEFAULT_RULES: EscalationRule[] = [
     deduplicationWindowHours: 24,
   },
   {
-    daysOverdueThreshold: 5,
+    // The "4-day" escalation in Settings
+    daysOverdueThreshold: 4,
     escalationLevel: 2,
     notifyChannels: ['IN_APP', 'EMAIL'],
     deduplicationWindowHours: 24,
@@ -45,6 +47,14 @@ export class EscalationEngineService {
   async checkOverdueTasks(actor?: JwtPayload): Promise<EscalationEvent[]> {
     const now = new Date();
     const escalations: EscalationEvent[] = [];
+
+    // The two switches in Settings turn the 2-day (level 1) and 4-day (level 2) escalations off
+    const sla = await getSlaSettings();
+    const enabledLevels = new Set([
+      ...(sla.escalation2DayEnabled ? [1] : []),
+      ...(sla.escalation4DayEnabled ? [2] : []),
+    ]);
+    if (!enabledLevels.size) return escalations;
 
     // Find all overdue tasks (past due date, not completed/cancelled), scoped to actor's dealer if applicable
     const overdueTasks = await prisma.task.findMany({
@@ -69,7 +79,7 @@ export class EscalationEngineService {
       );
 
       // Find applicable rule
-      const applicableRule = this.getApplicableRule(daysPastDue);
+      const applicableRule = this.getApplicableRule(daysPastDue, enabledLevels);
       if (!applicableRule) continue;
 
       // Check deduplication: skip if already escalated within window
@@ -111,10 +121,10 @@ export class EscalationEngineService {
   /**
    * Get the applicable escalation rule for a given days-past-due value
    */
-  private getApplicableRule(daysPastDue: number): EscalationRule | null {
-    // Find the highest-level rule that applies
+  private getApplicableRule(daysPastDue: number, enabledLevels: Set<number>): EscalationRule | null {
+    // Find the highest-level rule that applies and is switched on
     const applicable = this.rules
-      .filter(r => daysPastDue >= r.daysOverdueThreshold)
+      .filter(r => daysPastDue >= r.daysOverdueThreshold && enabledLevels.has(r.escalationLevel))
       .sort((a, b) => b.escalationLevel - a.escalationLevel);
 
     return applicable[0] || null;

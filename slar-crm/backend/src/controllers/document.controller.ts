@@ -5,6 +5,7 @@ import { prisma } from '../lib/clients';
 import { AuthenticatedRequest } from '../middlewares/auth';
 import { HttpError, customerScope, documentScope, findCustomerForUser, requireCustomerPermission } from '../utils/access';
 import { signedFileUrl, uploadBufferToS3 } from '../utils/s3';
+import { remakeAgreement } from '../services/deal.service';
 
 export const downloadAllDocuments = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
@@ -20,43 +21,81 @@ export const downloadAllDocuments = async (req: AuthenticatedRequest, res: Respo
       return res.status(404).json({ success: false, error: 'No documents found for this customer' });
     }
 
-    // Set headers for ZIP download
-    res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', `attachment; filename=customer_${customerId}_documents.zip`);
-
-    const archive = archiver('zip', { zlib: { level: 9 } });
-
-    // Catch archiver warnings and errors
-    archive.on('warning', function (err) {
-      if (err.code === 'ENOENT') {
-        console.warn('Archiver warning:', err);
-      } else {
-        throw err;
-      }
-    });
-
-    archive.on('error', function (err) {
-      throw err;
-    });
-
-    // Pipe archive data to the response
-    archive.pipe(res);
-
-    // Fetch and append each document
+    // Every file is fetched first, so that the answer can say which ones could not be
+    const fetched: { name: string; data: Buffer }[] = [];
+    const failed: string[] = [];
     for (const doc of documents) {
+      const label = `${doc.type.replace(/_/g, ' ').toLowerCase()} (uploaded ${doc.createdAt.toISOString().slice(0, 10)})`;
       try {
         const url = await signedFileUrl(doc.url);
-        if (!url) continue; // never stored
-        const response = await axios({ method: 'GET', url, responseType: 'stream' });
-        const ext = doc.url.split('.').pop() || 'pdf';
-        archive.append(response.data, { name: `${doc.type}_${doc.id}.${ext}` });
-      } catch (e) {
-        console.error(`Failed to fetch doc ${doc.id}: `, e);
+        if (!url) { failed.push(`${label}: never stored`); continue; }
+        const response = await axios.get(url, { responseType: 'arraybuffer', timeout: 30000 });
+        const ext = (doc.url.split('?')[0].split('.').pop() || 'pdf').slice(0, 5);
+        fetched.push({ name: `${doc.type}_${doc.id}.${ext}`, data: Buffer.from(response.data) });
+      } catch (e: any) {
+        console.error(`Failed to fetch doc ${doc.id}: ${e?.message}`);
+        failed.push(`${label}: could not be fetched from storage`);
       }
     }
+    if (!fetched.length) {
+      throw new HttpError(502, 'FILES_UNAVAILABLE', 'None of the files could be fetched from storage. Try again later');
+    }
 
-    archive.finalize();
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename=customer_${customerId}_documents.zip`);
+    // The screen reads this to warn that the ZIP is incomplete
+    res.setHeader('X-Missing-Files', String(failed.length));
 
+    const archive = archiver('zip', { zlib: { level: 9 } });
+    archive.on('warning', (err) => console.warn('Archiver warning:', err));
+    archive.on('error', (err) => {
+      console.error('Archiver error:', err);
+      res.destroy(err);
+    });
+    archive.pipe(res);
+    for (const file of fetched) archive.append(file.data, { name: file.name });
+    if (failed.length) {
+      archive.append(`These files are missing from this ZIP:\n\n${failed.join('\n')}\n`, { name: 'MISSING_FILES.txt' });
+    }
+    await archive.finalize();
+
+  } catch (err) { next(err); }
+};
+
+/** Removes a wrongly uploaded document. Invoices stay: they are the customer's bill. */
+export const deleteDocument = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    requireCustomerPermission(req.user!, 'documents');
+    if (!['ADMIN', 'PROJECT_HEAD', 'DOCUMENTATION', 'DEALER_ADMIN'].includes(req.user!.role)) {
+      throw new HttpError(403, 'FORBIDDEN', 'Only the documentation team or an admin can delete documents');
+    }
+    const document = await prisma.document.findFirst({
+      where: { id: req.params.id, customer: customerScope(req.user!), ...documentScope(req.user!) },
+    });
+    if (!document) throw new HttpError(404, 'NOT_FOUND', 'Document not found');
+    if (document.type === 'INVOICE') {
+      throw new HttpError(409, 'INVOICE_DOCUMENT', 'An invoice cannot be deleted here');
+    }
+
+    await prisma.$transaction([
+      prisma.document.delete({ where: { id: document.id } }),
+      prisma.timelineEvent.create({
+        data: {
+          customerId: document.customerId,
+          eventType: 'DOCUMENT_DELETED',
+          description: `${document.type.replace(/_/g, ' ').toLowerCase()} deleted`,
+          performedBy: req.user!.id,
+        },
+      }),
+    ]);
+    res.json({ success: true });
+  } catch (err) { next(err); }
+};
+
+export const remakeAgreementDocument = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const document = await remakeAgreement(req.user!, req.params.customerId);
+    res.status(201).json({ success: true, data: document });
   } catch (err) { next(err); }
 };
 
