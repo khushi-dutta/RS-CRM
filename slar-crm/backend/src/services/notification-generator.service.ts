@@ -145,7 +145,7 @@ export async function notifyTaskOverdue() {
   const overdueTasks = await prisma.task.findMany({
     where: {
       status: { notIn: [TaskStatus.COMPLETED, TaskStatus.CANCELLED] },
-      dueDate: { lt: now }
+      dueDate: { lt: startOfIndiaDay(now) }
     },
     include: {
       assignee: { select: { id: true, name: true, dealerId: true } },

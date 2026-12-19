@@ -1,4 +1,4 @@
-import { TeamHierarchyService, HierarchyChange, ValidationResult } from '../services/team-hierarchy.service';
+import { HierarchyChange } from '../services/team-hierarchy.service';
 
 // Simple unit tests for business logic validation
 describe('TeamHierarchy Business Logic', () => {
@@ -58,7 +58,6 @@ describe('TeamHierarchy Business Logic', () => {
   describe('Materialized Path Calculations', () => {
     test('should calculate correct path for top-level user', () => {
       const userId = 'user1';
-      const supervisorId = null;
       
       const expectedPath = `/${userId}/`;
       const expectedLevel = 0;

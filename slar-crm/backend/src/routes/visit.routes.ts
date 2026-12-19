@@ -12,6 +12,9 @@ const upload = multer({ storage: multer.memoryStorage() });
 
 router.use(authenticate);
 
+// The people who go on visits, or run the dealer whose visits they are
+const VISITORS = [UserRole.SALESPERSON, UserRole.ADMIN, UserRole.DEALER_ADMIN];
+
 // List, Schedules & Top-level Operations
 router.get('/', listVisits);
 router.post('/', authorize(...VISIT_SCHEDULERS), scheduleVisit);
@@ -21,16 +24,16 @@ router.get('/calendar', getCalendar);
 
 // Single Visit Operations
 router.get('/:id', getVisit);
-router.patch('/:id', authorize(UserRole.ADMIN, UserRole.CALLING_STAFF, UserRole.SALESPERSON), rescheduleVisit);
-router.delete('/:id', authorize(UserRole.ADMIN, UserRole.CALLING_STAFF), cancelVisit);
+router.patch('/:id', authorize(...VISITORS, UserRole.CALLING_STAFF), rescheduleVisit);
+router.delete('/:id', authorize(...VISITORS, UserRole.CALLING_STAFF), cancelVisit);
 
 // Forms, Completions & Media
-router.get('/:id/form', authorize(UserRole.SALESPERSON, UserRole.ADMIN), getVisitForm);
-router.put('/:id/form', authorize(UserRole.SALESPERSON, UserRole.ADMIN), updateVisitForm);
-router.post('/:id/complete', authorize(UserRole.SALESPERSON, UserRole.ADMIN), completeVisit);
-router.post('/:id/outcome', authorize(UserRole.SALESPERSON, UserRole.ADMIN), recordVisitOutcome);
+router.get('/:id/form', authorize(...VISITORS), getVisitForm);
+router.put('/:id/form', authorize(...VISITORS), updateVisitForm);
+router.post('/:id/complete', authorize(...VISITORS), completeVisit);
+router.post('/:id/outcome', authorize(...VISITORS), recordVisitOutcome);
 
-router.post('/:id/documents', authorize(UserRole.SALESPERSON, UserRole.ADMIN), 
+router.post('/:id/documents', authorize(...VISITORS), 
   upload.fields([
     { name: 'aadhaar_front', maxCount: 1 },
     { name: 'aadhaar_back', maxCount: 1 },
@@ -39,7 +42,7 @@ router.post('/:id/documents', authorize(UserRole.SALESPERSON, UserRole.ADMIN),
   ]), uploadDocuments);
 
 // Original geo proximity flows
-router.post('/:id/checkin', authorize(UserRole.SALESPERSON, UserRole.ADMIN), [
+router.post('/:id/checkin', authorize(...VISITORS), [
   body('lat').isNumeric(),
   body('lng').isNumeric(),
   validate

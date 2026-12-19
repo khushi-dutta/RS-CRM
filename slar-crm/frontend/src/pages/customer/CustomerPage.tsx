@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useLocation, useParams, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Checkbox, Spin, Tooltip, message, Modal, Select, Input, InputNumber, DatePicker, Image, Form } from 'antd';
 import {
   Phone,
+  Pencil,
   Mail,
   Copy,
   FileText,
@@ -16,13 +17,10 @@ import {
   PhoneMissed,
   PhoneForwarded,
   FileCheck,
-  Truck,
   CreditCard,
-  ShieldCheck,
   UserPlus,
   Plus,
   Upload as UploadIcon,
-  Image as ImageIcon,
   Camera,
   Check,
   UserX,
@@ -35,6 +33,7 @@ import dayjs from 'dayjs';
 import type { ColumnsType } from 'antd/es/table';
 import { api } from '../../lib/api';
 import { ACCEPTED_FILES, errorText, fileProblem, openDocument, saveFile, uploadCustomerFiles } from '../../lib/documents';
+import { PAYMENT_MODES, PAYMENT_STAGES, isFutureDay, paymentDateForServer } from '../../lib/payments';
 import { ScheduleVisitModal } from '../../components/ScheduleVisitModal';
 import { useAuthStore } from '../../store/authStore';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
@@ -68,21 +67,6 @@ const DOCUMENT_LABELS: Record<string, string> = {
   OTHER: 'Other Document',
 };
 const REQUIRED_DOCUMENTS = ['AADHAAR_FRONT', 'AADHAAR_BACK', 'ELECTRICITY_BILL'];
-const PAYMENT_STAGES = [
-  { value: 'BOOKING', label: 'Booking amount' },
-  { value: 'FIRST_INSTALLMENT', label: 'First installment' },
-  { value: 'SECOND_INSTALLMENT', label: 'Second installment' },
-  { value: 'FINAL', label: 'Final payment' },
-  { value: 'OTHER', label: 'Other' },
-];
-const PAYMENT_MODES = [
-  { value: 'UPI', label: 'UPI' },
-  { value: 'NEFT', label: 'NEFT' },
-  { value: 'RTGS', label: 'RTGS' },
-  { value: 'CASH', label: 'Cash' },
-  { value: 'CHEQUE', label: 'Cheque' },
-];
-
 const TEAM = [
   { field: 'assignedSalesperson', user: 'salesperson', role: 'SALESPERSON', title: 'Sales' },
   { field: 'assignedDocumentation', user: 'documentationUser', role: 'DOCUMENTATION', title: 'Documentation' },
@@ -127,6 +111,9 @@ export const CustomerPage: React.FC = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const role = useAuthStore((state) => state.user?.role);
+  const location = useLocation();
+  // Opened from a link there is no page of the CRM to go back to; the start page is the next best
+  const goBack = () => (location.key === 'default' ? navigate('/') : navigate(-1));
 
   const [visitOpen, setVisitOpen] = useState(false);
   const [paymentOpen, setPaymentOpen] = useState(false);
@@ -135,6 +122,8 @@ export const CustomerPage: React.FC = () => {
   const [teamRole, setTeamRole] = useState<TeamRole | null>(null);
   const [newAssignee, setNewAssignee] = useState<string>();
   const [downloading, setDownloading] = useState<string | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editForm] = Form.useForm();
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelForm] = Form.useForm();
 
@@ -174,6 +163,16 @@ export const CustomerPage: React.FC = () => {
     onError: (err) => message.error(errorText(err, 'Could not cancel customer.')),
   });
 
+  const editMutation = useMutation({
+    mutationFn: (values: any) => api.patch(`/customers/${id}`, values),
+    onSuccess: () => {
+      message.success('Details saved');
+      setEditOpen(false);
+      refresh();
+    },
+    onError: (err) => message.error(errorText(err, 'The details were not saved. Please try again.')),
+  });
+
   const canCancelCustomer = Boolean(
     role && ['ADMIN', 'PROJECT_HEAD', 'DEALER_ADMIN'].includes(role) && !customer?.isCancelled
   );
@@ -189,7 +188,7 @@ export const CustomerPage: React.FC = () => {
       api.post('/payments', {
         customerId: id,
         ...values,
-        paymentDate: values.paymentDate.isSame(dayjs(), 'day') ? undefined : values.paymentDate.hour(12).toISOString(),
+        paymentDate: paymentDateForServer(values.paymentDate),
       }),
     onSuccess: () => {
       message.success('Payment recorded');
@@ -259,7 +258,7 @@ export const CustomerPage: React.FC = () => {
             }
           />
           <div className="flex justify-center gap-2 pb-4">
-            <Button variant="secondary" icon={<ArrowLeft size={14} />} onClick={() => navigate(-1)}>
+            <Button variant="secondary" icon={<ArrowLeft size={14} />} onClick={goBack}>
               Go Back
             </Button>
             {!missing && (
@@ -398,8 +397,9 @@ export const CustomerPage: React.FC = () => {
                   <Tooltip title="Copy phone">
                     <button
                       type="button"
+                      aria-label="Copy phone number"
                       onClick={() => copyToClipboard(customer.phone, 'Phone number')}
-                      className="bg-transparent border-0 p-0 text-[#86868B] hover:text-[#0071E3] cursor-pointer"
+                      className="bg-transparent border-0 p-2 -m-2 sm:p-1 sm:-m-1 text-[#86868B] hover:text-[#0071E3] cursor-pointer"
                     >
                       <Copy size={12} />
                     </button>
@@ -431,7 +431,7 @@ export const CustomerPage: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0 print:hidden">
-            <Button variant="secondary" size="compact" icon={<ArrowLeft size={14} />} onClick={() => navigate(-1)}>
+            <Button variant="secondary" size="compact" icon={<ArrowLeft size={14} />} onClick={goBack}>
               Back
             </Button>
             <Button variant="secondary" size="compact" icon={<Share2 size={14} />} onClick={() => copyToClipboard(window.location.href, 'Page link')}>
@@ -440,6 +440,19 @@ export const CustomerPage: React.FC = () => {
             <Button variant="secondary" size="compact" icon={<Printer size={14} />} onClick={() => window.print()}>
               Print
             </Button>
+            {can.edit && !customer.isCancelled && (
+              <Button
+                variant="secondary"
+                size="compact"
+                icon={<Pencil size={14} />}
+                onClick={() => {
+                  editForm.setFieldsValue(customer);
+                  setEditOpen(true);
+                }}
+              >
+                Edit
+              </Button>
+            )}
             {canCancelCustomer && (
               <Button
                 variant="destructive"
@@ -579,7 +592,7 @@ export const CustomerPage: React.FC = () => {
                       <div
                         className={[
                           'w-9 h-9 rounded-full flex items-center justify-center text-[12px] font-semibold shrink-0',
-                          member ? 'bg-[#EAF3FF] text-[#0071E3]' : 'bg-[#E5E5EA] dark:bg-white/10 text-[#86868B]',
+                          member ? 'bg-[#EAF3FF] text-[#0071E3]' : 'bg-[#E5E5EA] dark:bg-white/10 text-[#6E6E73]',
                         ].join(' ')}
                       >
                         {member ? getInitials(member.name) : '?'}
@@ -831,6 +844,27 @@ export const CustomerPage: React.FC = () => {
             </Card>
           )}
 
+          <Card title="Visits">
+            {customer.visits?.length ? (
+              <div className="divide-y divide-[rgba(0,0,0,0.07)] dark:divide-white/10 max-h-72 overflow-y-auto">
+                {[...customer.visits].reverse().map((v: any) => (
+                  <div key={v.id} className="py-2.5 flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">{humanize(v.visitType)}</div>
+                      <div className="text-[11.5px] text-[#6E6E73] tabular-nums">
+                        {formatDateTime(v.scheduledAt)}{v.assignee?.name ? ` · ${v.assignee.name}` : ''}
+                      </div>
+                      {v.notes && <div className="text-[12px] text-[#6E6E73] mt-0.5 break-words">{v.notes}</div>}
+                    </div>
+                    <StatusBadge status={v.status} label={humanize(v.status)} />
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="text-[13px] text-[#86868B] py-2">No visits to this customer yet</div>
+            )}
+          </Card>
+
           <Card title="Calls & Activity">
             {activity.length === 0 ? (
               <EmptyState title="No activity yet" description="Calls, status transitions, and uploads appear here." className="py-6" />
@@ -923,7 +957,7 @@ export const CustomerPage: React.FC = () => {
             <Select options={PAYMENT_MODES} />
           </Form.Item>
           <Form.Item name="paymentDate" label="Date Received" rules={[{ required: true, message: 'Please choose the date' }]}>
-            <DatePicker className="w-full" allowClear={false} disabledDate={(d) => d.isAfter(dayjs(), 'day')} />
+            <DatePicker className="w-full" allowClear={false} disabledDate={isFutureDay} />
           </Form.Item>
           <Form.Item name="transactionRef" label="Transaction Reference (Optional)">
             <Input maxLength={100} placeholder="UTR, UPI or cheque number" className="font-mono" />
@@ -935,6 +969,50 @@ export const CustomerPage: React.FC = () => {
             <Button variant="primary" loading={paymentMutation.isPending} onClick={() => paymentForm.submit()}>
               Record Payment
             </Button>
+          </div>
+        </Form>
+      </Modal>
+
+      <Modal
+        title="Edit Customer Details"
+        open={editOpen}
+        onCancel={() => setEditOpen(false)}
+        onOk={() => editForm.submit()}
+        okText="Save"
+        confirmLoading={editMutation.isPending}
+        width={560}
+        forceRender
+      >
+        <Form form={editForm} layout="vertical" requiredMark={false} onFinish={(values) => editMutation.mutate(values)}>
+          <Form.Item name="name" label="Name" rules={[{ required: true, whitespace: true, message: 'Enter the name' }]}>
+            <Input maxLength={100} />
+          </Form.Item>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4">
+            <Form.Item name="phone" label="Phone" rules={[{ required: true, message: 'Enter the phone number' }]}>
+              <Input maxLength={20} inputMode="tel" />
+            </Form.Item>
+            <Form.Item name="altPhone" label="Other Phone">
+              <Input maxLength={20} inputMode="tel" />
+            </Form.Item>
+          </div>
+          <Form.Item name="email" label="Email" rules={[{ type: 'email', message: 'Enter a valid email address' }]}>
+            <Input maxLength={150} />
+          </Form.Item>
+          <Form.Item
+            name="address"
+            label="Address"
+            extra="Visits that are still to come move to the new address too."
+            rules={[{ required: true, whitespace: true, message: 'Enter the address' }]}
+          >
+            <Input.TextArea rows={2} maxLength={500} />
+          </Form.Item>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4">
+            <Form.Item name="city" label="City" rules={[{ required: true, whitespace: true, message: 'Enter the city' }]}>
+              <Input maxLength={100} />
+            </Form.Item>
+            <Form.Item name="pincode" label="Pincode" rules={[{ required: true, message: 'Enter the pincode' }]}>
+              <Input maxLength={6} inputMode="numeric" />
+            </Form.Item>
           </div>
         </Form>
       </Modal>

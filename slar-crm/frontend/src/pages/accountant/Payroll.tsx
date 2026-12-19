@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { DatePicker, message } from 'antd';
+import { Alert, DatePicker } from 'antd';
 import dayjs, { Dayjs } from 'dayjs';
 import { useQuery } from '@tanstack/react-query';
 import { Calendar, Coins, Download, Users } from 'lucide-react';
 import { api } from '../../lib/api';
-import { saveCsv } from '../../lib/documents';
+import { errorText, saveCsv } from '../../lib/documents';
 import { Badge, Button, Card, DataTable, KpiCard, KpiStrip, usePageHeader } from '../../components/ui';
 
 interface PayrollRow {
@@ -34,7 +34,7 @@ const Payroll: React.FC = () => {
   const month = selectedMonth.month() + 1;
   const year = selectedMonth.year();
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, error } = useQuery({
     queryKey: ['payroll', month, year],
     queryFn: async () => {
       const res = await api.get('/payroll', { params: { month, year } });
@@ -50,10 +50,6 @@ const Payroll: React.FC = () => {
   const totalOvertime = rows.reduce((s, r) => s + Number(r.overtimePay || 0), 0);
 
   const exportCsv = () => {
-    if (rows.length === 0) {
-      message.warning('No payroll records to export');
-      return;
-    }
     const headers = [
       'Employee',
       'Role',
@@ -96,7 +92,7 @@ const Payroll: React.FC = () => {
       breadcrumbs: ['Finance', 'Payroll'],
       title: 'Payroll Management',
       primaryAction: (
-        <Button variant="secondary" size="compact" icon={<Download size={14} />} onClick={exportCsv}>
+        <Button variant="secondary" size="compact" icon={<Download size={14} />} onClick={exportCsv} disabled={!rows.length}>
           Export CSV
         </Button>
       ),
@@ -128,17 +124,15 @@ const Payroll: React.FC = () => {
       dataIndex: 'monthlySalary',
       key: 'monthlySalary',
       align: 'right' as const,
-      render: (v: number) => <span className="tabular-nums">₹{Number(v || 0).toLocaleString('en-IN')}</span>,
+      render: (v: number, r: PayrollRow) => (
+        <div className="tabular-nums">
+          ₹{Number(v || 0).toLocaleString('en-IN')}
+          <div className="text-[11px] text-[#6E6E73]">₹{Number(r.dailyRate || 0).toLocaleString('en-IN')} a day</div>
+        </div>
+      ),
     },
     {
-      title: 'Daily Rate',
-      dataIndex: 'dailyRate',
-      key: 'dailyRate',
-      align: 'right' as const,
-      render: (v: number) => <span className="tabular-nums text-[#6E6E73]">₹{Number(v || 0).toLocaleString('en-IN')}</span>,
-    },
-    {
-      title: 'Elapsed / Total',
+      title: 'Days Elapsed',
       key: 'workingDays',
       align: 'center' as const,
       render: (_: any, r: PayrollRow) => (
@@ -152,7 +146,7 @@ const Payroll: React.FC = () => {
       dataIndex: 'presentDays',
       key: 'presentDays',
       align: 'center' as const,
-      render: (v: number) => <Badge variant="success">{v ?? 0}</Badge>,
+      render: (v: number) => <Badge variant="success" dot={false}>{v ?? 0}</Badge>,
     },
     {
       title: 'Half Days',
@@ -169,20 +163,28 @@ const Payroll: React.FC = () => {
       render: (v: number) => <span className="tabular-nums">{v ?? 0}</span>,
     },
     {
-      title: 'Wknd/Hol',
+      title: 'Unpaid Leave',
+      dataIndex: 'unpaidLeaveDays',
+      key: 'unpaidLeaveDays',
+      align: 'center' as const,
+      render: (v: number) =>
+        v > 0 ? <Badge variant="warning" dot={false}>{v}</Badge> : <span className="text-[#86868B] tabular-nums">0</span>,
+    },
+    {
+      title: 'Weekend, Holiday',
       dataIndex: 'weekendHolidayDays',
       key: 'weekendHolidayDays',
       align: 'center' as const,
       render: (v: number) =>
-        v > 0 ? <Badge variant="info">{v}</Badge> : <span className="text-[#86868B] tabular-nums">0</span>,
+        v > 0 ? <Badge variant="info" dot={false}>{v}</Badge> : <span className="text-[#86868B] tabular-nums">0</span>,
     },
     {
-      title: 'Absent',
+      title: 'Days Not Paid',
       dataIndex: 'absentDays',
       key: 'absentDays',
       align: 'center' as const,
       render: (v: number) =>
-        v > 0 ? <Badge variant="danger">{v}</Badge> : <span className="text-[#86868B] tabular-nums">0</span>,
+        v > 0 ? <Badge variant="danger" dot={false}>{v}</Badge> : <span className="text-[#86868B] tabular-nums">0</span>,
     },
     {
       title: 'Deductions',
@@ -191,7 +193,7 @@ const Payroll: React.FC = () => {
       align: 'right' as const,
       render: (v: number) => (
         <span className={`tabular-nums ${v > 0 ? 'text-[#B91C1C]' : 'text-[#86868B]'}`}>
-          -₹{Number(v || 0).toLocaleString('en-IN')}
+          {v > 0 ? `-₹${Number(v).toLocaleString('en-IN')}` : '₹0'}
         </span>
       ),
     },
@@ -202,7 +204,7 @@ const Payroll: React.FC = () => {
       align: 'right' as const,
       render: (v: number) => (
         <span className={`tabular-nums ${v > 0 ? 'text-[#157F3D] font-medium' : 'text-[#86868B]'}`}>
-          +₹{Number(v || 0).toLocaleString('en-IN')}
+          {v > 0 ? `+₹${Number(v).toLocaleString('en-IN')}` : '₹0'}
         </span>
       ),
     },
@@ -238,38 +240,45 @@ const Payroll: React.FC = () => {
         />
       </div>
 
+      {isError && <Alert type="error" showIcon message={errorText(error, 'The payroll could not be calculated')} />}
+
       <KpiStrip cols={4}>
         <KpiCard
           label="Total Net Payout"
-          value={`₹${totalPayout.toLocaleString('en-IN')}`}
+          value={data ? `₹${totalPayout.toLocaleString('en-IN')}` : '—'}
+          loading={isLoading}
           icon={<Coins size={16} />}
         />
         <KpiCard
           label="Staff on Payroll"
-          value={rows.length}
+          value={data ? rows.length : '—'}
+          loading={isLoading}
           icon={<Users size={16} />}
         />
         <KpiCard
           label="Working Days (Elapsed / Total)"
-          value={`${stats.elapsedWorkingDays ?? 0} / ${stats.workingDays ?? 0}`}
-          hint={`${stats.weekdayHolidays ?? 0} weekday holidays`}
+          value={data ? `${stats.elapsedWorkingDays ?? 0} / ${stats.workingDays ?? 0}` : '—'}
+          hint={data && `${stats.weekdayHolidays ?? 0} weekday holidays`}
+          loading={isLoading}
           icon={<Calendar size={16} />}
         />
         <KpiCard
           label="Weekend/Holiday Overtime"
-          value={`₹${totalOvertime.toLocaleString('en-IN')}`}
-          hint={`${rules.weekendWorkMultiplier ?? 1}x daily rate`}
+          value={data ? `₹${totalOvertime.toLocaleString('en-IN')}` : '—'}
+          hint={data && `${rules.weekendWorkMultiplier ?? 1}x daily rate`}
+          loading={isLoading}
           icon={<Coins size={16} />}
         />
       </KpiStrip>
 
       <Card>
-        <div className="text-[12.5px] text-[#6E6E73] mb-3 flex flex-wrap gap-4">
+        {data && <div className="text-[12.5px] text-[#6E6E73] mb-3 flex flex-wrap gap-4">
           <span>Half-day credit: <strong>{rules.halfDayCredit ?? 0.5}</strong></span>
           <span>Paid leave quota: <strong>{rules.paidLeaveDaysPerMonth ?? 1} day(s)/month</strong></span>
           <span>Weekend/holiday multiplier: <strong>{rules.weekendWorkMultiplier ?? 1}x</strong></span>
-        </div>
-        <DataTable rowKey="userId" loading={isLoading} dataSource={rows} columns={columns} />
+          <span>Days not paid: absences, unpaid leave and the missed part of half days</span>
+        </div>}
+        <DataTable className="figures-table" scroll={{ x: 880 }} emptyTitle={isError ? 'Not loaded' : 'No staff for this month'} rowKey="userId" loading={isLoading} dataSource={rows} columns={columns} />
       </Card>
     </div>
   );

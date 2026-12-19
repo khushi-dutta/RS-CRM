@@ -1,7 +1,7 @@
-import React, { useMemo, useState } from 'react';
-import { Select, DatePicker } from 'antd';
+import React, { useEffect, useState } from 'react';
+import { Alert, Select, DatePicker, message } from 'antd';
 import { Download, User, Settings, Lock } from 'lucide-react';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import dayjs, { Dayjs } from 'dayjs';
 import { api } from '../../lib/api';
 import { DataTable } from '../../components/ui/DataTable';
@@ -9,7 +9,7 @@ import { Button } from '../../components/ui/Button';
 import { StatusBadge } from '../../components/ui/Badge';
 import { SlideOverDrawer } from '../../components/ui/SlideOverDrawer';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
-import { saveCsv } from '../../lib/documents';
+import { errorText, saveCsv } from '../../lib/documents';
 
 const { RangePicker } = DatePicker;
 
@@ -20,46 +20,54 @@ const AuditTrail: React.FC = () => {
   const [dateRange, setDateRange] = useState<[Dayjs | null, Dayjs | null] | null>(null);
   const [selectedLog, setSelectedLog] = useState<any>(null);
 
-  const { data: logs = [], isLoading } = useQuery<any[]>({
-    queryKey: ['admin-audit', dateRange?.[0]?.toISOString(), dateRange?.[1]?.toISOString()],
-    queryFn: async () => {
-      const params: Record<string, string> = { limit: '200' };
-      if (dateRange?.[0]) params.from = dateRange[0].startOf('day').toISOString();
-      if (dateRange?.[1]) params.to = dateRange[1].endOf('day').toISOString();
-      const res = await api.get('/admin/audit', { params });
-      return res.data?.data || [];
-    },
+  const [query, setQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+  const [exporting, setExporting] = useState(false);
+
+  // Searches once typing stops
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(searchText.trim()), 350);
+    return () => clearTimeout(timer);
+  }, [searchText]);
+
+  const filters: Record<string, string> = {
+    ...(query && { search: query }),
+    ...(scopeTab !== 'ALL' && { scope: scopeTab }),
+    ...(categoryFilter !== 'ALL' && { category: categoryFilter }),
+    ...(dateRange?.[0] && { from: dateRange[0].startOf('day').toISOString() }),
+    ...(dateRange?.[1] && { to: dateRange[1].endOf('day').toISOString() }),
+  };
+  const filterKey = JSON.stringify(filters);
+  useEffect(() => setPage(1), [filterKey]);
+
+  const { data, isLoading, isFetching, isError, isLoadingError, error } = useQuery<{ data: any[]; pagination: { total: number } }>({
+    queryKey: ['admin-audit', filterKey, page, pageSize],
+    queryFn: async () => (await api.get('/admin/audit', { params: { ...filters, page, limit: pageSize } })).data,
+    placeholderData: keepPreviousData,
   });
+  const logs = data?.data ?? [];
+  const total = data?.pagination?.total ?? 0;
 
-  const filtered = useMemo(() => {
-    const q = searchText.trim().toLowerCase();
-    return logs.filter((row) => {
-      const matchQ =
-        !q ||
-        String(row.id || '').toLowerCase().includes(q) ||
-        String(row.actor || '').toLowerCase().includes(q) ||
-        String(row.action || '').toLowerCase().includes(q) ||
-        String(row.target || '').toLowerCase().includes(q) ||
-        String(row.details || '').toLowerCase().includes(q);
-      const matchTab =
-        scopeTab === 'ALL' ||
-        (scopeTab === 'CRITICAL' && (row.status === 'CRITICAL' || row.status === 'REJECTED')) ||
-        (scopeTab === 'CRON' && (String(row.actor).includes('CRON') || row.actor === 'System'));
-      const matchCat =
-        categoryFilter === 'ALL' ||
-        (categoryFilter === 'USER_MANAGEMENT' && (String(row.action).includes('USER') || String(row.action).includes('PASSWORD'))) ||
-        (categoryFilter === 'CONFIG' && String(row.action).includes('CONFIG')) ||
-        (categoryFilter === 'DB_AUTO' && (String(row.actor).includes('CRON') || row.actor === 'System'));
-      return matchQ && matchTab && matchCat;
-    });
-  }, [logs, searchText, scopeTab, categoryFilter]);
-
-  const handleExport = () => {
-    saveCsv(
-      'audit-trail.csv',
-      ['Trace ID', 'Timestamp', 'Actor', 'Action', 'Target', 'Details', 'Origin'],
-      filtered.map((r) => [r.id, dayjs(r.ts).format('YYYY-MM-DD HH:mm:ss'), r.actor, r.action, r.target, r.details || '', r.ip])
-    );
+  const handleExport = async () => {
+    setExporting(true);
+    try {
+      const rows: any[] = [];
+      for (let p = 1; ; p += 1) {
+        const res = await api.get('/admin/audit', { params: { ...filters, page: p, limit: 1000 } });
+        rows.push(...res.data.data);
+        if (rows.length >= res.data.pagination.total || res.data.data.length === 0) break;
+      }
+      saveCsv(
+        'audit-trail.csv',
+        ['Trace ID', 'Timestamp', 'Actor', 'Action', 'Target', 'Details', 'Origin'],
+        rows.map((r) => [r.id, dayjs(r.ts).format('YYYY-MM-DD HH:mm:ss'), r.actor, r.action, r.target, r.details || '', r.ip])
+      );
+    } catch (err) {
+      message.error(errorText(err, 'The log could not be exported'));
+    } finally {
+      setExporting(false);
+    }
   };
 
   usePageHeader(
@@ -71,13 +79,15 @@ const AuditTrail: React.FC = () => {
           variant="primary"
           size="compact"
           icon={<Download size={14} strokeWidth={1.75} />}
+          loading={exporting}
+          disabled={total === 0}
           onClick={handleExport}
         >
           Export Logs
         </Button>
       ),
     },
-    [filtered]
+    [filterKey, total, exporting]
   );
 
   const columns = [
@@ -140,30 +150,36 @@ const AuditTrail: React.FC = () => {
         </p>
       </div>
 
+      {isError && <Alert type="error" showIcon message={errorText(error, 'The log could not be loaded')} />}
+
       <DataTable
         columns={columns}
-        dataSource={filtered}
+        dataSource={logs}
         rowKey="id"
-        loading={isLoading}
+        failed={isLoadingError}
+        loading={isLoading || isFetching}
+        emptyTitle="Nothing matches"
+        pagination={{
+          current: page,
+          pageSize,
+          total,
+          pageSizeOptions: ['25', '50', '100'],
+          onChange: (next, size) => {
+            setPage(size === pageSize ? next : 1);
+            setPageSize(size);
+          },
+        }}
         onRowClick={(record) => setSelectedLog(record)}
         toolbar={{
           searchValue: searchText,
           onSearchChange: setSearchText,
-          searchPlaceholder: 'Search IDs, actors, targets, or actions...',
+          searchPlaceholder: 'Search actions, people, or IDs...',
           activeTab: scopeTab,
           onTabChange: setScopeTab,
           tabs: [
-            { key: 'ALL', label: 'All Events', count: logs.length },
-            {
-              key: 'CRITICAL',
-              label: 'Flagged',
-              count: logs.filter((r) => r.status === 'CRITICAL' || r.status === 'REJECTED').length,
-            },
-            {
-              key: 'CRON',
-              label: 'Automated',
-              count: logs.filter((r) => String(r.actor).includes('CRON') || r.actor === 'System').length,
-            },
+            { key: 'ALL', label: 'All Events' },
+            { key: 'CRITICAL', label: 'Flagged' },
+            { key: 'CRON', label: 'Automated' },
           ],
           filters: (
             <div className="flex flex-wrap items-center gap-2">
@@ -186,7 +202,7 @@ const AuditTrail: React.FC = () => {
 
       <div className="text-center text-[12px] text-[#86868B] flex items-center justify-center gap-1.5">
         <Lock size={12} strokeWidth={1.5} />
-        <span>Audit entries are recorded append-only in TimelineEvent &amp; EscalationLog.</span>
+        <span>Entries are added by the CRM and cannot be edited here.</span>
       </div>
 
       <SlideOverDrawer

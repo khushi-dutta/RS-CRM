@@ -45,7 +45,7 @@ const MyCustomers: React.FC = () => {
     title: 'Assigned Sites',
   });
 
-  const { data: customers = [], isLoading, isError } = useQuery<any[]>({
+  const { data: customers = [], isLoading, isError, isLoadingError } = useQuery<any[]>({
     queryKey: ['installation-my-customers'],
     queryFn: async () => (await api.get('/installation/my-customers')).data.data || [],
     refetchInterval: 30000,
@@ -213,6 +213,7 @@ const MyCustomers: React.FC = () => {
         columns={columns}
         dataSource={visibleCustomers}
         rowKey="id"
+        failed={isLoadingError}
         loading={isLoading}
         onRowClick={(c) => setDrawerCustomer(c)}
         pagination={{ pageSize: 12 }}
@@ -317,7 +318,7 @@ const MyCustomers: React.FC = () => {
               <Radio value="SHORTAGE">Parts missing or damaged — notify Warehouse</Radio>
             </Radio.Group>
 
-            {deliveryMode === 'SHORTAGE' && Array.isArray(dispatchModal.latestDispatch.items) && (
+            {deliveryMode === 'SHORTAGE' && dispatchModal.latestDispatch.items?.length > 0 && (
               <div className="p-3 rounded-[8px] bg-[#F9FAFB] border border-[rgba(0,0,0,0.08)]">
                 <div className="text-[12px] font-semibold text-[#6E6E73] mb-2">Select missing / short items:</div>
                 <Checkbox.Group
@@ -338,6 +339,7 @@ const MyCustomers: React.FC = () => {
               rows={2}
               value={deliveryNotes}
               onChange={(e) => setDeliveryNotes(e.target.value)}
+              maxLength={1000}
               placeholder={deliveryMode === 'SHORTAGE' ? 'Describe the missing parts or shortage...' : 'Optional site delivery remarks'}
             />
 
@@ -348,6 +350,7 @@ const MyCustomers: React.FC = () => {
               <Button
                 variant="primary"
                 loading={confirmDispatchMutation.isPending}
+                disabled={deliveryMode === 'SHORTAGE' && !missingItems.length && !deliveryNotes.trim()}
                 onClick={() =>
                   confirmDispatchMutation.mutate({
                     dispatchId: dispatchModal.latestDispatch.id,

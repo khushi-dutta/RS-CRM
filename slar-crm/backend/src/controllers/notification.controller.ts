@@ -1,6 +1,7 @@
 import { Response } from 'express';
 import { prisma } from '../lib/clients';
 import { AuthenticatedRequest } from '../middlewares/auth';
+import { parsePageParams } from '../utils/access';
 
 export const getNotifications = async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -11,10 +12,9 @@ export const getNotifications = async (req: AuthenticatedRequest, res: Response)
 
     const { 
       isRead, 
-      type,
-      page = '1',
-      pageSize = '20'
+      type
     } = req.query;
+    const { page, limit: pageSize, skip } = parsePageParams({ page: req.query.page, limit: req.query.pageSize }, 20, 1000);
 
     const where: any = { userId };
 
@@ -26,15 +26,12 @@ export const getNotifications = async (req: AuthenticatedRequest, res: Response)
       where.type = type;
     }
 
-    const skip = (parseInt(page as string) - 1) * parseInt(pageSize as string);
-    const take = parseInt(pageSize as string);
-
     const [notifications, total, unreadCount] = await Promise.all([
       prisma.notification.findMany({
         where,
         orderBy: { createdAt: 'desc' },
         skip,
-        take
+        take: pageSize
       }),
       prisma.notification.count({ where }),
       prisma.notification.count({ where: { userId, isRead: false } })
@@ -45,9 +42,9 @@ export const getNotifications = async (req: AuthenticatedRequest, res: Response)
       unreadCount,
       pagination: {
         total,
-        page: parseInt(page as string),
-        pageSize: parseInt(pageSize as string),
-        totalPages: Math.ceil(total / parseInt(pageSize as string))
+        page,
+        pageSize,
+        totalPages: Math.ceil(total / pageSize)
       }
     });
   } catch (error) {

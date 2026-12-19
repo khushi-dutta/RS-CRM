@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../lib/clients';
+import { HttpError } from '../utils/access';
 import { parseSpreadsheetBuffer } from '../utils/spreadsheet';
 import { SOLAR_PANELS } from '../services/solar-engine/panel-database';
 import { SOLAR_INVERTERS } from '../services/solar-engine/inverter-database';
@@ -35,7 +36,13 @@ const DEFAULT_TEMPLATE = {
   termsText:
     'Proposal valid for 15 days. Prices include standard mounting structure and AC/DC cabling up to 15m. Net metering approval subject to DISCOM norms.',
   validityDays: 15,
+  footerText: '',
 };
+
+/** The texts shown on the proposal page a customer opens. */
+export async function getProposalTemplate(): Promise<typeof DEFAULT_TEMPLATE> {
+  return { ...DEFAULT_TEMPLATE, ...(await readSetting(CONFIG_TEMPLATE, DEFAULT_TEMPLATE)) };
+}
 
 async function readSetting<T>(key: string, fallback: T): Promise<T> {
   try {
@@ -327,7 +334,7 @@ export const updateSubsidyConfig = async (req: Request, res: Response, next: Nex
 
 export const getTemplateConfig = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    res.json({ success: true, data: await readSetting(CONFIG_TEMPLATE, DEFAULT_TEMPLATE) });
+    res.json({ success: true, data: await getProposalTemplate() });
   } catch (err) {
     next(err);
   }
@@ -335,7 +342,11 @@ export const getTemplateConfig = async (req: Request, res: Response, next: NextF
 
 export const updateTemplateConfig = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const current = await readSetting(CONFIG_TEMPLATE, DEFAULT_TEMPLATE);
+    const current = await getProposalTemplate();
+    const days = req.body.validityDays;
+    if (days !== undefined && !(Number.isInteger(days) && days >= 1 && days <= 365)) {
+      throw new HttpError(400, 'VALIDATION_ERROR', 'A proposal can be valid for 1 to 365 days');
+    }
     const updated = { ...current, ...req.body };
     await writeSetting(CONFIG_TEMPLATE, updated, (req as any).user?.id);
     res.json({ success: true, data: updated });

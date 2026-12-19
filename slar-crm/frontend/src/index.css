@@ -2,6 +2,50 @@
 
 @tailwind base;
 @tailwind components;
+
+/* =========================================================================
+   Dark mode for the light colours written straight into the screens.
+   Placed before the utilities, so that a "dark:" class on an element still wins.
+   ========================================================================= */
+.dark .bg-\[\#F9FAFB\],
+.dark .bg-\[\#F5F5F7\] { background-color: rgba(255, 255, 255, 0.05); }
+.dark .bg-\[\#F2F2F7\],
+.dark .bg-\[\#E5E5EA\] { background-color: rgba(255, 255, 255, 0.1); }
+.dark .bg-\[\#EAF3FF\] { background-color: #12304F; }
+.dark .bg-\[\#EAF3FF\]\/40,
+.dark .bg-\[\#EAF3FF\]\/50 { background-color: rgba(18, 48, 79, 0.5); }
+.dark .bg-\[\#E8F8EE\] { background-color: #12351F; }
+.dark .bg-\[\#FEF6E7\]\/40,
+.dark .hover\:bg-\[\#FEF6E7\]:hover,
+.dark .bg-\[\#FEF6E7\] { background-color: #3D2B0B; }
+.dark .bg-\[\#FEECEC\] { background-color: #451A1A; }
+
+.dark .text-\[\#1D1D1F\] { color: #F5F5F7; }
+.dark .text-\[\#6E6E73\],
+.dark .text-\[\#4B5563\],
+.dark .text-apple-textMuted { color: #A1A1A6; }
+.dark .text-\[\#86868B\] { color: #98989D; }
+.dark .text-\[\#0071E3\],
+.dark .text-\[\#0062C4\] { color: #6CB6FF; }
+.dark .text-\[\#157F3D\] { color: #5BD68A; }
+.dark .text-\[\#B45309\],
+.dark .text-\[\#F59E0B\] { color: #FBBF4E; }
+.dark .text-\[\#B91C1C\],
+.dark .text-\[\#DC2626\] { color: #FF8F8F; }
+
+.dark .border-\[rgba\(0\,0\,0\,0\.06\)\],
+.dark .border-\[rgba\(0\,0\,0\,0\.07\)\],
+.dark .border-\[rgba\(0\,0\,0\,0\.08\)\],
+.dark .border-\[rgba\(0\,0\,0\,0\.12\)\],
+.dark .border-\[rgba\(0\,0\,0\,0\.16\)\] { border-color: rgba(255, 255, 255, 0.12); }
+
+.dark .hover\:bg-\[\#F9FAFB\]:hover,
+.dark .hover\:bg-\[\#F5F5F7\]:hover,
+.dark .hover\:bg-\[\#F2F2F7\]:hover,
+.dark .hover\:bg-\[\#F2F7FD\]:hover { background-color: rgba(255, 255, 255, 0.1); }
+.dark .hover\:text-\[\#1D1D1F\]:hover { color: #FFFFFF; }
+.dark .hover\:text-\[\#0071E3\]:hover { color: #6CB6FF; }
+
 @tailwind utilities;
 
 :root {
@@ -259,8 +303,9 @@
   background-color: #F5F5F7 !important;
 }
 
+/* Not see-through: the buttons column stays in place over the cells that scroll under it */
 .dark .ant-table-wrapper .ant-table-tbody > tr:hover > td {
-  background-color: rgba(255, 255, 255, 0.04) !important;
+  background-color: #252527 !important;
 }
 
 .ant-table-wrapper .ant-table-bordered .ant-table-container {
@@ -360,6 +405,11 @@
 .ant-picker:not(.ant-picker-small),
 .ant-select:not(.ant-select-sm) .ant-select-selector {
   min-height: 36px !important;
+}
+
+/* The box around it has the height already: a second one inside made it taller than its neighbours */
+.ant-input-affix-wrapper > input.ant-input {
+  min-height: 0 !important;
 }
 
 .ant-input:focus,
@@ -465,6 +515,85 @@
   color: #4B5563 !important;
 }
 
+.dark .ant-tag-success,
+.dark .ant-tag-green {
+  background-color: #12351F !important;
+  color: #5BD68A !important;
+}
+.dark .ant-tag-warning,
+.dark .ant-tag-orange,
+.dark .ant-tag-gold {
+  background-color: #3D2B0B !important;
+  color: #FBBF4E !important;
+}
+.dark .ant-tag-error,
+.dark .ant-tag-red,
+.dark .ant-tag-volcano {
+  background-color: #451A1A !important;
+  color: #FF8F8F !important;
+}
+.dark .ant-tag-processing,
+.dark .ant-tag-blue,
+.dark .ant-tag-geekblue,
+.dark .ant-tag-cyan,
+.dark .ant-tag-purple,
+.dark .ant-tag-magenta {
+  background-color: #12304F !important;
+  color: #6CB6FF !important;
+}
+.dark .ant-tag-default {
+  background-color: rgba(255, 255, 255, 0.1) !important;
+  color: #C7C7CC !important;
+}
+.dark .btn-destructive {
+  background-color: #451A1A;
+  color: #FF8F8F;
+}
+
+/* The brand blue is too dark to read as text on a dark surface */
+.dark .ant-tabs-tab-active .ant-tabs-tab-btn,
+.dark .ant-tabs-tab:hover .ant-tabs-tab-btn,
+.dark .ant-pagination-item-active a,
+.dark .ant-btn-link {
+  color: #6CB6FF !important;
+}
+
+/* Charts and progress: the words are as dark as the rest of the text, whatever colour the bar or line has */
+.recharts-legend-item-text,
+.ant-progress .ant-progress-text {
+  color: var(--ink-secondary) !important;
+}
+.recharts-cartesian-axis-tick-value,
+.recharts-label-list text {
+  fill: var(--ink-secondary);
+}
+.dark .recharts-cartesian-grid line {
+  stroke: rgba(255, 255, 255, 0.1);
+}
+.recharts-default-tooltip {
+  background-color: var(--bg-surface) !important;
+  border-color: var(--border-control) !important;
+  border-radius: 8px;
+  color: var(--ink-primary);
+}
+
+/* A month on one screen: narrow day columns */
+.attendance-matrix .ant-table-thead > tr > th:not(:first-child),
+.attendance-matrix .ant-table-tbody > tr > td:not(:first-child) {
+  padding: 8px 0 !important;
+  letter-spacing: 0 !important;
+}
+
+/* Many figures side by side: less space between them, headings on two lines */
+.figures-table.ant-table-wrapper .ant-table-thead > tr > th,
+.figures-table.ant-table-wrapper .ant-table-tbody > tr > td {
+  padding-inline: 7px !important;
+}
+.figures-table.ant-table-wrapper .ant-table-thead > tr > th {
+  white-space: normal !important;
+  letter-spacing: 0 !important;
+}
+
 /* Popover / Select Dropdown shadow */
 .ant-select-dropdown,
 .ant-dropdown .ant-dropdown-menu,
@@ -519,7 +648,47 @@
   max-width: 100% !important;
 }
 
-@media (max-width: 640px) {
+/* Laptops: less room around each cell, so that more tables fit without scrolling */
+@media (min-width: 640px) and (max-width: 1400px) {
+  .ant-table-wrapper .ant-table-thead > tr > th,
+  .ant-table-wrapper .ant-table-tbody > tr > td {
+    padding-inline: 11px !important;
+  }
+}
+
+@media (max-width: 639px) {
+  /* There is height to spare on a phone, but no width: wrap instead of cutting off */
+  main .truncate {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  /* Large enough for a thumb */
+  .ant-btn:not(.ant-btn-link) {
+    min-height: 40px !important;
+  }
+  .ant-btn-icon-only {
+    min-width: 40px !important;
+  }
+
+  /* Names and codes that open something: a taller area to press, in the same place */
+  main button.p-0:not(.h-10) {
+    padding-block: 10px !important;
+    margin-block: -10px !important;
+  }
+
+  main input::placeholder {
+    font-size: 14px;
+  }
+
+  /* An iPhone zooms the page in when a field has smaller letters than this */
+  .ant-input,
+  .ant-input-number-input,
+  .ant-picker-input > input,
+  .ant-select-selection-search-input {
+    font-size: 16px !important;
+  }
+
   .ant-drawer-content-wrapper {
     max-width: 100vw !important;
   }

@@ -39,7 +39,7 @@ export function useShareProposal(contact?: Contact | null) {
     <Modal title="Share Proposal" open={!!link} onCancel={() => setLink(null)} footer={<Button onClick={() => setLink(null)}>Done</Button>}>
       <Space direction="vertical" className="w-full" size="middle">
         <Alert type="info" showIcon message="Send this link to the customer yourself. It opens without a login and works for 30 days." />
-        <Input value={link || ''} readOnly addonAfter={<CopyOutlined onClick={copy} aria-label="Copy link" />} />
+        <Input value={link || ''} readOnly suffix={<CopyOutlined onClick={copy} aria-label="Copy link" />} />
         <Space wrap>
           <Button
             type="primary"

@@ -9,12 +9,15 @@ import { DataTable } from '../../components/ui/DataTable';
 import { Button } from '../../components/ui/Button';
 import { StatusBadge } from '../../components/ui/Badge';
 import { SlideOverDrawer } from '../../components/ui/SlideOverDrawer';
+import { LoadError } from '../../components/ui/LoadError';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
+import { errorText } from '../../lib/documents';
 
 const { TextArea } = Input;
 
 const Templates: React.FC = () => {
-  const { data: templates = [], isLoading } = useTemplates();
+  const templatesQuery = useTemplates();
+  const { data: templates = [], isLoading } = templatesQuery;
   const createTemplate = useCreateTemplate();
   const updateTemplate = useUpdateTemplate();
   const deleteTemplate = useDeleteTemplate();
@@ -81,7 +84,7 @@ const Templates: React.FC = () => {
       setDrawerOpen(false);
     } catch (err: any) {
       if (err.errorFields) return;
-      message.error(err.response?.data?.error?.message || 'Failed to save template');
+      message.error(errorText(err, 'Failed to save template'));
     }
   };
 
@@ -127,7 +130,7 @@ const Templates: React.FC = () => {
                 await deleteTemplate.mutateAsync(r.id);
                 message.success('Template deleted');
               } catch (err: any) {
-                message.error(err.response?.data?.error?.message || 'Failed to delete template');
+                message.error(errorText(err, 'Failed to delete template'));
               }
             }}
           >
@@ -155,11 +158,14 @@ const Templates: React.FC = () => {
         </p>
       </div>
 
+      <LoadError queries={[templatesQuery]} message="The templates could not be loaded" />
+
       <DataTable
         columns={columns}
         dataSource={filtered}
         rowKey="id"
         loading={isLoading}
+        failed={templatesQuery.isLoadingError}
         onRowClick={(r) => openDrawer(r)}
         emptyTitle="No templates yet"
         emptyDescription="Create your first message template for outbound campaigns."

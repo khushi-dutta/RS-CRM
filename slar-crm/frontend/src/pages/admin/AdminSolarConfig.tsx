@@ -1,7 +1,7 @@
-import { useState, useCallback } from 'react';
+import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  Card, Tabs, Table, Button, Modal, Form, Input, InputNumber, Switch,
+  Card, Tabs, Button, Modal, Form, Input, InputNumber, Switch,
   Select, Typography, Tag, Row, Col, Statistic, message, Upload,
   Popconfirm, Divider, Alert,
 } from 'antd';
@@ -10,13 +10,17 @@ import {
   SaveOutlined, SettingOutlined, ThunderboltOutlined, CalculatorOutlined,
   FileTextOutlined, DollarOutlined,
 } from '@ant-design/icons';
+import { Link } from 'react-router-dom';
 import { api } from '../../lib/api';
+import { errorText } from '../../lib/documents';
+import { DataTable } from '../../components/ui/DataTable';
+import { LoadError } from '../../components/ui/LoadError';
+
+const failed = (fallback: string) => (err: unknown) => message.error(errorText(err, fallback));
 
 const { Title, Text } = Typography;
 const { Option } = Select;
 const { TextArea } = Input;
-
-function fmt(n: number) { return `₹${Math.round(n).toLocaleString('en-IN')}`; }
 
 // ─── Shared column factory ─────────────────────────────────────────────────────
 
@@ -26,9 +30,9 @@ const editDeleteCols = (onEdit: (r: any) => void, onDelete: (r: any) => void) =>
   width: 100,
   render: (_: any, r: any) => (
     <div className="flex gap-1">
-      <Button size="small" icon={<EditOutlined />} onClick={() => onEdit(r)} />
+      <Button size="small" aria-label={`Edit ${r.brand} ${r.model}`} icon={<EditOutlined />} onClick={() => onEdit(r)} />
       <Popconfirm title="Delete this item?" onConfirm={() => onDelete(r)} okText="Yes" cancelText="No">
-        <Button size="small" danger icon={<DeleteOutlined />} />
+        <Button size="small" danger aria-label={`Delete ${r.brand} ${r.model}`} icon={<DeleteOutlined />} />
       </Popconfirm>
     </div>
   ),
@@ -42,21 +46,23 @@ function PanelsTab() {
   const [editing, setEditing] = useState<any>(null);
   const [form] = Form.useForm();
 
-  const { data: panelsData, isLoading } = useQuery({
+  const panelsQuery = useQuery({
     queryKey: ['admin-panels'],
     queryFn: () => api.get('/admin/solar-config/panels').then(r => r.data.data),
   });
+  const { data: panelsData, isLoading } = panelsQuery;
   const panels: any[] = panelsData || [];
 
   const saveMutation = useMutation({
     mutationFn: (values: any) => api.post('/admin/solar-config/panels', values),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['admin-panels'] }); setModalOpen(false); message.success('Panel saved!'); },
+    onError: failed('The panel was not saved'),
   });
 
   const deleteMutation = useMutation({
     mutationFn: (r: any) => api.delete(`/admin/solar-config/panels/${encodeURIComponent(r.id || `${r.brand}-${r.model}`)}`),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['admin-panels'] }); qc.invalidateQueries({ queryKey: ['proposal-config'] }); message.success('Panel deleted'); },
-    onError: () => message.error('Could not delete panel'),
+    onError: failed('Could not delete panel'),
   });
 
   const openEdit = (row: any) => { setEditing(row); form.setFieldsValue(row); setModalOpen(true); };
@@ -74,7 +80,7 @@ function PanelsTab() {
       qc.invalidateQueries({ queryKey: ['admin-panels'] });
       qc.invalidateQueries({ queryKey: ['proposal-config'] });
     } catch (err: any) {
-      message.error(err?.response?.data?.error?.message || 'Spreadsheet import failed.');
+      message.error(errorText(err, 'Spreadsheet import failed.'));
     }
     return false;
   };
@@ -93,6 +99,7 @@ function PanelsTab() {
       width: 70,
       render: (v: boolean, r: any) => (
         <Switch
+          aria-label={`${r.brand} ${r.model} active`}
           checked={v !== false}
           size="small"
           onChange={(checked) => saveMutation.mutate({ ...r, isActive: checked })}
@@ -104,9 +111,9 @@ function PanelsTab() {
 
   return (
     <div>
-      <div className="flex justify-between items-center mb-4">
+      <div className="flex flex-wrap justify-between items-center gap-3 mb-4">
         <Text className="text-apple-textMuted">Manage solar panels shown in proposal dropdown</Text>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Upload accept=".xlsx,.xls,.csv" showUploadList={false} beforeUpload={handleExcelUpload}>
             <Button icon={<UploadOutlined />}>Import Excel / CSV</Button>
           </Upload>
@@ -114,8 +121,9 @@ function PanelsTab() {
         </div>
       </div>
 
-      <Table dataSource={panels} columns={columns as any} rowKey={(r: any) => `${r.brand}-${r.model}`}
-        loading={isLoading} size="small" pagination={{ pageSize: 15 }} scroll={{ x: 'max-content' }} />
+      <LoadError className="mb-4" queries={[panelsQuery]} message="The panels could not be loaded" />
+      <DataTable dataSource={panels} columns={columns as any} rowKey={(r: any) => `${r.brand}-${r.model}`}
+        loading={isLoading} failed={panelsQuery.isLoadingError} emptyTitle="No panels yet" size="small" />
 
       <Modal open={modalOpen} onCancel={() => setModalOpen(false)} title={editing ? 'Edit Panel' : 'Add Panel'}
         onOk={() => form.submit()} okText="Save" width={640}>
@@ -148,20 +156,23 @@ function InvertersTab() {
   const [modalOpen, setModalOpen] = useState(false);
   const [form] = Form.useForm();
 
-  const { data, isLoading } = useQuery({
+  const invertersQuery = useQuery({
     queryKey: ['admin-inverters'],
     queryFn: () => api.get('/admin/solar-config/inverters').then(r => r.data.data),
-  });
+  });  const { data, isLoading } = invertersQuery;
+
   const inverters: any[] = data || [];
 
   const saveMutation = useMutation({
     mutationFn: (values: any) => api.post('/admin/solar-config/inverters', values),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['admin-inverters'] }); qc.invalidateQueries({ queryKey: ['proposal-config'] }); setModalOpen(false); message.success('Inverter saved!'); },
+    onError: failed('The inverter was not saved'),
   });
 
   const deleteInverterMutation = useMutation({
     mutationFn: (r: any) => api.delete(`/admin/solar-config/inverters/${encodeURIComponent(r.id || `${r.brand}-${r.model}`)}`),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['admin-inverters'] }); qc.invalidateQueries({ queryKey: ['proposal-config'] }); message.success('Inverter deleted'); },
+    onError: failed('Could not delete inverter'),
   });
 
   const columns = [
@@ -178,7 +189,7 @@ function InvertersTab() {
       dataIndex: 'isActive',
       width: 70,
       render: (v: boolean, r: any) => (
-        <Switch checked={v !== false} size="small" onChange={(checked) => saveMutation.mutate({ ...r, isActive: checked })} />
+        <Switch aria-label={`${r.brand} ${r.model} active`} checked={v !== false} size="small" onChange={(checked) => saveMutation.mutate({ ...r, isActive: checked })} />
       ),
     },
     editDeleteCols(
@@ -192,7 +203,9 @@ function InvertersTab() {
       <div className="flex justify-end mb-4">
         <Button type="primary" icon={<PlusOutlined />} onClick={() => { form.resetFields(); setModalOpen(true); }}>Add Inverter</Button>
       </div>
-      <Table dataSource={inverters} columns={columns as any} rowKey={(r: any) => `${r.brand}-${r.model}`} loading={isLoading} size="small" scroll={{ x: 'max-content' }} />
+      <LoadError className="mb-4" queries={[invertersQuery]} message="The inverters could not be loaded" />
+      <DataTable dataSource={inverters} columns={columns as any} rowKey={(r: any) => `${r.brand}-${r.model}`}
+        loading={isLoading} failed={invertersQuery.isLoadingError} emptyTitle="No inverters yet" size="small" />
       <Modal open={modalOpen} onCancel={() => setModalOpen(false)} title="Add / Edit Inverter" onOk={() => form.submit()}>
         <Form form={form} layout="vertical" onFinish={v => saveMutation.mutate(v)}>
           <Row gutter={12}>
@@ -216,20 +229,24 @@ function InvertersTab() {
 function PricingTab() {
   const qc = useQueryClient();
   const [form] = Form.useForm();
-  const { data, isLoading } = useQuery({
+  const pricingQuery = useQuery({
     queryKey: ['admin-pricing'],
     queryFn: () => api.get('/admin/solar-config/pricing').then(r => r.data.data),
-  });
+  });  const { data, isLoading } = pricingQuery;
+
 
   const saveMutation = useMutation({
     mutationFn: (values: any) => api.patch('/admin/solar-config/pricing', values),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['admin-pricing'] }); message.success('Pricing defaults updated!'); },
+    onError: failed('The pricing was not saved'),
   });
 
   if (data && !form.isFieldsTouched()) form.setFieldsValue(data);
 
+  if (pricingQuery.isLoadingError) return <LoadError queries={[pricingQuery]} message="The pricing could not be loaded" />;
+
   return (
-    <Card bordered={false}>
+    <Card variant="borderless">
       <Alert message="These are default rates used when creating new proposals. Salesperson can override per-proposal." type="info" showIcon className="mb-4" />
       <Form form={form} layout="vertical" onFinish={v => saveMutation.mutate(v)} initialValues={data}>
         <Row gutter={[16, 4]}>
@@ -255,10 +272,11 @@ function PricingTab() {
 
 function SubsidyTab() {
   const qc = useQueryClient();
-  const { data } = useQuery({
+  const subsidyQuery = useQuery({
     queryKey: ['admin-subsidy'],
     queryFn: () => api.get('/admin/solar-config/subsidy').then(r => r.data.data),
-  });
+  });  const { data } = subsidyQuery;
+
   const [slabs, setSlabs] = useState<any[]>([]);
 
   const activeSlabs = slabs.length > 0 ? slabs : (data?.slabs || []);
@@ -271,10 +289,13 @@ function SubsidyTab() {
       qc.invalidateQueries({ queryKey: ['proposal-config'] });
       message.success('Subsidy slabs updated!');
     },
+    onError: failed('The subsidy slabs were not saved'),
   });
 
+  if (subsidyQuery.isLoadingError) return <LoadError queries={[subsidyQuery]} message="The subsidy slabs could not be loaded" />;
+
   return (
-    <Card bordered={false}>
+    <Card variant="borderless">
       <Alert message="Editable MNRE / State subsidy slabs synced directly with Billing Settings & Proposals." type="info" showIcon className="mb-4" />
       <div className="space-y-2 mb-4">
         {activeSlabs.map((slab: any, idx: number) => (
@@ -356,66 +377,42 @@ function SubsidyTab() {
 function TemplateTab() {
   const qc = useQueryClient();
   const [form] = Form.useForm();
-  const { data } = useQuery({
+  const templateQuery = useQuery({
     queryKey: ['admin-template'],
     queryFn: () => api.get('/admin/solar-config/template').then(r => r.data.data),
-  });
+  });  const { data } = templateQuery;
+
 
   const saveMutation = useMutation({
     mutationFn: (vals: any) => api.patch('/admin/solar-config/template', vals),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['admin-template'] }); message.success('Template settings saved!'); },
+    onError: failed('The template was not saved'),
   });
 
-  if (data && !form.isFieldsTouched()) form.setFieldsValue({
-    ...data,
-    milestone0: data.paymentMilestones?.[0]?.pct,
-    milestone1: data.paymentMilestones?.[1]?.pct,
-    milestone2: data.paymentMilestones?.[2]?.pct,
-    milestone3: data.paymentMilestones?.[3]?.pct,
-  });
+  if (data && !form.isFieldsTouched()) form.setFieldsValue(data);
+
+  if (templateQuery.isLoadingError) return <LoadError queries={[templateQuery]} message="The template could not be loaded" />;
 
   return (
-    <Card bordered={false}>
-      <Form form={form} layout="vertical" onFinish={v => {
-        const { milestone0, milestone1, milestone2, milestone3, ...rest } = v;
-        saveMutation.mutate({
-          ...rest,
-          paymentMilestones: [
-            { label: 'Booking', pct: milestone0 || 10 },
-            { label: 'Material Delivery', pct: milestone1 || 40 },
-            { label: 'Installation Start', pct: milestone2 || 30 },
-            { label: 'Commissioning', pct: milestone3 || 20 },
-          ],
-        });
-      }}>
+    <Card variant="borderless">
+      <Alert
+        type="info"
+        showIcon
+        className="mb-4"
+        message={<>These texts are shown on the proposal page your customers open. The company name, the logo and the payment milestones are set once, in <Link to="/admin/settings">System Settings</Link>.</>}
+      />
+      <Form form={form} layout="vertical" onFinish={(values) => saveMutation.mutate(values)}>
         <Row gutter={[16, 4]}>
-          <Col xs={24} sm={12}><Form.Item name="companyName" label="Company Name"><Input /></Form.Item></Col>
-          <Col xs={24} sm={12}><Form.Item name="tagline" label="Company Tagline"><Input /></Form.Item></Col>
-          <Col span={24}>
-            <div className="mb-2">
-              <Text strong>Company Logo</Text>
-            </div>
-            <Upload listType="picture-card" maxCount={1} beforeUpload={() => false}>
-              <div><PlusOutlined /><div className="mt-1 text-xs">Upload Logo</div></div>
-            </Upload>
+          <Col xs={24} sm={16}><Form.Item name="companyTagline" label="Company Tagline"><Input /></Form.Item></Col>
+          <Col xs={24} sm={8}>
+            <Form.Item name="validityDays" label="Proposal Valid For" rules={[{ required: true, message: 'Enter the number of days' }]}>
+              <InputNumber className="w-full" min={1} max={365} precision={0} suffix="days" />
+            </Form.Item>
           </Col>
           <Col span={24}><Form.Item name="termsText" label="Terms & Conditions Text"><TextArea rows={4} /></Form.Item></Col>
-          <Col span={24}><Form.Item name="warrantyText" label="Warranty Text"><TextArea rows={3} /></Form.Item></Col>
-          <Col span={24}><Form.Item name="footerText" label="PDF Footer Text"><Input /></Form.Item></Col>
+          <Col span={24}><Form.Item name="warrantyText" label="Warranty Text" extra="Separate the points with | or a new line."><TextArea rows={3} /></Form.Item></Col>
+          <Col span={24}><Form.Item name="footerText" label="Footer Text"><Input /></Form.Item></Col>
         </Row>
-
-        <Divider>Payment Milestones (%)</Divider>
-        <Row gutter={12}>
-          {['Booking', 'Material Delivery', 'Installation Start', 'Commissioning'].map((label, i) => (
-            <Col key={i} xs={12} sm={6}>
-              <Form.Item name={`milestone${i}`} label={label}
-                rules={[{ type: 'number', min: 0, max: 100, message: '0–100' }]}>
-                <InputNumber className="w-full" min={0} max={100} addonAfter="%" />
-              </Form.Item>
-            </Col>
-          ))}
-        </Row>
-        <div className="text-xs text-apple-gray mb-4">Milestone percentages should sum to 100%.</div>
 
         <Button type="primary" icon={<SaveOutlined />} htmlType="submit" loading={saveMutation.isPending}>
           Save Template Settings
@@ -428,13 +425,14 @@ function TemplateTab() {
 // ─── Analytics Summary ────────────────────────────────────────────────────────
 
 function AnalyticsCard() {
-  const { data } = useQuery({
+  const analyticsQuery = useQuery({
     queryKey: ['proposal-analytics'],
     queryFn: () => api.get('/proposals/analytics').then(r => r.data.data),
     refetchInterval: 60000,
-  });
+  });  const { data } = analyticsQuery;
 
-  if (!data) return null;
+
+  if (!data) return <LoadError queries={[analyticsQuery]} message="The proposal figures could not be loaded" />;
 
   return (
     <Card title="Proposal Analytics" className="mb-4">
@@ -473,7 +471,7 @@ export default function AdminSolarConfig() {
 
       <AnalyticsCard />
 
-      <Card bordered={false} className="shadow-sm">
+      <Card variant="borderless" className="shadow-sm">
         <Tabs items={TAB_ITEMS} type="card" size="large" />
       </Card>
     </div>

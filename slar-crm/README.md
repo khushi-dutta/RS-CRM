@@ -137,16 +137,16 @@ const { PrismaClient } = require('@prisma/client');
 npx tsc -p backend/tsconfig.json --noEmit
 npx tsc -p frontend/tsconfig.json --noEmit
 
-# Run mocked unit/integration tests (safe without touching a live DB)
+# Run the tests. They never use the database or the keys in .env (see backend/jest.setup.js)
 cd backend
-npx jest src/__tests__/phase1-security.test.ts src/__tests__/phase2-access.test.ts src/__tests__/phase3-money.test.ts src/__tests__/phase4-workflows.test.ts src/__tests__/phase6-lifecycle.test.ts --runInBand --forceExit
+npm test -- --runInBand
 
 # Production build & backend lint
 npm run build:all
 npm run lint --workspace=backend
 ```
 
-> **Caution:** `backend/src/__tests__/campaigns.test.ts`, `auth.test.ts`, and `escalation-log.test.ts` connect to `DATABASE_URL` and `campaigns.test.ts` deletes all campaigns. Only run them against a disposable test database, never production.
+> `campaigns.test.ts`, `auth.test.ts` and `escalation-log.test.ts` need a database and are skipped without one. To run them, set `TEST_DATABASE_URL` to a disposable PostgreSQL database on your own computer whose name contains `test`; any other address is refused.
 
 ---
 

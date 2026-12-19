@@ -56,7 +56,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
       closable={!forced}
       maskClosable={!forced}
       keyboard={!forced}
-      destroyOnClose
+      destroyOnHidden
       footer={null}
       onCancel={forced ? undefined : onClose}
       width={440}

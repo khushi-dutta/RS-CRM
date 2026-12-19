@@ -175,6 +175,17 @@ export async function requireCompanyProfile(): Promise<CompanyProfile> {
   return profile;
 }
 
+/** The formats the tax office and the banks use. Empty values are checked elsewhere. */
+const COMPANY_FORMATS: Array<[keyof CompanyProfile, RegExp, string]> = [
+  ['gstin', /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/, 'GSTIN must be 15 characters, like 27AABCS1429B1ZS'],
+  ['pan', /^[A-Z]{5}\d{4}[A-Z]$/, 'PAN must be 10 characters, like AABCS1429B'],
+  ['ifsc', /^[A-Z]{4}0[A-Z\d]{6}$/, 'IFSC must be 11 characters, like HDFC0001234'],
+  ['phone', /^(\+?91)?0?\d{10}$/, 'Enter a 10-digit phone number'],
+  ['email', /^[^\s@]+@[^\s@]+\.[^\s@]+$/, 'Enter a valid email address'],
+  ['accountNo', /^\d{9,18}$/, 'A bank account number has 9 to 18 digits'],
+  ['upiId', /^[\w.-]{2,}@[A-Za-z][A-Za-z\d.-]+$/, 'A UPI ID looks like company@icici'],
+];
+
 export async function saveCompanyProfile(input: Partial<CompanyProfile>, updatedBy?: string): Promise<CompanyProfile> {
   const current = await getCompanyProfile();
   const next: CompanyProfile = {
@@ -190,6 +201,13 @@ export async function saveCompanyProfile(input: Partial<CompanyProfile>, updated
     upiId: String(input.upiId ?? current.upiId ?? '').trim(),
     logoDataUrl: input.logoDataUrl !== undefined ? String(input.logoDataUrl || '') : (current.logoDataUrl || ''),
   };
+  for (const [field, format, problem] of COMPANY_FORMATS) {
+    const value = field === 'phone' ? next.phone.replace(/[\s-]/g, '') : String(next[field] ?? '');
+    // A value saved before these checks stays until somebody changes it
+    if (value && next[field] !== current[field] && !format.test(value)) {
+      throw new HttpError(400, 'VALIDATION_ERROR', problem);
+    }
+  }
   return writeJsonSetting('COMPANY_PROFILE', next, updatedBy);
 }
 

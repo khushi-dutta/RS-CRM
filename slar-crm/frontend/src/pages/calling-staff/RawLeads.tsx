@@ -1,8 +1,11 @@
-import React, { useState, useMemo } from 'react';
-import { Select, Spin } from 'antd';
+import React, { useEffect, useState } from 'react';
+import { Alert, Spin } from 'antd';
+import { useQuery } from '@tanstack/react-query';
 import { Phone, Mail, UserPlus, Clock, Ban, MessageSquare, CheckCircle2, Users } from 'lucide-react';
 import { useRawLead, useRawLeads } from '../../api/queries';
 import { CallLogModal } from '../../components/CallLogModal';
+import { api } from '../../lib/api';
+import { errorText } from '../../lib/documents';
 import dayjs from 'dayjs';
 import { KpiCard, KpiStrip } from '../../components/ui/Card';
 import { DataTable } from '../../components/ui/DataTable';
@@ -53,6 +56,7 @@ const RawLeads: React.FC = () => {
   const [initialDisposition, setInitialDisposition] = useState<string>();
   const [drawerLead, setDrawerLead] = useState<any>(null);
   const [searchText, setSearchText] = useState('');
+  const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -67,30 +71,27 @@ const RawLeads: React.FC = () => {
     title: 'Raw Leads',
   });
 
-  const queryParams = useMemo(() => {
-    const params: any = { page, limit: pageSize };
-    if (statusFilter !== 'ALL') params.status = statusFilter;
-    return params;
-  }, [page, pageSize, statusFilter]);
+  // Searches once typing stops
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(searchText.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [searchText]);
+  useEffect(() => setPage(1), [search]);
 
-  const { data, isLoading } = useRawLeads(queryParams);
+  const { data, isLoading, isError, isLoadingError, error } = useRawLeads({
+    page,
+    limit: pageSize,
+    ...(statusFilter !== 'ALL' && { status: statusFilter }),
+    ...(search && { search }),
+  });
+  const { data: stats, isLoadingError: statsFailed } = useQuery({
+    queryKey: ['calling-dashboard-stats'],
+    queryFn: async () => (await api.get('/raw-leads/dashboard-stats')).data?.data,
+  });
   const leads = data?.rawLeads || [];
   const total = data?.total || 0;
 
-  const filteredLeads = useMemo(() => {
-    if (!searchText) return leads;
-    const search = searchText.toLowerCase();
-    return leads.filter(
-      (lead: any) =>
-        lead.name?.toLowerCase().includes(search) ||
-        lead.phone?.toLowerCase().includes(search) ||
-        lead.email?.toLowerCase().includes(search)
-    );
-  }, [leads, searchText]);
-
-  const statNew = leads.filter((l: any) => l.status === 'NEW').length;
-  const statContacted = leads.filter((l: any) => l.status === 'CALLED' || l.status === 'FOLLOW_UP').length;
-  const statConverted = leads.filter((l: any) => l.status === 'CONVERTED').length;
+  const count = (n?: number) => (n ?? 0).toLocaleString('en-IN');
 
   const columns = [
     {
@@ -179,16 +180,19 @@ const RawLeads: React.FC = () => {
       </div>
 
       <KpiStrip cols={4}>
-        <KpiCard label="Total Leads" value={total.toLocaleString('en-IN')} icon={<Users size={16} strokeWidth={1.5} />} />
-        <KpiCard label="New (Page)" value={statNew} trendVariant="info" trend="Uncontacted" icon={<MessageSquare size={16} strokeWidth={1.5} />} />
-        <KpiCard label="Contacted (Page)" value={statContacted} trendVariant="warning" trend="In follow-up" icon={<Clock size={16} strokeWidth={1.5} />} />
-        <KpiCard label="Converted (Page)" value={statConverted} trendVariant="success" trend="Passed to sales" icon={<CheckCircle2 size={16} strokeWidth={1.5} />} />
+        <KpiCard failed={statsFailed} label="Total Leads" value={count(stats?.total)} icon={<Users size={16} strokeWidth={1.5} />} />
+        <KpiCard failed={statsFailed} label="New" value={count(stats?.new)} trendVariant="info" trend="Uncontacted" icon={<MessageSquare size={16} strokeWidth={1.5} />} />
+        <KpiCard failed={statsFailed} label="Contacted" value={count(stats?.contacted)} trendVariant="warning" trend={`${count(stats?.followUp)} to follow up`} icon={<Clock size={16} strokeWidth={1.5} />} />
+        <KpiCard failed={statsFailed} label="Converted" value={count(stats?.converted)} trendVariant="success" trend="Passed to sales" icon={<CheckCircle2 size={16} strokeWidth={1.5} />} />
       </KpiStrip>
+
+      {isError && <Alert type="error" showIcon message={errorText(error, 'The raw leads could not be loaded')} />}
 
       <DataTable
         columns={columns}
-        dataSource={filteredLeads}
+        dataSource={leads}
         rowKey="id"
+        failed={isLoadingError}
         loading={isLoading}
         onRowClick={(record) => setDrawerLead(record)}
         emptyTitle="No raw leads match your filters"
@@ -216,28 +220,14 @@ const RawLeads: React.FC = () => {
           tabs: [
             { key: 'ALL', label: 'All' },
             { key: 'NEW', label: 'New' },
+            { key: 'CALLED', label: 'Called' },
             { key: 'FOLLOW_UP', label: 'Follow-up' },
             { key: 'INTERESTED', label: 'Interested' },
+            { key: 'CALL_NOT_RECEIVED', label: 'No answer' },
+            { key: 'NOT_INTERESTED', label: 'Not interested' },
+            { key: 'WRONG_NUMBER', label: 'Wrong number' },
             { key: 'CONVERTED', label: 'Converted' },
           ],
-          filters: (
-            <Select
-              value={statusFilter}
-              onChange={(val) => {
-                setStatusFilter(val);
-                setPage(1);
-              }}
-              style={{ minWidth: 150 }}
-              options={[
-                { label: 'All Statuses', value: 'ALL' },
-                { label: 'New', value: 'NEW' },
-                { label: 'Called', value: 'CALLED' },
-                { label: 'Follow Up', value: 'FOLLOW_UP' },
-                { label: 'Interested', value: 'INTERESTED' },
-                { label: 'Converted', value: 'CONVERTED' },
-              ]}
-            />
-          ),
         }}
       />
 

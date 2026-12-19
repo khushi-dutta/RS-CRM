@@ -288,6 +288,21 @@ export async function createStockItem(user: JwtPayload, body: any) {
   });
 }
 
+/** Corrects an item's details. The count changes only through stock transactions, so that its history stays complete. */
+export async function updateStockItem(user: JwtPayload, id: string, body: any) {
+  const item = await prisma.stockItem.findFirst({ where: { id, ...stockScope(user) } });
+  if (!item) throw new HttpError(404, 'NOT_FOUND', 'Stock item not found');
+  return prisma.stockItem.update({
+    where: { id },
+    data: {
+      ...(body.name !== undefined && { name: requiredText(body.name, 'Name', 200) }),
+      ...(body.unit !== undefined && { unit: requiredText(body.unit, 'Unit', 20) }),
+      ...(body.category !== undefined && { category: oneOf(BOMCategory, body.category, 'category') }),
+      ...(body.lowStockThreshold !== undefined && { lowStockThreshold: numberFrom(body.lowStockThreshold, 'Low stock level') }),
+    },
+  });
+}
+
 export async function recordStockChange(user: JwtPayload, stockItemId: string, body: any) {
   const type = oneOf(TxType, body.type, 'transaction type');
   // An adjustment corrects the count in either direction, so it may be negative
@@ -332,7 +347,7 @@ export async function getSurveyForm(user: JwtPayload, customerId: string) {
       },
     },
   }))!;
-  const { siteSurveys, bomItems, proposals, docChecklist, dealerId, ...customer } = found;
+  const { siteSurveys, bomItems, proposals, docChecklist: _docChecklist, dealerId, ...customer } = found;
   const parts = await prisma.stockItem.findMany({
     where: { OR: [{ dealerId: null }, ...(dealerId ? [{ dealerId }] : [])] },
     orderBy: { name: 'asc' },
@@ -535,9 +550,21 @@ export async function dispatchParts(user: JwtPayload, customerId: string) {
 
 // ─── Installation and completion ──────────────────────────────────────────────
 
+/** What the installer confirms at the site. InstallationComplete.tsx shows these with the same keys. */
+const INSTALLATION_CHECKS: Record<string, string> = {
+  structures: 'mounting structures',
+  panels: 'panels',
+  wiring: 'wiring and earthing',
+  inverter: 'inverter',
+  testing: 'testing',
+  demo: 'customer handover',
+};
+
 export async function completeInstallation(user: JwtPayload, customerId: string, body: any) {
   const customer = await findCustomerForUser(user, customerId);
   const notes = text(body?.notes, 'The closing notes', 2000);
+  const ticked: string[] = Array.isArray(body?.checks) ? body.checks : [];
+  const openChecks = Object.keys(INSTALLATION_CHECKS).filter((key) => !ticked.includes(key));
 
   return prisma.$transaction(async (tx) => {
     await lockActiveCustomer(tx, customerId);
@@ -546,13 +573,17 @@ export async function completeInstallation(user: JwtPayload, customerId: string,
     if (items.some((i) => i.status !== 'DISPATCHED')) {
       throw new HttpError(409, 'MATERIAL_PENDING', 'Some parts have not reached the site yet. The warehouse has to send them first');
     }
+    if (openChecks.length) {
+      throw new HttpError(400, 'CHECKS_OPEN', `Not checked yet: ${openChecks.map((key) => INSTALLATION_CHECKS[key]).join(', ')}`);
+    }
 
     await tx.customer.update({ where: { id: customerId }, data: { status: 'INSTALLATION_DONE' } });
     await tx.timelineEvent.create({
       data: {
         customerId,
         eventType: 'INSTALLATION_COMPLETED',
-        description: `Installation completed${notes ? `. ${notes}` : ''}`,
+        description: `Installation completed. Checked: ${Object.values(INSTALLATION_CHECKS).join(', ')}${notes ? `. ${notes}` : ''}`,
+        metadata: { checks: Object.keys(INSTALLATION_CHECKS) },
         performedBy: user.id,
       },
     });

@@ -1,8 +1,10 @@
 import React, { useState, useMemo } from 'react';
-import { Table, Select, DatePicker, message, Modal, Collapse } from 'antd';
+import { Alert, Input, Table, Select, DatePicker, message, Modal, Collapse } from 'antd';
 import { CheckCircle2, XCircle, Trash2, User as UserIcon } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import backendApi from '../../lib/axios';
+import { errorText } from '../../lib/documents';
+import { useAuthStore } from '../../store/authStore';
 import dayjs from 'dayjs';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
@@ -20,7 +22,13 @@ const PetrolClaims: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<string>('PENDING');
   const [userFilter, setUserFilter] = useState<string>('ALL');
 
-  const { data: claimsData, isLoading } = useQuery({
+  const isAdmin = useAuthStore((s) => s.user?.role === 'ADMIN');
+  // The claim, or one stretch of it, that is being rejected
+  const [rejecting, setRejecting] = useState<{ id: string; index?: number; what: string } | null>(null);
+  const [reason, setReason] = useState('');
+  const failed = (fallback: string) => (err: unknown) => message.error(errorText(err, fallback));
+
+  const { data: claimsData, isLoading, isError, error } = useQuery({
     queryKey: ['travel-logs', selectedMonth?.format('M'), selectedMonth?.format('YYYY'), statusFilter],
     queryFn: async () => {
       const params: any = {};
@@ -43,38 +51,41 @@ const PetrolClaims: React.FC = () => {
         const res = await backendApi.get('/system-settings/PETROL_RATE_PER_KM');
         return parseFloat(res.data.data?.value || '5');
       } catch {
-        return 5;
+        return null;
       }
     },
   });
 
-  const globalPetrolRate = globalPetrolRateData ?? 5;
-
   const updateStatusMutation = useMutation({
-    mutationFn: async ({ id, status }: { id: string; status: string }) =>
-      backendApi.patch(`/travel-logs/${id}`, { status }),
-    onSuccess: () => {
-      message.success('Status updated');
+    mutationFn: async ({ id, ...body }: { id: string; status: string; reason?: string }) =>
+      backendApi.patch(`/travel-logs/${id}`, body),
+    onSuccess: (_, { status }) => {
+      message.success(status === 'REJECTED' ? 'Claim rejected' : 'Claim approved');
+      setRejecting(null);
       queryClient.invalidateQueries({ queryKey: ['travel-logs'] });
     },
+    onError: failed('The claim was not changed. Please try again.'),
   });
 
   const updateSegmentMutation = useMutation({
-    mutationFn: async ({ id, index, status }: { id: string; index: number; status: string }) =>
-      backendApi.patch(`/travel-logs/${id}/segment/${index}`, { status }),
-    onSuccess: () => {
-      message.success('Segment status updated');
+    mutationFn: async ({ id, index, ...body }: { id: string; index: number; status: string; reason?: string }) =>
+      backendApi.patch(`/travel-logs/${id}/segment/${index}`, body),
+    onSuccess: (_, { status }) => {
+      message.success(status === 'REJECTED' ? 'Stretch rejected' : 'Stretch approved');
+      setRejecting(null);
       queryClient.invalidateQueries({ queryKey: ['travel-logs'] });
     },
+    onError: failed('The stretch was not changed. Please try again.'),
   });
 
   const bulkApproveMutation = useMutation({
     mutationFn: async (logIds: string[]) =>
       backendApi.post('/travel-logs/bulk-approve', { logIds, status: 'APPROVED' }),
     onSuccess: () => {
-      message.success('Bulk approval completed');
+      message.success('Claims approved');
       queryClient.invalidateQueries({ queryKey: ['travel-logs'] });
     },
+    onError: failed('The claims were not approved. Please try again.'),
   });
 
   const deleteMutation = useMutation({
@@ -83,6 +94,7 @@ const PetrolClaims: React.FC = () => {
       message.success('Travel log deleted');
       queryClient.invalidateQueries({ queryKey: ['travel-logs'] });
     },
+    onError: failed('The travel log was not deleted. Please try again.'),
   });
 
   const uniqueUsers = useMemo(() => {
@@ -114,24 +126,12 @@ const PetrolClaims: React.FC = () => {
       }
       groups[uid].claims.push(claim);
 
-      let pendingAmountForLog = 0;
-      let hasPending = false;
-      claim.routeDetails?.forEach((stop: any, idx: number) => {
-        if (idx === 0) return;
-        const segmentStatus = stop.status || 'PENDING';
-        if (segmentStatus === 'PENDING') {
-          hasPending = true;
-          pendingAmountForLog += (stop.distanceFromPrev || 0) * globalPetrolRate;
-        }
-      });
-
-      if (hasPending && claim.status === 'PENDING') {
-        groups[uid].totalPendingAmount += pendingAmountForLog;
-      }
+      // The claim's own amount, at the rate of the day it was filed: that is what approving it pays
+      if (claim.status === 'PENDING') groups[uid].totalPendingAmount += claim.petrolAmount || 0;
     });
 
     return groups;
-  }, [claimsData, userFilter, globalPetrolRate]);
+  }, [claimsData, userFilter]);
 
   const handleGlobalBulkApprove = () => {
     if (!claimsData || claimsData.length === 0) return;
@@ -203,6 +203,17 @@ const PetrolClaims: React.FC = () => {
     });
   };
 
+  const openReject = (target: { id: string; index?: number; what: string }) => {
+    setReason('');
+    setRejecting(target);
+  };
+  const sendRejection = () => {
+    if (!rejecting) return;
+    const body = { id: rejecting.id, status: 'REJECTED', reason: reason.trim() };
+    if (rejecting.index === undefined) updateStatusMutation.mutate(body);
+    else updateSegmentMutation.mutate({ ...body, index: rejecting.index });
+  };
+
   const columns = [
     {
       title: 'Date',
@@ -220,16 +231,20 @@ const PetrolClaims: React.FC = () => {
       title: 'Amount',
       dataIndex: 'petrolAmount',
       key: 'amount',
-      render: (amount: number, record: any) => {
-        const calculatedAmount = record.status === 'PENDING' ? record.totalDistanceKm * globalPetrolRate : amount;
-        return <span className="font-semibold tabular-nums">₹{calculatedAmount.toFixed(2)}</span>;
-      },
+      render: (amount: number) => <span className="font-semibold tabular-nums">₹{(amount || 0).toFixed(2)}</span>,
     },
     {
       title: 'Status',
       dataIndex: 'status',
       key: 'status',
-      render: (status: string) => <StatusBadge status={status} />,
+      render: (status: string, record: any) => (
+        <div>
+          <StatusBadge status={status} />
+          {status === 'REJECTED' && record.routeDetails?.[0]?.rejectReason && (
+            <div className="text-[11.5px] text-[#6E6E73] mt-1 max-w-[220px] whitespace-normal">{record.routeDetails[0].rejectReason}</div>
+          )}
+        </div>
+      ),
     },
     {
       title: 'Actions',
@@ -251,19 +266,29 @@ const PetrolClaims: React.FC = () => {
                 variant="destructive"
                 size="compact"
                 icon={<XCircle size={13} />}
-                onClick={() => updateStatusMutation.mutate({ id: record.id, status: 'REJECTED' })}
+                onClick={() => openReject({ id: record.id, what: `the claim of ${dayjs(record.date).format('D MMM')}` })}
               >
                 Reject
               </Button>
             </>
           )}
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Delete log"
-            onClick={() => Modal.confirm({ title: 'Delete log?', onOk: () => deleteMutation.mutate(record.id) })}
-            icon={<Trash2 size={14} className="text-[#B91C1C]" />}
-          />
+          {isAdmin && (
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Delete log"
+              onClick={() =>
+                Modal.confirm({
+                  title: 'Delete this travel log?',
+                  content: 'This cannot be undone.',
+                  okText: 'Delete',
+                  okType: 'danger',
+                  onOk: () => deleteMutation.mutate(record.id),
+                })
+              }
+              icon={<Trash2 size={14} className="text-[#B91C1C]" />}
+            />
+          )}
         </div>
       ),
     },
@@ -276,7 +301,7 @@ const PetrolClaims: React.FC = () => {
           Petrol & Travel Claims
         </h1>
         <p className="text-[13.5px] text-[#6E6E73] mt-0.5 mb-0">
-          Verify field visit route segments and approve reimbursement claims (₹{globalPetrolRate}/km)
+          Verify field visit route segments and approve reimbursement claims{globalPetrolRateData ? ` (₹${globalPetrolRateData}/km now)` : ''}
         </p>
       </div>
 
@@ -313,7 +338,9 @@ const PetrolClaims: React.FC = () => {
         </div>
       </Card>
 
-      {isLoading ? (
+      {isError ? (
+        <Alert type="error" showIcon message={errorText(error, 'The petrol claims could not be loaded')} />
+      ) : isLoading ? (
         <div className="space-y-3">
           <div className="h-20 rounded-[12px] skeleton-shimmer" />
           <div className="h-20 rounded-[12px] skeleton-shimmer" />
@@ -430,18 +457,21 @@ const PetrolClaims: React.FC = () => {
                                 <div className="flex items-center gap-2.5">
                                   {stop.status === 'APPROVED' && <StatusBadge status="APPROVED" />}
                                   {stop.status === 'REJECTED' && <StatusBadge status="REJECTED" />}
+                                  {stop.status === 'REJECTED' && stop.rejectReason && <span className="text-[11.5px] text-[#6E6E73]">{stop.rejectReason}</span>}
                                   {(!stop.status || stop.status === 'PENDING') && record.status === 'PENDING' && (
                                     <div className="flex gap-1">
                                       <Button
                                         variant="secondary"
                                         size="icon"
+                                        aria-label="Approve this stretch"
                                         onClick={() => updateSegmentMutation.mutate({ id: record.id, index: idx, status: 'APPROVED' })}
                                         icon={<CheckCircle2 size={14} className="text-[#157F3D]" />}
                                       />
                                       <Button
                                         variant="destructive"
                                         size="icon"
-                                        onClick={() => updateSegmentMutation.mutate({ id: record.id, index: idx, status: 'REJECTED' })}
+                                        aria-label="Reject this stretch"
+                                        onClick={() => openReject({ id: record.id, index: idx, what: `the stretch to ${stop.name || 'this stop'}` })}
                                         icon={<XCircle size={14} />}
                                       />
                                     </div>
@@ -468,6 +498,21 @@ const PetrolClaims: React.FC = () => {
           })}
         </div>
       )}
+
+      <Modal
+        title={`Reject ${rejecting?.what || ''}`}
+        open={!!rejecting}
+        onCancel={() => setRejecting(null)}
+        onOk={sendRejection}
+        okText="Reject"
+        okButtonProps={{ danger: true, disabled: !reason.trim() }}
+        confirmLoading={updateStatusMutation.isPending || updateSegmentMutation.isPending}
+      >
+        <label className="block text-[12px] font-semibold text-[#6E6E73] mb-1.5" htmlFor="reject-reason">
+          Reason (the person who claimed is told)
+        </label>
+        <Input.TextArea id="reject-reason" rows={3} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} />
+      </Modal>
     </div>
   );
 };

@@ -1,11 +1,28 @@
 import { prisma } from '../lib/clients';
 import { JwtPayload, UserRole } from '@slar-crm/shared';
+import { startOfIndiaDay } from './india-time';
 
 /** An error whose status and code reach the client through the global error handler. */
 export class HttpError extends Error {
   constructor(public statusCode: number, public code: string, message: string) {
     super(message);
   }
+}
+
+/** A time something is booked for. One that is over is refused, with a minute's grace for the way here. */
+export function parseBookingTime(value: unknown, label: string): Date {
+  const at = new Date(value as string);
+  if (!value || isNaN(at.getTime())) throw new HttpError(400, 'VALIDATION_ERROR', `${label} is not valid`);
+  if (at.getTime() < Date.now() - 60_000) throw new HttpError(400, 'TIME_IN_PAST', `${label} is already over. Choose a later time`);
+  return at;
+}
+
+/** The same for a day without a time: today still counts. */
+export function parseBookingDay(value: unknown, label: string): Date {
+  const at = new Date(value as string);
+  if (!value || isNaN(at.getTime())) throw new HttpError(400, 'VALIDATION_ERROR', `${label} is not valid`);
+  if (at < startOfIndiaDay()) throw new HttpError(400, 'TIME_IN_PAST', `${label} is already over. Choose today or a later day`);
+  return at;
 }
 
 /** Roles that work on leads, visits and proposals. */
@@ -127,6 +144,9 @@ const FINANCE_VIEWERS: string[] = [
 export const VISIT_SCHEDULERS: UserRole[] = [
   UserRole.ADMIN, UserRole.PROJECT_HEAD, UserRole.CALLING_STAFF, UserRole.SALESPERSON, UserRole.DEALER_ADMIN,
 ];
+const CUSTOMER_EDITORS: string[] = [
+  UserRole.ADMIN, UserRole.PROJECT_HEAD, UserRole.DEALER_ADMIN, UserRole.SALESPERSON, UserRole.DOCUMENTATION,
+];
 const PAYMENT_RECORDERS: string[] = [UserRole.ADMIN, UserRole.PROJECT_HEAD, UserRole.ACCOUNTANT, UserRole.DEALER_ADMIN];
 
 /** What a role may do with a customer it can open. The customer page shows its buttons from this too. */
@@ -138,6 +158,7 @@ export function customerPermissions(role: UserRole) {
     documents: viewFinance || role === UserRole.INSTALLATION,
     reassign: role === UserRole.ADMIN || role === UserRole.PROJECT_HEAD,
     scheduleVisit: VISIT_SCHEDULERS.includes(role),
+    edit: CUSTOMER_EDITORS.includes(role),
   };
 }
 

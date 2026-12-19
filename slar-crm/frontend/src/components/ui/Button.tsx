@@ -25,15 +25,16 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   ghost:
     'bg-transparent hover:bg-[#F2F2F7] dark:hover:bg-white/10 text-[#6E6E73] dark:text-[#A1A1A6] hover:text-[#1D1D1F] dark:hover:text-white border-0',
   destructive:
-    'bg-[#FEECEC] hover:bg-[#FDD8D8] text-[#B91C1C] border-0',
+    'bg-[#FEECEC] hover:bg-[#FDD8D8] dark:hover:bg-[#EF4444]/30 text-[#B91C1C] border-0',
   'destructive-solid':
     'bg-[#DC2626] hover:bg-[#B91C1C] text-white border-0',
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  default: 'h-9 px-3.5 text-[13px]',
-  compact: 'h-8 px-3 text-[12.5px]',
-  icon: 'h-8 w-8 p-0 text-[13px]',
+  // Larger on a phone, where they are pressed with a thumb
+  default: 'h-11 sm:h-9 px-4 sm:px-3.5 text-[14px] sm:text-[13px]',
+  compact: 'h-10 sm:h-8 px-3.5 sm:px-3 text-[13px] sm:text-[12.5px]',
+  icon: 'h-10 w-10 sm:h-8 sm:w-8 p-0 text-[13px]',
 };
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
@@ -58,6 +59,8 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     ref
   ) => {
     const isDisabled = disabled || loading;
+    // A button that is only an icon is announced by its tooltip
+    const label = props['aria-label'] ?? (children ? undefined : tooltip);
     const classes = [
       'relative inline-flex items-center justify-center gap-[6px] rounded-[8px] font-medium transition-colors duration-150 select-none whitespace-nowrap no-underline',
       VARIANT_CLASSES[variant],
@@ -90,7 +93,14 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 
     const btn =
       href && !isDisabled ? (
-        <a href={href} target={target} rel={rel} className={classes}>
+        <a
+          href={href}
+          target={target}
+          rel={rel}
+          className={classes}
+          aria-label={label}
+          onClick={props.onClick as unknown as React.MouseEventHandler<HTMLAnchorElement>}
+        >
           {inner}
         </a>
       ) : (
@@ -101,6 +111,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
           aria-busy={loading}
           className={classes}
           {...props}
+          aria-label={label}
         >
           {inner}
         </button>

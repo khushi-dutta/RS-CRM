@@ -4,7 +4,11 @@ import { sendServerError } from '../utils/server-error';
 import { AuthenticatedRequest } from '../middlewares/auth';
 import { UserRole } from '@slar-crm/shared';
 import { stageOf, cancelCustomer as runCancelCustomer } from '../services/fulfilment.service';
-import { HttpError, cancelledCustomerIds, customerPermissions, customerScope, documentScope, parsePageParams } from '../utils/access';
+import {
+  HttpError, assertNotCancelled, cancelledCustomerIds, customerPermissions, customerScope, documentScope, findCustomerForUser,
+  parsePageParams, requireCustomerPermission,
+} from '../utils/access';
+import { getAddressCoordinates } from '../utils/geo';
 import { canViewAadhaar, maskAadhaar } from '../utils/aadhaar';
 
 export const listCustomers = async (req: AuthenticatedRequest, res: Response) => {
@@ -64,7 +68,10 @@ export const getCustomerById = async (req: AuthenticatedRequest, res: Response, 
         bomItems: { orderBy: { itemName: 'asc' } },
         siteSurveys: { select: { id: true, bomGenerated: true, completedAt: true } },
         visits: {
-          select: { id: true, visitType: true, status: true, scheduledAt: true },
+          select: {
+            id: true, visitType: true, status: true, scheduledAt: true, notes: true, assignedTo: true,
+            assignee: { select: { name: true } },
+          },
           orderBy: { scheduledAt: 'asc' },
         },
         proposals: {
@@ -153,6 +160,73 @@ export const getCustomerById = async (req: AuthenticatedRequest, res: Response, 
         can,
       },
     });
+  } catch (err) { next(err); }
+};
+
+const CONTACT_FIELDS: [string, string, number, boolean][] = [
+  // field, label, longest, required
+  ['name', 'Name', 100, true],
+  ['phone', 'Phone', 20, true],
+  ['altPhone', 'Other phone', 20, false],
+  ['email', 'Email', 150, false],
+  ['address', 'Address', 500, true],
+  ['city', 'City', 100, true],
+  ['pincode', 'Pincode', 6, true],
+];
+
+/** Corrects the contact details. The visits still to come move to the new address too. */
+export const updateCustomer = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const user = req.user!;
+    requireCustomerPermission(user, 'edit');
+    const customer = await findCustomerForUser(user, req.params.id);
+    await assertNotCancelled(customer.id);
+
+    const data: Record<string, any> = {};
+    const changed: string[] = [];
+    for (const [field, label, max, required] of CONTACT_FIELDS) {
+      if (req.body[field] === undefined) continue;
+      const isPhone = field === 'phone' || field === 'altPhone';
+      const value = String(req.body[field] ?? '').trim().replace(isPhone ? /[\s\-()]/g : /$^/, '') || null;
+      // What was saved before these checks stays as it is until somebody changes it
+      if (value === ((customer as any)[field] || null)) continue;
+      if (!value && required) throw new HttpError(400, 'VALIDATION_ERROR', `${label} is required`);
+      if (value && value.length > max) throw new HttpError(400, 'VALIDATION_ERROR', `${label} can have up to ${max} characters`);
+      if (value && isPhone && !/^(\+?91)?0?\d{10}$/.test(value)) throw new HttpError(400, 'VALIDATION_ERROR', `${label} must be a 10-digit number`);
+      if (value && field === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) throw new HttpError(400, 'VALIDATION_ERROR', 'Enter a valid email address');
+      if (value && field === 'pincode' && !/^\d{6}$/.test(value)) throw new HttpError(400, 'VALIDATION_ERROR', 'The pincode has 6 digits');
+      data[field] = value;
+      changed.push(label.toLowerCase());
+    }
+    if (!changed.length) return res.json({ success: true, data: { id: customer.id } });
+
+    const moved = ['address', 'city', 'pincode'].some((field) => field in data);
+    if (moved) {
+      const place = { ...customer, ...data };
+      const found = await getAddressCoordinates([place.address, place.city, place.pincode].filter(Boolean).join(', ')).catch(() => null);
+      // Without a new position the old one must go: it belongs to the old address
+      data.lat = found?.lat ?? null;
+      data.lng = found?.lng ?? null;
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.customer.update({ where: { id: customer.id }, data });
+      if (moved) {
+        await tx.visit.updateMany({
+          where: { customerId: customer.id, status: 'SCHEDULED', address: customer.address },
+          data: { address: data.address ?? customer.address, lat: data.lat, lng: data.lng },
+        });
+      }
+      await tx.timelineEvent.create({
+        data: {
+          customerId: customer.id,
+          eventType: 'DETAILS_UPDATED',
+          description: `Changed: ${changed.join(', ')}`,
+          performedBy: user.id,
+        },
+      });
+    });
+    res.json({ success: true, data: { id: customer.id } });
   } catch (err) { next(err); }
 };
 

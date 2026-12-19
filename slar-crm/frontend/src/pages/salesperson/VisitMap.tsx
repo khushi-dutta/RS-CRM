@@ -13,17 +13,19 @@ import { useNavigate } from 'react-router-dom';
 import backendApi from '../../lib/axios';
 import VisitOutcomeModal, { VisitOutcome } from '../../components/VisitOutcomeModal';
 import { useAuthStore } from '../../store/authStore';
+import { errorText } from '../../lib/documents';
+import { StartPoint, contactOf, fileTravelLogWhenDone, saveStart, savedStart } from '../../lib/travel';
 import dayjs from 'dayjs';
 
 const { Title, Text } = Typography;
 
 // ─── Constants ────────────────────────────────────────────────────────────────
-const DEFAULT_START = { lat: 28.7041, lng: 77.1025, label: 'Rocker Solar, Rohini Sec 16, Delhi' };
+const INDIA = { lat: 22.97, lng: 78.65 };
+const NEARBY_METERS = 10000;
 const GOOGLE_MAPS_KEY = import.meta.env.VITE_GOOGLE_MAPS_KEY;
 const PROXIMITY_METERS = 200;
-const TODAY = dayjs().format('YYYY-MM-DD');
 
-const contactOf = (visit: any) => visit.customer || visit.lead || {};
+const isToday = (visit: any) => dayjs(visit.scheduledAt).isSame(dayjs(), 'day');
 
 function haversine(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const R = 6371000;
@@ -58,7 +60,7 @@ function useGoogleMaps() {
 
 // ─── Map Component ────────────────────────────────────────────────────────────
 interface MapProps {
-  start: { lat: number; lng: number; label: string };
+  start: StartPoint | null;
   visits: any[];
   currentLoc: { lat: number; lng: number } | null;
   navTarget: any | null;
@@ -77,8 +79,8 @@ function SalesMap({ start, visits, currentLoc, navTarget, onRouteReady }: MapPro
   useEffect(() => {
     if (!mapRef.current || !window.google || mapInst.current) return;
     mapInst.current = new window.google.maps.Map(mapRef.current, {
-      center: { lat: start.lat, lng: start.lng },
-      zoom: 11,
+      center: start ? { lat: start.lat, lng: start.lng } : INDIA,
+      zoom: start ? 11 : 5,
       mapTypeControl: false,
       streetViewControl: false,
       fullscreenControl: true,
@@ -107,7 +109,7 @@ function SalesMap({ start, visits, currentLoc, navTarget, onRouteReady }: MapPro
 
     // Update start marker
     if (startMarker.current) startMarker.current.setMap(null);
-    startMarker.current = new window.google.maps.Marker({
+    if (start) startMarker.current = new window.google.maps.Marker({
       position: { lat: start.lat, lng: start.lng },
       map: mapInst.current,
       title: start.label,
@@ -122,7 +124,10 @@ function SalesMap({ start, visits, currentLoc, navTarget, onRouteReady }: MapPro
       label: { text: 'S', color: '#fff', fontWeight: 'bold', fontSize: '11px' },
     });
 
-    const pending = visits.filter(v => v.lat && v.lng && v.status !== 'COMPLETED');
+    const stops = visits.filter(v => v.lat && v.lng && v.status !== 'COMPLETED');
+    // Without a starting point the route begins at the first visit
+    const origin = start || stops[0];
+    const pending = start ? stops : stops.slice(1);
     if (pending.length === 0) { renderer.current?.setDirections({ routes: [] }); return; }
 
     const svc = new window.google.maps.DirectionsService();
@@ -130,7 +135,7 @@ function SalesMap({ start, visits, currentLoc, navTarget, onRouteReady }: MapPro
     const dest = pending[pending.length - 1];
 
     svc.route({
-      origin: { lat: start.lat, lng: start.lng },
+      origin: { lat: origin.lat, lng: origin.lng },
       destination: { lat: dest.lat, lng: dest.lng },
       waypoints,
       optimizeWaypoints: true,
@@ -142,11 +147,11 @@ function SalesMap({ start, visits, currentLoc, navTarget, onRouteReady }: MapPro
     }, (res: any, status: any) => {
       if (status === 'OK') {
         renderer.current.setDirections(res);
-        onRouteReady(res.routes[0]?.legs || [], res.routes[0]?.waypoint_order);
+        onRouteReady(res.routes[0]?.legs || [], start ? res.routes[0]?.waypoint_order : undefined);
       } else {
         // Fallback to driving if TWO_WHEELER not available
         svc.route({
-          origin: { lat: start.lat, lng: start.lng },
+          origin: { lat: origin.lat, lng: origin.lng },
           destination: { lat: dest.lat, lng: dest.lng },
           waypoints,
           optimizeWaypoints: true,
@@ -156,11 +161,11 @@ function SalesMap({ start, visits, currentLoc, navTarget, onRouteReady }: MapPro
             trafficModel: 'bestguess'
           }
         }, (res2: any, s2: any) => {
-          if (s2 === 'OK') { renderer.current.setDirections(res2); onRouteReady(res2.routes[0]?.legs || [], res2.routes[0]?.waypoint_order); }
+          if (s2 === 'OK') { renderer.current.setDirections(res2); onRouteReady(res2.routes[0]?.legs || [], start ? res2.routes[0]?.waypoint_order : undefined); }
         });
       }
     });
-  }, [start.lat, start.lng, visits.map(v => v.id + v.status).join(',')]);
+  }, [start?.lat, start?.lng, visits.map(v => v.id + v.status).join(',')]);
 
   // Navigation mode: route from current location to navTarget
   useEffect(() => {
@@ -228,11 +233,14 @@ function SalesMap({ start, visits, currentLoc, navTarget, onRouteReady }: MapPro
 export default function VisitMap() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const userId = useAuthStore((state) => state.user?.id);
+  const user = useAuthStore((state) => state.user);
+  const userId = user?.id;
   const mapsLoaded = useGoogleMaps();
 
   const [currentLoc, setCurrentLoc] = useState<{ lat: number; lng: number } | null>(null);
-  const [startLocation, setStartLocation] = useState(DEFAULT_START);
+  // Where the person was when the page opened; the route is not drawn again for every step they take
+  const [openedAt, setOpenedAt] = useState<{ lat: number; lng: number } | null>(null);
+  const [chosenStart, setChosenStart] = useState<StartPoint | null>(() => savedStart(userId));
   const [changeStartOpen, setChangeStartOpen] = useState(false);
   const [customStartForm] = Form.useForm();
 
@@ -247,14 +255,18 @@ export default function VisitMap() {
   // Outcome modal
   const [outcomeVisit, setOutcomeVisit] = useState<any>(null);
 
-  const { data: routeData, isError: routeFailed } = useQuery({
+  const { data: route, isError: routeFailed } = useQuery({
     queryKey: ['my-route'],
-    queryFn: async () => (await backendApi.get('/visits/my-route')).data.data,
+    queryFn: async () => (await backendApi.get('/visits/my-route')).data as { data: any[]; office: { lat: number; lng: number } | null },
     refetchInterval: 60000,
   });
+  const routeData = route?.data;
+  const startLocation: StartPoint | null =
+    chosenStart ||
+    (route?.office ? { ...route.office, label: 'Office' } : openedAt ? { ...openedAt, label: 'My location' } : null);
 
   const todayVisits: any[] = (() => {
-    let api = (routeData || []).filter((v: any) => dayjs(v.scheduledAt).format('YYYY-MM-DD') === TODAY);
+    let api = (routeData || []).filter(isToday);
     
     const pending = api.filter((v: any) => v.lat && v.lng && v.status !== 'COMPLETED');
     const others = api.filter((v: any) => !v.lat || !v.lng || v.status === 'COMPLETED');
@@ -272,23 +284,36 @@ export default function VisitMap() {
     return api;
   })();
 
-  const nearbyVisits: any[] = (routeData || []).filter((v: any) => dayjs(v.scheduledAt).format('YYYY-MM-DD') !== TODAY);
+  // Visits of other days that are close to where the person is, or to a stop they make today
+  const todayStops = todayVisits.filter((v) => v.lat && v.lng);
+  const places = [...(currentLoc ? [currentLoc] : startLocation ? [startLocation] : []), ...todayStops];
+  const nearbyVisits: any[] = (routeData || [])
+    .filter((v: any) => !isToday(v) && v.lat && v.lng)
+    .map((v: any) => ({ visit: v, meters: Math.min(...places.map((p) => haversine(p.lat, p.lng, v.lat, v.lng))) }))
+    .filter(({ meters }) => meters <= NEARBY_METERS)
+    .sort((a, b) => a.meters - b.meters)
+    .map(({ visit }) => visit);
 
   // Recalculate distances whenever currentLoc OR startLocation changes
   useEffect(() => {
     const origin = currentLoc || startLocation;
+    if (!origin) return setDistances({});
     const dists: Record<string, number> = {};
     [...todayVisits, ...nearbyVisits].forEach((v: any) => {
       if (v.lat && v.lng) dists[v.id] = Math.round(haversine(origin.lat, origin.lng, v.lat, v.lng));
     });
     setDistances(dists);
-  }, [currentLoc?.lat, currentLoc?.lng, startLocation.lat, startLocation.lng, todayVisits.length]);
+  }, [currentLoc?.lat, currentLoc?.lng, startLocation?.lat, startLocation?.lng, routeData]);
 
   // GPS tracking
   useEffect(() => {
     if (!navigator.geolocation) return;
     const id = navigator.geolocation.watchPosition(
-      (pos) => setCurrentLoc({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+      (pos) => {
+        const here = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        setCurrentLoc(here);
+        setOpenedAt((first) => first || here);
+      },
       () => {},
       { enableHighAccuracy: true, maximumAge: 5000 }
     );
@@ -309,7 +334,7 @@ export default function VisitMap() {
       message.success('Added to today\'s route!');
       queryClient.invalidateQueries({ queryKey: ['my-route'] });
     },
-    onError: (err: any) => message.error(err.response?.data?.error?.message || 'Could not move the visit to today'),
+    onError: (err: any) => message.error(errorText(err, 'Could not move the visit to today')),
   });
 
   const endVisit = (visit: any) => {
@@ -317,32 +342,19 @@ export default function VisitMap() {
     else navigate(`/salesperson/visits/${visit.id}`);
   };
 
-  // The log is a petrol claim, so it covers every visit of the day and is sent only once
-  const submitTravelLog = async () => {
-    const now = dayjs();
-    const { data: logs } = await backendApi.get('/travel-logs', { params: { userId, month: now.month() + 1, year: now.year() } });
-    if (logs.data.some((log: any) => log.date.slice(0, 10) === TODAY)) {
-      message.info('Today\'s travel log was already submitted, so this visit was not added to it.');
-      return;
-    }
-    const { data: visits } = await backendApi.get('/visits', { params: { date: TODAY, status: 'COMPLETED' } });
-    const stops = [
-      { lat: startLocation.lat, lng: startLocation.lng, name: startLocation.label },
-      ...visits.data.filter((v: any) => v.lat && v.lng).map((v: any) => ({ lat: v.lat, lng: v.lng, name: contactOf(v).name })),
-    ];
-    if (stops.length < 2) return;
-    await backendApi.post('/travel-logs', { date: TODAY, stops, notes: 'Auto-submitted after completing all sales visits' });
-    message.success('Daily travel log auto-submitted to accounting!');
-  };
-
   const handleOutcomeSaved = (outcome: VisitOutcome) => {
     const visit = outcomeVisit;
-    const wasLast = !todayVisits.some((v) => v.id !== visit.id && v.status !== 'COMPLETED');
     setOutcomeVisit(null);
     setNavTarget(null);
     queryClient.invalidateQueries({ queryKey: ['my-route'] });
     queryClient.invalidateQueries({ queryKey: ['lead', visit.leadId] });
-    if (wasLast) submitTravelLog().catch(() => message.warning('The daily travel log could not be submitted'));
+    // Only a salesperson claims petrol for these visits, not an admin looking at them
+    if (userId && user?.role === 'SALESPERSON') {
+      fileTravelLogWhenDone(userId).then(
+        (done) => done && message[done.filed ? 'success' : 'info'](done.text),
+        () => message.warning('The daily travel log could not be submitted')
+      );
+    }
     if (outcome === 'AGREED') navigate(`/salesperson/leads/${visit.leadId}?closeDeal=1`);
   };
 
@@ -359,7 +371,7 @@ export default function VisitMap() {
       <div className="flex flex-col h-[calc(100vh-80px)]">
         {/* Nav Header */}
         <div className="flex items-center gap-3 p-3 bg-blue-600 text-white flex-shrink-0">
-          <Button icon={<ArrowLeftOutlined />} type="text" className="text-white hover:text-blue-200" onClick={() => { setNavTarget(null); setNavLegs([]); }} />
+          <Button aria-label="Stop navigation" icon={<ArrowLeftOutlined />} type="text" className="text-white hover:text-blue-200" onClick={() => { setNavTarget(null); setNavLegs([]); }} />
           <div className="flex-1 min-w-0">
             <div className="font-bold text-base truncate">{contactOf(navTarget).name}</div>
             <div className="text-xs opacity-80 truncate">{navTarget.address}</div>
@@ -380,7 +392,7 @@ export default function VisitMap() {
                 <span key={i} className="flex items-center gap-1">
                   <span className="w-4 h-4 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-[10px]">{i + 1}</span>
                   <span dangerouslySetInnerHTML={{ __html: step.instructions?.replace(/<[^>]+>/g, '') || '' }} />
-                  <span className="text-blue-600 font-medium">({step.distance?.text})</span>
+                  <span className="text-blue-600 dark:text-blue-400 font-medium">({step.distance?.text})</span>
                   {i < 3 && <span className="text-blue-400">→</span>}
                 </span>
               ))}
@@ -401,7 +413,7 @@ export default function VisitMap() {
                 if (order) setOptimizedOrder(order);
               }}
             />
-          ) : <div className="w-full h-full flex items-center justify-center text-gray-400">Loading map...</div>}
+          ) : <div className="w-full h-full flex items-center justify-center text-gray-500 dark:text-gray-400">Loading map...</div>}
         </div>
 
         {/* Bottom: proximity unlock */}
@@ -419,8 +431,8 @@ export default function VisitMap() {
             </Button>
           ) : (
             <div className="text-center">
-              <div className="text-2xl font-bold text-blue-600">{distances[navTarget.id] !== undefined ? fmtDist(distances[navTarget.id]) : '...'}</div>
-              <div className="text-xs text-gray-500">to destination • Log Outcome unlocks within 200m</div>
+              <div className="text-2xl font-bold text-blue-600 dark:text-blue-400">{distances[navTarget.id] !== undefined ? fmtDist(distances[navTarget.id]) : '...'}</div>
+              <div className="text-xs text-gray-500 dark:text-gray-400">to destination • Log Outcome unlocks within 200m</div>
             </div>
           )}
         </div>
@@ -438,11 +450,19 @@ export default function VisitMap() {
           <Title level={4} className="!mb-0">Today's Sales Route</Title>
           <Text type="secondary" className="text-xs">
             <EnvironmentOutlined className="mr-1" />
-            From: <span className="font-medium text-blue-600">{startLocation.label}</span>
+            From: <span className="font-medium text-blue-600 dark:text-blue-400">{startLocation?.label || 'no starting point yet'}</span>
           </Text>
         </div>
         <Space wrap>
-          <Button icon={<SwapOutlined />} onClick={() => setChangeStartOpen(true)}>Change Start</Button>
+          <Button
+            icon={<SwapOutlined />}
+            onClick={() => {
+              customStartForm.setFieldsValue({ label: startLocation?.label, lat: startLocation?.lat, lng: startLocation?.lng });
+              setChangeStartOpen(true);
+            }}
+          >
+            {startLocation ? 'Change Start' : 'Set Start'}
+          </Button>
           <Tag color={currentLoc ? 'green' : 'orange'} icon={<AimOutlined />}>
             {currentLoc ? 'GPS Active' : 'No GPS'}
           </Tag>
@@ -474,7 +494,7 @@ export default function VisitMap() {
               }}
             />
           ) : (
-            <div className="w-full h-full flex items-center justify-center text-gray-400">
+            <div className="w-full h-full flex items-center justify-center text-gray-500 dark:text-gray-400">
               <div className="text-center"><CarOutlined className="text-4xl mb-2" /><div>Loading Google Maps...</div></div>
             </div>
           )}
@@ -500,9 +520,9 @@ export default function VisitMap() {
                         <div className="w-6 h-6 rounded-full bg-blue-600 text-white text-xs flex items-center justify-center font-bold flex-shrink-0">{idx + 1}</div>
                         <div className="min-w-0">
                           <div className="font-semibold text-sm truncate" title={contactOf(v).name}>{contactOf(v).name}</div>
-                          <div className="text-xs text-gray-500 truncate" title={v.address}>{v.address}</div>
+                          <div className="text-xs text-gray-500 dark:text-gray-400 truncate" title={v.address}>{v.address}</div>
                           {v.scheduledAt && (
-                            <div className="text-xs text-blue-600 mt-0.5">
+                            <div className="text-xs text-blue-600 dark:text-blue-400 mt-0.5">
                               <ClockCircleOutlined className="mr-1" />{dayjs(v.scheduledAt).format('hh:mm A')}
                             </div>
                           )}
@@ -511,10 +531,10 @@ export default function VisitMap() {
                       <Tag color={statusColor[v.status] || 'default'} className="text-xs flex-shrink-0">{v.status}</Tag>
                     </div>
 
-                    <div className={`text-xs mt-2 font-medium flex items-center gap-1 ${near ? 'text-blue-600' : 'text-gray-500'}`}>
+                    <div className={`text-xs mt-2 font-medium flex items-center gap-1 ${near ? 'text-blue-600 dark:text-blue-400' : 'text-gray-500 dark:text-gray-400'}`}>
                       <EnvironmentOutlined />
                       {!v.lat || !v.lng ? 'No map position for this address' : `${dist !== undefined ? fmtDist(dist) : '...'} away`}
-                      {near && <span className="text-blue-600 font-bold"> — You're here!</span>}
+                      {near && <span className="text-blue-600 dark:text-blue-400 font-bold"> — You're here!</span>}
                     </div>
 
                     <div className="flex flex-wrap gap-2 mt-2">
@@ -541,14 +561,14 @@ export default function VisitMap() {
                       </Button>
                     </div>
                     {!canEnd && v.status !== 'COMPLETED' && (
-                      <div className="text-xs text-orange-500 mt-1 flex items-center gap-1">
+                      <div className="text-xs text-orange-700 dark:text-orange-400 mt-1 flex items-center gap-1">
                         <WarningOutlined /> Within 200m to log outcome
                       </div>
                     )}
                   </div>
                 );
               })}
-              {todayVisits.length === 0 && <div className="text-center text-gray-400 py-4 text-sm">{routeFailed ? 'Your visits could not be loaded' : 'No sales visits today'}</div>}
+              {todayVisits.length === 0 && <div className="text-center text-gray-500 dark:text-gray-400 py-4 text-sm">{routeFailed ? 'Your visits could not be loaded' : 'No sales visits today'}</div>}
             </div>
           </Card>
 
@@ -560,10 +580,10 @@ export default function VisitMap() {
                 return (
                   <div key={v.id} className="p-3 rounded-lg bg-slate-50 dark:bg-white/5 border border-transparent">
                     <div className="font-semibold text-sm truncate" title={contactOf(v).name}>{contactOf(v).name}</div>
-                    <div className="text-xs text-gray-500 truncate" title={v.address}>{v.address}</div>
-                    <div className="text-xs text-purple-600 mt-0.5"><CalendarOutlined className="mr-1" />{dayjs(v.scheduledAt).format('MMM DD')}</div>
+                    <div className="text-xs text-gray-500 dark:text-gray-400 truncate" title={v.address}>{v.address}</div>
+                    <div className="text-xs text-purple-600 dark:text-purple-300 mt-0.5"><CalendarOutlined className="mr-1" />{dayjs(v.scheduledAt).format('MMM DD')}</div>
                     {dist !== undefined && (
-                      <div className="text-xs text-gray-500 mt-0.5"><EnvironmentOutlined className="mr-1" />{fmtDist(dist)} away</div>
+                      <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5"><EnvironmentOutlined className="mr-1" />{fmtDist(dist)} away</div>
                     )}
                     <div className="flex flex-wrap gap-2 mt-2">
                       <Button size="small" icon={<PhoneOutlined />} href={`tel:${contactOf(v).phone}`} className="flex-1 min-w-[70px] flex items-center justify-center">Call</Button>
@@ -572,7 +592,11 @@ export default function VisitMap() {
                   </div>
                 );
               })}
-              {nearbyVisits.length === 0 && <div className="text-center text-gray-400 py-4 text-sm">No nearby visits from other days</div>}
+              {nearbyVisits.length === 0 && (
+                <div className="text-center text-gray-500 dark:text-gray-400 py-4 text-sm">
+                  {places.length ? 'No visits of other days within 10 km' : 'Turn on location to see which visits are near you'}
+                </div>
+              )}
             </div>
           </Card>
         </div>
@@ -587,18 +611,21 @@ export default function VisitMap() {
         onClose={() => setChangeStartOpen(false)}
         extra={
           <Button type="primary" onClick={async () => {
-            const vals = await customStartForm.validateFields();
-            setStartLocation({ lat: parseFloat(vals.lat), lng: parseFloat(vals.lng), label: vals.label });
+            const vals = await customStartForm.validateFields().catch(() => null);
+            if (!vals) return;
+            const start = { lat: parseFloat(vals.lat), lng: parseFloat(vals.lng), label: vals.label };
+            saveStart(userId, start);
+            setChosenStart(start);
             setChangeStartOpen(false);
-            message.success('Starting location updated — route recalculating...');
+            message.success('Starting point saved');
           }}>
             Set & Recalculate
           </Button>
         }
       >
-        <Form form={customStartForm} layout="vertical" initialValues={{ label: DEFAULT_START.label, lat: DEFAULT_START.lat, lng: DEFAULT_START.lng }}>
+        <Form form={customStartForm} layout="vertical">
           <div className="mb-4 p-3 bg-amber-50 dark:bg-amber-900/20 rounded-lg text-xs text-amber-700 dark:text-amber-300">
-            Default: Rocker Solar, Rohini Sec 16, Delhi. Changing this will recalculate the full route and distances.
+            The route starts at the office, or where you are when the office has no saved place. What you set here is kept on this device and used for your travel log too.
           </div>
           <Form.Item label="Location Name" name="label" rules={[{ required: true }]}>
             <Input placeholder="e.g. Home, Client Office..." />
@@ -616,6 +643,15 @@ export default function VisitMap() {
           }}>
             Use My Current GPS Location
           </Button>
+          {chosenStart && (
+            <Button block className="mt-2" onClick={() => {
+              saveStart(userId, null);
+              setChosenStart(null);
+              setChangeStartOpen(false);
+            }}>
+              Go Back to the Default
+            </Button>
+          )}
         </Form>
       </Drawer>
 

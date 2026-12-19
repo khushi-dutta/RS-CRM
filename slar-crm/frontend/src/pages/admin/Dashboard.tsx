@@ -11,6 +11,7 @@ import { Card, KpiCard, KpiStrip } from '../../components/ui/Card';
 import { StatusBadge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { EmptyState } from '../../components/ui/EmptyState';
+import { LoadError } from '../../components/ui/LoadError';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
 dayjs.extend(relativeTime);
@@ -28,17 +29,20 @@ const Dashboard: React.FC = () => {
     ),
   });
 
-  const { data: dashboardData, isLoading } = useQuery({
+  const dashboard = useQuery({
     queryKey: ['admin-dashboard'],
     queryFn: async () => (await api.get('/admin/dashboard')).data.data,
     refetchInterval: 30000,
   });
 
-  const { data: healthData } = useQuery({
+  const health = useQuery({
     queryKey: ['admin-health'],
     queryFn: async () => (await api.get('/admin/health')).data.data,
     refetchInterval: 30000,
   });
+
+  const { data: dashboardData, isLoading, isLoadingError: failed } = dashboard;
+  const { data: healthData } = health;
 
   const stats = dashboardData?.stats || {
     activeUsers: 0,
@@ -69,11 +73,14 @@ const Dashboard: React.FC = () => {
         </div>
       </div>
 
+      <LoadError queries={[dashboard, health]} message="The overview could not be loaded" />
+
       <KpiStrip cols={4}>
         <KpiCard
           label="Active Users"
           value={stats.activeUsers}
           loading={isLoading}
+          failed={failed}
           hint={`${stats.recentlyLoggedIn} signed in (24h)`}
           icon={<Users size={16} strokeWidth={1.5} />}
         />
@@ -81,6 +88,7 @@ const Dashboard: React.FC = () => {
           label="Active Dealers"
           value={stats.totalDealers}
           loading={isLoading}
+          failed={failed}
           hint="Authorized regional partners"
           icon={<Building2 size={16} strokeWidth={1.5} />}
           onClick={() => navigate('/admin/dealers')}
@@ -89,6 +97,7 @@ const Dashboard: React.FC = () => {
           label="Total Customers"
           value={Number(stats.totalCustomers || 0).toLocaleString('en-IN')}
           loading={isLoading}
+          failed={failed}
           hint="Converted closed deals"
           icon={<TrendingUp size={16} strokeWidth={1.5} />}
         />
@@ -96,6 +105,7 @@ const Dashboard: React.FC = () => {
           label="Stored Documents"
           value={Number(stats.totalDocuments || 0).toLocaleString('en-IN')}
           loading={isLoading}
+          failed={failed}
           hint={s3Configured ? 'Object storage configured' : 'Storage keys not configured'}
           icon={<FileText size={16} strokeWidth={1.5} />}
         />
@@ -106,6 +116,7 @@ const Dashboard: React.FC = () => {
           title="System Activity (7 Days)"
           subtitle="Daily logins, created leads, and converted customers"
           loading={isLoading}
+          failed={failed}
           className="lg:col-span-2"
           extra={<Activity size={16} strokeWidth={1.5} className="text-[#86868B]" />}
         >
@@ -133,7 +144,7 @@ const Dashboard: React.FC = () => {
           </div>
         </Card>
 
-        <Card title="Collected Revenue by Channel" subtitle="Realized invoice payments" loading={isLoading}>
+        <Card title="Collected Revenue by Channel" subtitle="Realized invoice payments" loading={isLoading} failed={failed}>
           {revenueData.length === 0 ? (
             <div className="h-72 flex items-center justify-center">
               <EmptyState title="No payments recorded yet" description="Collected invoice payments split between Direct and Dealer channels appear here." />
@@ -157,7 +168,7 @@ const Dashboard: React.FC = () => {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <Card title="Infrastructure Telemetry" subtitle="Live OS & service checks">
+        <Card title="Infrastructure Telemetry" subtitle="Live OS & service checks" loading={isLoading} failed={failed || health.isLoadingError}>
           <div className="space-y-4">
             <div>
               <div className="flex justify-between items-center text-[13px] font-medium mb-1.5">
@@ -210,6 +221,8 @@ const Dashboard: React.FC = () => {
           title="Recent Operations Log"
           subtitle="Latest recorded database events"
           className="lg:col-span-2"
+          loading={isLoading}
+          failed={failed}
           noPadding
           extra={
             <Button

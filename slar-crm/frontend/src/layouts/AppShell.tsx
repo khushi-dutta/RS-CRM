@@ -28,6 +28,7 @@ import {
   CreditCard,
   Fuel,
   Wallet,
+  Zap,
   Clock,
   PanelLeftClose,
   PanelLeftOpen,
@@ -35,7 +36,6 @@ import {
   ChevronRight,
   ChevronUp,
   UserCog,
-  Sparkles,
   FileSpreadsheet,
   Menu as MenuIcon,
   X,
@@ -48,9 +48,9 @@ import { NotificationPanel } from '../components/NotificationPanel';
 import { ChangePasswordModal } from '../components/ChangePasswordModal';
 import { useNotificationStore } from '../store/notificationStore';
 import { usePageHeaderContext } from '../components/ui/PageHeaderContext';
-import { Button } from '../components/ui/Button';
+import { useIsPhone } from '../hooks/useIsPhone';
 import { Badge } from '../components/ui/Badge';
-import { api, signOut } from '../lib/api';
+import { signOut } from '../lib/api';
 import backendApi from '../lib/axios';
 
 export interface NavItem {
@@ -86,6 +86,7 @@ const ROUTE_TITLES: Record<string, { module: string; title: string }> = {
   '/admin/dealers': { module: 'Admin', title: 'Dealer Network' },
   '/admin/users': { module: 'Admin', title: 'User Management' },
   '/admin/settings': { module: 'Admin', title: 'System Settings' },
+  '/admin/solar-config': { module: 'Admin', title: 'Solar Configuration' },
   '/admin/audit': { module: 'Admin', title: 'Audit Trail' },
   '/admin/tasks': { module: 'Admin', title: 'Tasks' },
 
@@ -94,7 +95,6 @@ const ROUTE_TITLES: Record<string, { module: string; title: string }> = {
   '/calling-staff/templates': { module: 'Calling', title: 'Message Templates' },
   '/calling-staff/raw-leads': { module: 'Calling', title: 'Raw Leads' },
   '/calling-staff/ai-voice-campaigns': { module: 'Calling', title: 'AI Voice Campaigns' },
-  '/calling-staff/solar-config': { module: 'Calling', title: 'Solar Configuration' },
   '/calling-staff/tasks': { module: 'Calling', title: 'Tasks' },
 
   '/salesperson/dashboard': { module: 'Sales', title: 'Sales Overview' },
@@ -136,6 +136,7 @@ const ROUTE_TITLES: Record<string, { module: string; title: string }> = {
 
   '/dealer/dashboard': { module: 'Dealer Portal', title: 'Overview' },
   '/dealer/my-customers': { module: 'Dealer Portal', title: 'Customers' },
+  '/dealer/attendance': { module: 'Dealer Portal', title: 'Attendance & Leave' },
   '/dealer/team': { module: 'Dealer Portal', title: 'Team Members' },
   '/dealer/settings': { module: 'Dealer Portal', title: 'Company Profile' },
   '/dealer/tasks': { module: 'Dealer Portal', title: 'Tasks' },
@@ -169,6 +170,7 @@ function getGroupedNav(role?: string, unreadCount = 0): NavGroup[] {
           group: 'Governance',
           items: [
             { key: '/admin/audit', label: 'Audit Trail', icon: <ShieldCheck {...iconProps} /> },
+            { key: '/admin/solar-config', label: 'Solar Configuration', icon: <Zap {...iconProps} /> },
             { key: '/admin/settings', label: 'Settings', icon: <Settings {...iconProps} /> },
           ],
         },
@@ -289,7 +291,23 @@ function getGroupedNav(role?: string, unreadCount = 0): NavGroup[] {
             { key: '/dealer/dashboard', label: 'Overview', icon: <LayoutDashboard {...iconProps} /> },
             { key: '/dealer/my-customers', label: 'Customers', icon: <Users {...iconProps} /> },
             { key: '/dealer/team', label: 'Manage Team', icon: <UserCog {...iconProps} /> },
+            { key: '/dealer/attendance', label: 'Attendance', icon: <Clock {...iconProps} /> },
             { key: '/dealer/settings', label: 'Company', icon: <Settings {...iconProps} /> },
+          ],
+        },
+        {
+          group: 'Sales',
+          items: [
+            { key: '/salesperson/leads', label: 'Leads', icon: <FileText {...iconProps} />, matchPrefix: true },
+            { key: '/salesperson/route', label: 'Sales Route', icon: <Compass {...iconProps} /> },
+          ],
+        },
+        {
+          group: 'Calling',
+          items: [
+            { key: '/calling-staff/raw-leads', label: 'Raw Leads', icon: <Phone {...iconProps} /> },
+            { key: '/calling-staff/campaigns', label: 'Campaigns', icon: <Megaphone {...iconProps} />, matchPrefix: true },
+            { key: '/calling-staff/templates', label: 'Templates', icon: <FileSpreadsheet {...iconProps} /> },
           ],
         },
         {
@@ -347,11 +365,14 @@ function resolveRouteMeta(pathname: string) {
   return { module: 'Workspace', title: 'Overview' };
 }
 
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+
 export const AppShell: React.FC<{ roleBadgeOverride?: string }> = ({ roleBadgeOverride }) => {
   const navigate = useNavigate();
   const location = useLocation();
   const { user } = useAuthStore();
   const { isDarkMode, toggleTheme } = useThemeStore();
+  const isPhone = useIsPhone();
   const { settings, loading } = useDealer();
   const { unreadCount, load: loadNotifications } = useNotificationStore();
   const { config: pageHeader } = usePageHeaderContext();
@@ -484,6 +505,7 @@ export const AppShell: React.FC<{ roleBadgeOverride?: string }> = ({ roleBadgeOv
           <button
             type="button"
             onClick={() => navigate('/')}
+            aria-label={`${companyName}, go to the start page`}
             className="flex items-center gap-2.5 min-w-0 bg-transparent border-0 p-0 cursor-pointer text-left"
           >
             <div className="w-8 h-8 rounded-[8px] bg-[#0071E3] text-white font-semibold text-[12px] flex items-center justify-center shrink-0 tracking-tight">
@@ -519,7 +541,7 @@ export const AppShell: React.FC<{ roleBadgeOverride?: string }> = ({ roleBadgeOv
             <button
               type="button"
               onClick={() => setMobileNavOpen(false)}
-              className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[#6E6E73] hover:bg-[#F2F2F7] border-0 bg-transparent cursor-pointer"
+              className="w-10 h-10 rounded-[8px] flex items-center justify-center text-[#6E6E73] hover:bg-[#F2F2F7] dark:hover:bg-white/10 border-0 bg-transparent cursor-pointer"
               aria-label="Close menu"
             >
               <X size={18} strokeWidth={1.5} />
@@ -560,9 +582,11 @@ export const AppShell: React.FC<{ roleBadgeOverride?: string }> = ({ roleBadgeOv
                       key={item.key}
                       type="button"
                       onClick={() => navigate(item.key)}
+                      aria-label={item.label}
+                      aria-current={active ? 'page' : undefined}
                       className={[
                         'w-full flex items-center gap-2.5 rounded-[8px] border-0 cursor-pointer transition-colors duration-150 text-left',
-                        compact ? 'justify-center h-9 px-0' : 'h-9 px-2.5',
+                        compact ? 'justify-center h-9 px-0' : 'h-11 lg:h-9 px-2.5',
                         active
                           ? 'bg-[rgba(0,113,227,0.08)] text-[#0071E3] font-medium'
                           : 'bg-transparent text-[#6E6E73] dark:text-[#A1A1A6] hover:bg-[#F2F2F7] dark:hover:bg-white/10 hover:text-[#1D1D1F] dark:hover:text-white font-normal',
@@ -621,7 +645,7 @@ export const AppShell: React.FC<{ roleBadgeOverride?: string }> = ({ roleBadgeOv
                   disabled: true,
                   label: (
                     <div className="py-0.5">
-                      <div className="text-[12.5px] font-semibold text-[#1D1D1F]">{user?.name || 'User'}</div>
+                      <div className="text-[12.5px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">{user?.name || 'User'}</div>
                       <div className="text-[11px] text-[#6E6E73]">{roleLabel}</div>
                     </div>
                   ),
@@ -664,6 +688,7 @@ export const AppShell: React.FC<{ roleBadgeOverride?: string }> = ({ roleBadgeOv
           >
             <button
               type="button"
+              aria-label={`${user?.name || 'User'}, account menu`}
               className={[
                 'w-full flex items-center gap-2.5 p-1.5 rounded-[8px] bg-transparent hover:bg-[#F2F2F7] dark:hover:bg-white/10 border-0 cursor-pointer transition-colors text-left',
                 compact ? 'justify-center' : '',
@@ -725,22 +750,22 @@ export const AppShell: React.FC<{ roleBadgeOverride?: string }> = ({ roleBadgeOv
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
-              className="lg:hidden w-8 h-8 rounded-[8px] flex items-center justify-center text-[#1D1D1F] dark:text-white hover:bg-[#F2F2F7] dark:hover:bg-white/10 border-0 bg-transparent cursor-pointer shrink-0"
+              className="lg:hidden w-10 h-10 sm:w-8 sm:h-8 rounded-[8px] flex items-center justify-center text-[#1D1D1F] dark:text-white hover:bg-[#F2F2F7] dark:hover:bg-white/10 border-0 bg-transparent cursor-pointer shrink-0"
               aria-label="Open navigation"
             >
               <MenuIcon size={18} strokeWidth={1.5} />
             </button>
 
             <div className="min-w-0 flex items-center gap-2">
-              <div className="hidden sm:flex items-center gap-1.5 text-[12px] text-[#6E6E73] dark:text-[#A1A1A6] shrink-0">
+              <div className="hidden sm:flex items-center gap-1.5 text-[12px] text-[#6E6E73] dark:text-[#A1A1A6] min-w-0 whitespace-nowrap">
                 {breadcrumbs.map((crumb, idx) => (
                   <React.Fragment key={`${crumb}-${idx}`}>
-                    {idx > 0 && <ChevronRight size={13} strokeWidth={1.5} className="text-[#86868B]" />}
+                    {idx > 0 && <ChevronRight size={13} strokeWidth={1.5} className="text-[#86868B] shrink-0" />}
                     <span
                       className={
                         idx === breadcrumbs.length - 1
-                          ? 'font-medium text-[#1D1D1F] dark:text-[#F5F5F7]'
-                          : ''
+                          ? 'font-medium text-[#1D1D1F] dark:text-[#F5F5F7] truncate'
+                          : 'shrink-0'
                       }
                     >
                       {crumb}
@@ -749,39 +774,39 @@ export const AppShell: React.FC<{ roleBadgeOverride?: string }> = ({ roleBadgeOv
                 ))}
                 {pageHeader.entityId && (
                   <>
-                    <ChevronRight size={13} strokeWidth={1.5} className="text-[#86868B]" />
+                    <ChevronRight size={13} strokeWidth={1.5} className="text-[#86868B] shrink-0" />
                     <span className="font-mono text-[11.5px] px-1.5 py-0.5 rounded bg-[#F2F2F7] dark:bg-white/10 text-[#1D1D1F] dark:text-[#F5F5F7] tabular-nums">
                       {pageHeader.entityId}
                     </span>
                   </>
                 )}
               </div>
-              <span className="sm:hidden text-[15px] font-semibold tracking-[-0.01em] text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+              <span className="sm:hidden text-[15px] leading-[1.2] font-semibold tracking-[-0.01em] text-[#1D1D1F] dark:text-[#F5F5F7] line-clamp-2 break-words">
                 {pageTitle}
               </span>
             </div>
           </div>
 
           {/* Center/Right: Cmd+K Search + Notification Bell + Single Primary Action */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-0.5 sm:gap-2.5 shrink-0">
             <button
               type="button"
               onClick={() => setCmdOpen(true)}
-              className="hidden md:flex items-center justify-between w-[190px] lg:w-[260px] h-8 px-3 rounded-[8px] bg-[#F2F2F7] dark:bg-white/10 hover:bg-[#E8E8ED] dark:hover:bg-white/15 border border-transparent text-[#86868B] text-[12.5px] cursor-pointer transition-colors"
+              className="hidden md:flex items-center justify-between w-[190px] lg:w-[260px] h-8 px-3 rounded-[8px] bg-[#F2F2F7] dark:bg-white/10 hover:bg-[#E8E8ED] dark:hover:bg-white/15 border border-transparent text-[#6E6E73] dark:text-[#A1A1A6] text-[12.5px] cursor-pointer transition-colors"
             >
               <span className="flex items-center gap-2 truncate">
                 <Search size={14} strokeWidth={1.5} />
                 <span>Quick search...</span>
               </span>
               <kbd className="text-[11px] font-sans font-medium px-1.5 py-0.5 rounded bg-white dark:bg-[#2C2C2E] text-[#6E6E73] dark:text-[#A1A1A6] shadow-[0_1px_1px_rgba(0,0,0,0.06)]">
-                ⌘K
+                {IS_MAC ? '⌘K' : 'Ctrl K'}
               </kbd>
             </button>
 
             <button
               type="button"
               onClick={() => setCmdOpen(true)}
-              className="md:hidden w-8 h-8 rounded-[8px] flex items-center justify-center text-[#6E6E73] hover:bg-[#F2F2F7] border-0 bg-transparent cursor-pointer"
+              className="md:hidden w-10 h-10 sm:w-8 sm:h-8 rounded-[8px] flex items-center justify-center text-[#6E6E73] hover:bg-[#F2F2F7] dark:hover:bg-white/10 border-0 bg-transparent cursor-pointer"
               aria-label="Quick search"
             >
               <Search size={17} strokeWidth={1.5} />
@@ -791,17 +816,19 @@ export const AppShell: React.FC<{ roleBadgeOverride?: string }> = ({ roleBadgeOv
               <button
                 type="button"
                 onClick={() => setNotificationPanelVisible(true)}
-                className="relative w-8 h-8 rounded-[8px] flex items-center justify-center text-[#6E6E73] dark:text-[#A1A1A6] hover:text-[#1D1D1F] dark:hover:text-white hover:bg-[#F2F2F7] dark:hover:bg-white/10 border-0 bg-transparent cursor-pointer transition-colors"
-                aria-label="Notifications"
+                className="relative w-10 h-10 sm:w-8 sm:h-8 rounded-[8px] flex items-center justify-center text-[#6E6E73] dark:text-[#A1A1A6] hover:text-[#1D1D1F] dark:hover:text-white hover:bg-[#F2F2F7] dark:hover:bg-white/10 border-0 bg-transparent cursor-pointer transition-colors"
+                aria-label={unreadCount ? `Notifications, ${unreadCount} unread` : 'Notifications'}
               >
                 <Bell size={17} strokeWidth={1.5} />
                 {unreadCount > 0 && (
-                  <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#0071E3] ring-2 ring-white dark:ring-[#1C1C1E]" />
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#0071E3] text-white text-[10px] font-semibold leading-4 text-center tabular-nums">
+                    {unreadCount > 99 ? '99+' : unreadCount}
+                  </span>
                 )}
               </button>
             </Tooltip>
 
-            {pageHeader.primaryAction && (
+            {pageHeader.primaryAction && !isPhone && (
               <div className="flex items-center">{pageHeader.primaryAction}</div>
             )}
           </div>
@@ -809,6 +836,10 @@ export const AppShell: React.FC<{ roleBadgeOverride?: string }> = ({ roleBadgeOv
 
         {/* Outer Page Canvas (24px padding) */}
         <main className="flex-1 p-4 sm:p-6 max-w-[1480px] w-full min-w-0 mx-auto">
+          {/* On a phone the action gets its own line, so that the page title fits in the header */}
+          {pageHeader.primaryAction && isPhone && (
+            <div className="flex flex-wrap items-center gap-2 mb-4">{pageHeader.primaryAction}</div>
+          )}
           <Outlet />
         </main>
       </div>

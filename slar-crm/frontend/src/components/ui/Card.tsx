@@ -11,6 +11,8 @@ export interface CardProps {
   empty?: boolean;
   emptyTitle?: string;
   emptyDescription?: string;
+  /** What the card shows could not be loaded */
+  failed?: boolean;
   noPadding?: boolean;
   className?: string;
   onClick?: () => void;
@@ -25,6 +27,7 @@ export const Card: React.FC<CardProps> = ({
   empty = false,
   emptyTitle = 'No data available',
   emptyDescription,
+  failed = false,
   noPadding = false,
   className = '',
   onClick,
@@ -44,12 +47,12 @@ export const Card: React.FC<CardProps> = ({
         <div className="px-5 py-3.5 border-b border-[rgba(0,0,0,0.07)] dark:border-white/10 flex items-center justify-between gap-3">
           <div className="min-w-0">
             {title && (
-              <h3 className="text-[15px] font-semibold tracking-[-0.01em] text-[#1D1D1F] dark:text-[#F5F5F7] m-0 truncate">
+              <h3 className="text-[15px] font-semibold tracking-[-0.01em] text-[#1D1D1F] dark:text-[#F5F5F7] m-0">
                 {title}
               </h3>
             )}
             {subtitle && (
-              <p className="text-[12px] text-[#6E6E73] dark:text-[#A1A1A6] mt-0.5 mb-0 truncate">
+              <p className="text-[12px] text-[#6E6E73] dark:text-[#A1A1A6] mt-0.5 mb-0">
                 {subtitle}
               </p>
             )}
@@ -66,6 +69,8 @@ export const Card: React.FC<CardProps> = ({
             <div className="h-3 w-5/6 rounded skeleton-shimmer" />
             <div className="h-3 w-2/3 rounded skeleton-shimmer" />
           </div>
+        ) : failed ? (
+          <EmptyState title="Not loaded" className="py-8" />
         ) : empty ? (
           <EmptyState title={emptyTitle} description={emptyDescription} className="py-8" />
         ) : (
@@ -84,6 +89,8 @@ export interface KpiCardProps {
   hint?: React.ReactNode;
   icon?: React.ReactNode;
   loading?: boolean;
+  /** The figure could not be loaded: shows a dash, never a zero */
+  failed?: boolean;
   onClick?: () => void;
   className?: string;
 }
@@ -96,6 +103,7 @@ export const KpiCard: React.FC<KpiCardProps> = ({
   hint,
   icon,
   loading = false,
+  failed = false,
   onClick,
   className = '',
 }) => {
@@ -111,7 +119,7 @@ export const KpiCard: React.FC<KpiCardProps> = ({
         .join(' ')}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11.5px] font-semibold uppercase tracking-[0.04em] text-[#6E6E73] dark:text-[#A1A1A6] truncate">
+        <span className="text-[11.5px] font-semibold uppercase tracking-[0.04em] text-[#6E6E73] dark:text-[#A1A1A6]">
           {label}
         </span>
         {icon && (
@@ -124,20 +132,22 @@ export const KpiCard: React.FC<KpiCardProps> = ({
           <div className="h-7 w-24 rounded skeleton-shimmer" />
         </div>
       ) : (
-        <div className="text-[24px] leading-[1.2] font-semibold tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] tabular-nums my-2 truncate">
-          {value}
+        <div className="text-[24px] leading-[1.2] font-semibold tracking-[-0.02em] text-[#1D1D1F] dark:text-[#F5F5F7] tabular-nums my-2 break-words">
+          {failed ? '—' : value}
         </div>
       )}
 
       <div className="min-h-[22px] flex items-center gap-2">
         {loading ? (
           <div className="h-4 w-28 rounded skeleton-shimmer" />
+        ) : failed ? (
+          <span className="text-[12px] text-[#6E6E73] dark:text-[#A1A1A6]">Not loaded</span>
         ) : trend ? (
           <Badge variant={trendVariant} dot={false} className="text-[11.5px] px-2 py-0.5">
             {trend}
           </Badge>
         ) : hint ? (
-          <span className="text-[12px] text-[#6E6E73] dark:text-[#A1A1A6] truncate">{hint}</span>
+          <span className="text-[12px] text-[#6E6E73] dark:text-[#A1A1A6]">{hint}</span>
         ) : null}
       </div>
     </div>

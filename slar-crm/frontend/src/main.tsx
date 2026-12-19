@@ -6,13 +6,23 @@ import { useNotificationStore } from './store/notificationStore';
 import App from './App.tsx';
 import './index.css';
 
-const queryClient = new QueryClient();
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      // Asking again does not help when the server has clearly refused; anything else may pass
+      retry: (failures, error: any) => {
+        const status = error?.response?.status;
+        return failures < 2 && !(status >= 400 && status < 500 && status !== 408 && status !== 429);
+      },
+    },
+  },
+});
 
 // Nothing the previous user loaded may show to the next one who signs in on this browser
 useAuthStore.subscribe((state, previous) => {
   if (state.user?.id === previous.user?.id) return;
   queryClient.clear();
-  useNotificationStore.setState({ notifications: [], unreadCount: 0 });
+  useNotificationStore.setState({ notifications: [], unreadCount: 0, total: 0, pageSize: 30 });
 });
 
 class ErrorBoundary extends React.Component<{children: React.ReactNode}, {hasError: boolean}> {

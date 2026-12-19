@@ -6,7 +6,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { Modal, Select, Alert, Spin, message } from 'antd';
-import { CheckCircle2, Copy, ArrowRight, Trophy, FileText, Download } from 'lucide-react';
+import { CheckCircle2, Copy, ArrowRight, Trophy, Download } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '../ui/Button';
@@ -471,7 +471,7 @@ export default function DealClosingModal({ open, leadId, leadName, onClose, onSu
           </div>
         ) : null
       }
-      destroyOnClose
+      destroyOnHidden
     >
       {step === 0 && <StepConfirmProposal leadId={leadId} onSelect={handleSelectProposal} />}
       {step === 1 && selectedProposal && (

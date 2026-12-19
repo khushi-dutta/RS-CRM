@@ -8,9 +8,14 @@ import { Card, KpiCard, KpiStrip } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
+import { Alert } from 'antd';
+import { errorText } from '../../lib/documents';
+import { useAuthStore } from '../../store/authStore';
 
 export const DealerDashboard: React.FC = () => {
   const navigate = useNavigate();
+  // General staff see the pipeline; the team, the income and the company page belong to the dealer admin
+  const isAdmin = useAuthStore((s) => s.user?.role) === 'DEALER_ADMIN';
 
   usePageHeader({
     breadcrumbs: ['Dealer Portal', 'Overview'],
@@ -22,7 +27,7 @@ export const DealerDashboard: React.FC = () => {
     ),
   });
 
-  const { data: stats, isLoading } = useQuery({
+  const { data: stats, isLoading, isError, isLoadingError, error } = useQuery({
     queryKey: ['dealerDashboard'],
     queryFn: async () => (await api.get('/dealer/dashboard')).data?.data,
     refetchInterval: 30000,
@@ -41,15 +46,17 @@ export const DealerDashboard: React.FC = () => {
         </p>
       </div>
 
-      <KpiStrip cols={4}>
-        <KpiCard label="Total Customers" value={stats?.customerCount || 0} loading={isLoading} icon={<Users size={16} strokeWidth={1.5} />} />
-        <KpiCard label="Active Leads" value={stats?.leadCount || 0} loading={isLoading} trend="Open pipeline" trendVariant="info" icon={<Target size={16} strokeWidth={1.5} />} />
-        <KpiCard label="Team Members" value={stats?.teamCount || 0} loading={isLoading} icon={<UserCheck size={16} strokeWidth={1.5} />} onClick={() => navigate('/dealer/team')} />
-        <KpiCard label="Total Revenue" value={`₹${Number(stats?.revenue || 0).toLocaleString('en-IN')}`} loading={isLoading} trend="Paid Invoices" trendVariant="success" icon={<IndianRupee size={16} strokeWidth={1.5} />} />
+      {isError && <Alert type="error" showIcon message={errorText(error, 'The overview could not be loaded')} />}
+
+      <KpiStrip cols={isAdmin ? 4 : 3}>
+        <KpiCard failed={isLoadingError} label="Total Customers" value={stats?.customerCount || 0} loading={isLoading} icon={<Users size={16} strokeWidth={1.5} />} />
+        <KpiCard failed={isLoadingError} label="Active Leads" value={stats?.openLeads ?? 0} loading={isLoading} trend="Open pipeline" trendVariant="info" icon={<Target size={16} strokeWidth={1.5} />} />
+        <KpiCard failed={isLoadingError} label="Team Members" value={stats?.teamCount || 0} loading={isLoading} icon={<UserCheck size={16} strokeWidth={1.5} />} onClick={isAdmin ? () => navigate('/dealer/team') : undefined} />
+        {isAdmin && <KpiCard failed={isLoadingError} label="Total Revenue" value={`₹${Number(stats?.revenue || 0).toLocaleString('en-IN')}`} loading={isLoading} trend="Payments received" trendVariant="success" icon={<IndianRupee size={16} strokeWidth={1.5} />} />}
       </KpiStrip>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <Card title="Activity Pipeline" subtitle="Leads across conversion stages" loading={isLoading} className="lg:col-span-2">
+        <Card title="Activity Pipeline" subtitle="Leads across conversion stages" loading={isLoading} failed={isLoadingError} className="lg:col-span-2">
           {pipelineData.length === 0 ? (
             <EmptyState title="No lead pipeline data yet" description="Lead stages for your dealership will populate automatically." />
           ) : (
@@ -72,12 +79,23 @@ export const DealerDashboard: React.FC = () => {
             <Button variant="secondary" fullWidth onClick={() => navigate('/dealer/my-customers')}>
               Browse Customer Records
             </Button>
-            <Button variant="secondary" fullWidth onClick={() => navigate('/dealer/team')}>
-              Manage Dealership Team
-            </Button>
-            <Button variant="secondary" fullWidth onClick={() => navigate('/dealer/settings')}>
-              Company &amp; GST Settings
-            </Button>
+            {isAdmin ? (
+              <>
+                <Button variant="secondary" fullWidth onClick={() => navigate('/salesperson/leads')}>
+                  Open Leads
+                </Button>
+                <Button variant="secondary" fullWidth onClick={() => navigate('/dealer/team')}>
+                  Manage Dealership Team
+                </Button>
+                <Button variant="secondary" fullWidth onClick={() => navigate('/dealer/settings')}>
+                  Company Settings
+                </Button>
+              </>
+            ) : (
+              <Button variant="secondary" fullWidth onClick={() => navigate('/dealer/tasks')}>
+                My Tasks
+              </Button>
+            )}
           </div>
         </Card>
       </div>

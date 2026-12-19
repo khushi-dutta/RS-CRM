@@ -1,7 +1,7 @@
 ﻿import { useState } from 'react';
 import { DatePicker } from 'antd';
 import { useQuery } from '@tanstack/react-query';
-import { Phone, MapPin, Mail, FileText, Sun, ArrowUpRight } from 'lucide-react';
+import { Phone, MapPin, Mail, FileText, ArrowUpRight } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import type { ColumnsType } from 'antd/es/table';
 import { ScheduleVisitModal } from '../../components/ScheduleVisitModal';
@@ -10,6 +10,7 @@ import { DataTable } from '../../components/ui/DataTable';
 import { Button } from '../../components/ui/Button';
 import { StatusBadge } from '../../components/ui/Badge';
 import { SlideOverDrawer } from '../../components/ui/SlideOverDrawer';
+import { LoadError } from '../../components/ui/LoadError';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
 const { RangePicker } = DatePicker;
@@ -49,10 +50,11 @@ export default function CustomerBoard() {
     title: 'Customers',
   });
 
-  const { data: customers, isLoading, isError } = useQuery({
+  const customersQuery = useQuery({
     queryKey: ['my-customers'],
     queryFn: () => getAllPages<Customer>('/customers'),
   });
+  const { data: customers, isLoading } = customersQuery;
 
   const filteredCustomers = (customers || []).filter(
     (c: Customer) =>
@@ -135,7 +137,6 @@ export default function CustomerBoard() {
       render: (_, record: Customer) => (
         <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
           <Button variant="ghost" size="icon" tooltip="Customer Record" icon={<FileText size={14} strokeWidth={1.5} />} onClick={() => navigate('/customer/' + record.id)} />
-          <Button variant="ghost" size="icon" tooltip="Solar Studio" icon={<Sun size={14} strokeWidth={1.5} />} onClick={() => navigate('/studio')} />
           {!record.isCancelled && (
             <Button variant="ghost" size="icon" tooltip="Schedule Visit" icon={<MapPin size={14} strokeWidth={1.5} />} onClick={() => setVisitCustomer(record)} />
           )}
@@ -155,14 +156,17 @@ export default function CustomerBoard() {
         </p>
       </div>
 
+      <LoadError queries={[customersQuery]} message="The customers could not be loaded" />
+
       <DataTable
         columns={columns}
         dataSource={filteredCustomers}
         rowKey="id"
         loading={isLoading}
+        failed={customersQuery.isLoadingError}
         onRowClick={(record) => setDrawerCustomer(record)}
         pagination={{ pageSize: 12 }}
-        emptyTitle={isError ? 'Could not load customers' : 'No customers yet'}
+        emptyTitle="No customers yet"
         emptyDescription="Close a deal on an active lead to create a customer record."
         toolbar={{
           searchValue: searchTerm,
@@ -214,9 +218,6 @@ export default function CustomerBoard() {
               <div className="flex justify-between"><span className="text-[#6E6E73]">Address</span><span className="text-right max-w-[240px]">{drawerCustomer.address || drawerCustomer.city || '—'}</span></div>
             </div>
             <div className="flex gap-2">
-              <Button variant="secondary" icon={<Sun size={14} />} onClick={() => navigate('/studio')}>
-                Open Solar Studio
-              </Button>
               {!drawerCustomer.isCancelled && (
                 <Button variant="secondary" icon={<MapPin size={14} />} onClick={() => setVisitCustomer(drawerCustomer)}>
                   Schedule Visit

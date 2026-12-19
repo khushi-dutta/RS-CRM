@@ -16,8 +16,11 @@ interface NotificationState {
   notifications: AppNotification[];
   /** All unread notifications on the server, not only those in the list */
   unreadCount: number;
+  /** How many there are on the server, and how many of them are asked for */
+  total: number;
+  pageSize: number;
   addNotification: (n: AppNotification) => void;
-  /** Loads the latest notifications from the server. */
+  /** Loads the latest notifications from the server. A refresh keeps the length the list has. */
   load: (pageSize?: number) => Promise<void>;
   markAsRead: (id: string) => Promise<void>;
   markAllAsRead: () => Promise<void>;
@@ -28,17 +31,23 @@ interface NotificationState {
 export const useNotificationStore = create<NotificationState>((set, get) => ({
   notifications: [],
   unreadCount: 0,
+  total: 0,
+  pageSize: 30,
 
   addNotification: (n) => {
+    // A refresh may have brought it already
+    if (get().notifications.some((known) => known.id === n.id)) return;
     set((state) => ({
       notifications: [n, ...state.notifications],
+      total: state.total + 1,
       unreadCount: state.unreadCount + (n.isRead ? 0 : 1),
     }));
   },
 
-  load: async (pageSize = 20) => {
+  load: async (wanted) => {
+    const pageSize = Math.max(wanted ?? 0, get().pageSize);
     const { data } = await api.get('/notifications', { params: { pageSize } });
-    set({ notifications: data.notifications, unreadCount: data.unreadCount });
+    set({ notifications: data.notifications, unreadCount: data.unreadCount, total: data.pagination.total, pageSize });
   },
 
   markAsRead: async (id) => {
@@ -66,6 +75,7 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     await api.delete(`/notifications/${id}`);
     set((state) => ({
       notifications: state.notifications.filter((n) => n.id !== id),
+      total: Math.max(0, state.total - 1),
       unreadCount: Math.max(0, state.unreadCount - (state.notifications.some((n) => n.id === id && !n.isRead) ? 1 : 0)),
     }));
   },

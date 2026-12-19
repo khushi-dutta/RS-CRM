@@ -12,6 +12,7 @@ import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { DealerProvider } from './context/DealerContext';
 import DealerLayout from './layouts/DealerLayout';
 import SalespersonLayout from './pages/salesperson/SalespersonLayout';
+import { errorText } from './lib/documents';
 
 const NotificationsPage = lazy(() => import('./pages/notifications/NotificationsPage'));
 const DealerDashboard = lazy(() => import('./pages/dealer/DealerDashboard'));
@@ -73,6 +74,7 @@ const PaymentHistory = lazy(() => import('./pages/accountant/PaymentHistory'));
 const PetrolClaims = lazy(() => import('./pages/accountant/PetrolClaims'));
 const Payroll = lazy(() => import('./pages/accountant/Payroll'));
 const TasksPage = lazy(() => import('./pages/tasks/TasksPage'));
+const NotFound = lazy(() => import('./pages/NotFound'));
 const CustomerPage = lazy(() => import('./pages/customer/CustomerPage'));
 
 function getDefaultRoute(role?: string | null) {
@@ -107,6 +109,10 @@ function Login() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [form] = Form.useForm();
+  const [showHelp, setShowHelp] = useState(false);
+  const signedInAs = useAuthStore((s) => (s.accessToken ? s.user?.role : undefined));
+
+  if (signedInAs) return <Navigate to={getDefaultRoute(signedInAs)} replace />;
 
   const handleSubmit = async (values: { email: string; password: string }) => {
     setLoading(true);
@@ -122,7 +128,7 @@ function Login() {
       login(accessToken, refreshToken, user);
       navigate(getDefaultRoute(user.role), { replace: true });
     } catch (err: any) {
-      setError(err.response?.data?.error?.message || err.message || 'Login failed');
+      setError(errorText(err, 'You could not be signed in. Please try again.'));
     } finally {
       setLoading(false);
     }
@@ -145,10 +151,10 @@ function Login() {
 
         <div className="bg-white dark:bg-[#1C1C1E] rounded-[12px] p-6 shadow-card dark:shadow-[0_1px_2px_rgba(0,0,0,0.3),0_0_0_1px_rgba(255,255,255,0.08)]">
           <Form form={form} layout="vertical" onFinish={handleSubmit} requiredMark={false}>
-            <Form.Item label="Email Address" name="email" rules={[{ required: true }, { type: 'email' }]}>
+            <Form.Item label="Email Address" name="email" rules={[{ required: true, message: 'Enter your email address' }, { type: 'email', message: 'This is not a complete email address' }]}>
               <Input placeholder="name@company.com" autoComplete="email" />
             </Form.Item>
-            <Form.Item label="Password" name="password" rules={[{ required: true }]} className="mb-5">
+            <Form.Item label="Password" name="password" rules={[{ required: true, message: 'Enter your password' }]} className="mb-5">
               <Input.Password placeholder="Enter password" autoComplete="current-password" />
             </Form.Item>
             {error ? <Alert type="error" message={error} className="mb-4 rounded-[8px]" showIcon /> : null}
@@ -158,6 +164,21 @@ function Login() {
                 <ArrowRight size={15} strokeWidth={1.75} />
               </span>
             </Button>
+            <div className="text-center mt-4">
+              <button
+                type="button"
+                onClick={() => setShowHelp((open) => !open)}
+                aria-expanded={showHelp}
+                className="bg-transparent border-0 p-1 text-[13px] text-[#0071E3] hover:underline cursor-pointer"
+              >
+                Forgot password?
+              </button>
+              {showHelp && (
+                <p className="text-[13px] text-[#6E6E73] mt-2 mb-0 text-left">
+                  Ask your admin for a new password. They choose &ldquo;Reset Password&rdquo; on your account and give you a temporary one, which you change when you sign in. If you work for a dealer, ask your dealer admin.
+                </p>
+              )}
+            </div>
           </Form>
         </div>
       </div>
@@ -199,7 +220,8 @@ function SocketProvider({ children }: { children: React.ReactNode }) {
 }
 
 export default function App() {
-  const { isDarkMode } = useThemeStore();
+  // The proposal a customer opens is always light, like the PDF
+  const isDarkMode = useThemeStore((s) => s.isDarkMode) && !window.location.pathname.startsWith('/proposal/');
 
   useEffect(() => {
     if (isDarkMode) {
@@ -209,57 +231,61 @@ export default function App() {
     }
   }, [isDarkMode]);
 
+  const appTheme = {
+    algorithm: isDarkMode ? theme.darkAlgorithm : theme.defaultAlgorithm, 
+    token: {
+      colorPrimary: '#0071E3',
+      colorPrimaryHover: '#0077ED',
+      colorPrimaryActive: '#0062C4',
+      borderRadius: 8,
+      borderRadiusLG: 12,
+      fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif',
+      colorBgBase: isDarkMode ? '#0B0B0D' : '#F5F5F7',
+      colorBgContainer: isDarkMode ? '#1C1C1E' : '#FFFFFF',
+      colorBgElevated: isDarkMode ? '#2C2C2E' : '#FFFFFF',
+      colorBorder: isDarkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.07)',
+      colorText: isDarkMode ? '#F5F5F7' : '#1D1D1F',
+      colorTextSecondary: isDarkMode ? '#A1A1A6' : '#6E6E73',
+      colorTextTertiary: isDarkMode ? '#A1A1A6' : '#6E6E73',
+      colorTextDescription: isDarkMode ? '#A1A1A6' : '#6E6E73',
+      controlHeight: 36,
+      controlHeightSM: 32,
+      boxShadow: '0 1px 2px rgba(0, 0, 0, 0.03), 0 0 0 1px rgba(0, 0, 0, 0.05)',
+    },
+    components: {
+      Layout: {
+        bodyBg: isDarkMode ? '#0B0B0D' : '#F5F5F7',
+        headerBg: isDarkMode ? 'rgba(28,28,30,0.82)' : 'rgba(255,255,255,0.82)',
+        siderBg: isDarkMode ? '#141416' : '#FBFBFD',
+      },
+      Card: {
+        lineWidth: 0,
+        boxShadowTertiary: isDarkMode
+          ? '0 1px 2px rgba(0,0,0,0.3), 0 0 0 1px rgba(255,255,255,0.08)'
+          : '0 1px 2px rgba(0,0,0,0.03), 0 0 0 1px rgba(0,0,0,0.05)',
+        borderRadiusOuter: 12,
+      },
+      Button: {
+        borderRadius: 8,
+        paddingInline: 14,
+        controlHeight: 36,
+        controlHeightSM: 32,
+      },
+      Menu: {
+        itemBorderRadius: 8,
+        itemHoverBg: isDarkMode ? 'rgba(255,255,255,0.08)' : '#F2F2F7',
+        itemSelectedBg: 'rgba(0, 113, 227, 0.08)',
+        itemSelectedColor: '#0071E3',
+      }
+    }
+  };
+  // Confirmations and messages are drawn outside the app, so they have to be given its colours
+  ConfigProvider.config({ holderRender: (children) => <ConfigProvider theme={appTheme}>{children}</ConfigProvider> });
+
   return (
-    <ConfigProvider 
-      theme={{ 
-        algorithm: isDarkMode ? theme.darkAlgorithm : theme.defaultAlgorithm, 
-        token: {
-          colorPrimary: '#0071E3',
-          colorPrimaryHover: '#0077ED',
-          colorPrimaryActive: '#0062C4',
-          borderRadius: 8,
-          borderRadiusLG: 12,
-          fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif',
-          colorBgBase: isDarkMode ? '#0B0B0D' : '#F5F5F7',
-          colorBgContainer: isDarkMode ? '#1C1C1E' : '#FFFFFF',
-          colorBgElevated: isDarkMode ? '#2C2C2E' : '#FFFFFF',
-          colorBorder: isDarkMode ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.07)',
-          colorText: isDarkMode ? '#F5F5F7' : '#1D1D1F',
-          colorTextSecondary: isDarkMode ? '#A1A1A6' : '#6E6E73',
-          controlHeight: 36,
-          controlHeightSM: 32,
-          boxShadow: '0 1px 2px rgba(0, 0, 0, 0.03), 0 0 0 1px rgba(0, 0, 0, 0.05)',
-        },
-        components: {
-          Layout: {
-            bodyBg: isDarkMode ? '#0B0B0D' : '#F5F5F7',
-            headerBg: isDarkMode ? 'rgba(28,28,30,0.82)' : 'rgba(255,255,255,0.82)',
-            siderBg: isDarkMode ? '#141416' : '#FBFBFD',
-          },
-          Card: {
-            lineWidth: 0,
-            boxShadowTertiary: isDarkMode
-              ? '0 1px 2px rgba(0,0,0,0.3), 0 0 0 1px rgba(255,255,255,0.08)'
-              : '0 1px 2px rgba(0,0,0,0.03), 0 0 0 1px rgba(0,0,0,0.05)',
-            borderRadiusOuter: 12,
-          },
-          Button: {
-            borderRadius: 8,
-            paddingInline: 14,
-            controlHeight: 36,
-            controlHeightSM: 32,
-          },
-          Menu: {
-            itemBorderRadius: 8,
-            itemHoverBg: isDarkMode ? 'rgba(255,255,255,0.08)' : '#F2F2F7',
-            itemSelectedBg: 'rgba(0, 113, 227, 0.08)',
-            itemSelectedColor: '#0071E3',
-          }
-        }
-      }}
-    >
+    <ConfigProvider theme={appTheme}>
       <PageHeaderProvider>
-      <BrowserRouter>
+      <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <SocketProvider>
         <Suspense
           fallback={
@@ -290,7 +316,6 @@ export default function App() {
             <Route path="raw-leads" element={<RawLeads />} />
             <Route path="ai-voice-campaigns" element={<AIVoiceComingSoon />} />
             <Route path="ai-voice-campaigns/:id" element={<AIVoiceComingSoon />} />
-            <Route path="solar-config" element={<AdminSolarConfig />} />
             <Route path="tasks" element={<TasksPage />} />
           </Route>
 
@@ -310,6 +335,7 @@ export default function App() {
             <Route path="dealers" element={<DealerManagement />} />
             <Route path="users" element={<UserManagement />} />
             <Route path="settings" element={<SystemSettings />} />
+            <Route path="solar-config" element={<AdminSolarConfig />} />
             <Route path="audit" element={<AuditTrail />} />
             <Route path="attendance" element={<AdminAttendance />} />
             <Route path="tasks" element={<TasksPage />} />
@@ -457,6 +483,7 @@ export default function App() {
             <Route path="dashboard" element={<DealerDashboard />} />
             <Route path="my-customers" element={<CustomerBoard />} />
             <Route path="team" element={<DealerTeam />} />
+            <Route path="attendance" element={<AdminAttendance />} />
             <Route path="settings" element={<DealerSettings />} />
             <Route path="tasks" element={<TasksPage />} />
           </Route>
@@ -488,7 +515,7 @@ export default function App() {
             <Route index element={<NotificationsPage />} />
           </Route>
 
-          <Route path="*" element={<RootRedirect />} />
+          <Route path="*" element={<NotFound />} />
         </Routes>
         </Suspense>
         </SocketProvider>

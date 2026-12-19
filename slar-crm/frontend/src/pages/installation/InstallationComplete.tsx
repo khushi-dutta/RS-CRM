@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Checkbox, Input, Result, Spin, message } from 'antd';
 import { Camera, CheckCircle2, CheckSquare, Hammer, PlayCircle, ShieldCheck, Trash2, Zap } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api } from '../../lib/api';
 import { errorText, fileProblem, uploadCustomerFiles } from '../../lib/documents';
+import { clearDraft, readDraft, saveDraft } from '../../lib/draft';
+import { useUnsavedChanges } from '../../hooks/useUnsavedChanges';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
@@ -30,9 +32,18 @@ const InstallationComplete: React.FC = () => {
   const { customerId } = useParams<{ customerId: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [checked, setChecked] = useState<string[]>([]);
-  const [notes, setNotes] = useState('');
+  // The ticks and notes stay on this device until the installation is sent, so leaving the page loses nothing
+  const draftName = `install-${customerId}`;
+  const [draft] = useState(() => readDraft<{ checked: string[]; notes: string }>(draftName)?.value);
+  const [checked, setChecked] = useState<string[]>(draft?.checked || []);
+  const [notes, setNotes] = useState(draft?.notes || '');
   const [photos, setPhotos] = useState<File[]>([]);
+  const [finished, setFinished] = useState(false);
+  useEffect(() => {
+    if (!finished && (checked.length || notes)) saveDraft(draftName, { checked, notes });
+  }, [draftName, checked, notes, finished]);
+  // Photos cannot be kept that way
+  useUnsavedChanges(photos.length > 0 && !finished);
 
   const { data: customer, error, isLoading, refetch } = useQuery({
     queryKey: ['customer', customerId],
@@ -55,9 +66,11 @@ const InstallationComplete: React.FC = () => {
         await uploadCustomerFiles(customerId!, 'SITE_PHOTO', photos);
         setPhotos([]);
       }
-      return (await api.post(`/installation/${customerId}/complete`, { notes })).data.data;
+      return (await api.post(`/installation/${customerId}/complete`, { notes, checks: checked })).data.data;
     },
     onSuccess: (result) => {
+      setFinished(true);
+      clearDraft(draftName);
       message.success(
         result.status === 'COMPLETED'
           ? 'Installed and fully paid. The customer is completed.'

@@ -31,7 +31,7 @@ const Pipeline: React.FC = () => {
     title: 'Dispatch Pipeline',
   });
 
-  const { data: pipeline = [], isLoading, isError } = useQuery<any[]>({
+  const { data: pipeline = [], isLoading, isError, isLoadingError } = useQuery<any[]>({
     queryKey: ['warehouse-pipeline'],
     queryFn: async () => (await api.get('/warehouse/pipeline')).data.data,
     refetchInterval: 30000,
@@ -187,7 +187,7 @@ const Pipeline: React.FC = () => {
       )}
 
       <KpiStrip cols={3}>
-        <KpiCard
+        <KpiCard failed={isLoadingError}
           label="Ready to Dispatch"
           value={counts.ready}
           loading={isLoading}
@@ -196,7 +196,7 @@ const Pipeline: React.FC = () => {
           icon={<CheckCircle2 size={16} strokeWidth={1.5} />}
           onClick={() => setStatusTab(statusTab === 'READY_TO_DISPATCH' ? 'ALL' : 'READY_TO_DISPATCH')}
         />
-        <KpiCard
+        <KpiCard failed={isLoadingError}
           label="Partial Stock"
           value={counts.partial}
           loading={isLoading}
@@ -205,7 +205,7 @@ const Pipeline: React.FC = () => {
           icon={<AlertCircle size={16} strokeWidth={1.5} />}
           onClick={() => setStatusTab(statusTab === 'PARTIAL' ? 'ALL' : 'PARTIAL')}
         />
-        <KpiCard
+        <KpiCard failed={isLoadingError}
           label="Blocked Orders"
           value={counts.blocked}
           loading={isLoading}
@@ -220,6 +220,7 @@ const Pipeline: React.FC = () => {
         columns={columns}
         dataSource={filtered}
         rowKey={(r) => r.customer.id}
+        failed={isLoadingError}
         loading={isLoading}
         onRowClick={(entry) => setDrawerEntry(entry)}
         pagination={{ pageSize: 12 }}

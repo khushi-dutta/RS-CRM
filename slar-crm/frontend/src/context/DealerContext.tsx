@@ -1,14 +1,15 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import axios from 'axios';
+import { api } from '../lib/api';
 import { useAuthStore } from '../store/authStore';
 
 export interface DealerSettings {
   id: string;
   companyName: string;
-  contactEmail: string;
-  contactPhone: string;
-  gstNumber: string;
-  status: string;
+  contactName: string;
+  email: string;
+  phone: string;
+  address: string;
+  isActive: boolean;
   office?: { lat: number; lng: number } | null;
 }
 
@@ -25,7 +26,7 @@ const DealerContext = createContext<DealerContextType>({
 });
 
 export const DealerProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, accessToken } = useAuthStore();
+  const { user } = useAuthStore();
   const [settings, setSettings] = useState<DealerSettings | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -38,9 +39,7 @@ export const DealerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     // Only fetch for dealer roles
     try {
-      const res = await axios.get(`${import.meta.env.VITE_API_URL || 'http://localhost:4000/api'}/dealer/settings`, {
-        headers: { Authorization: `Bearer ${accessToken}` }
-      });
+      const res = await api.get('/dealer/settings');
       if (res.data.success) {
         setSettings(res.data.data);
       }

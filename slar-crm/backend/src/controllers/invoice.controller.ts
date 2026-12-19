@@ -17,7 +17,6 @@ async function assertInvoiceAccess(user: any, id: string) {
 export const generateInvoice = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { customerId } = req.params;
-    const userId = (req as any).user.id;
 
     const customer = await prisma.customer.findUnique({ where: { id: customerId } });
     if (!customer) return res.status(404).json({ success: false, error: { message: 'Customer not found' } });

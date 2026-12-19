@@ -38,7 +38,6 @@ export class AIVoiceCampaignController {
    */
   async getCampaigns(req: AuthenticatedRequest, res: Response) {
     try {
-      const userId = req.user?.id;
       const dealerId = req.user?.dealerId;
 
       const campaigns = await prisma.aIVoiceCampaign.findMany({

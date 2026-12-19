@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Avatar, Spin } from 'antd';
-import { User, Trophy, Clock, AlertTriangle, FileCheck, Phone } from 'lucide-react';
+import { User, Trophy, Clock, FileCheck, Phone } from 'lucide-react';
 import dayjs from 'dayjs';
 import { BoardCustomer, LoadError, ReassignModal, TeamMember, days, stageLabel, useBoard, useTeam } from './shared';
 import { Card } from '../../components/ui/Card';
@@ -158,7 +158,7 @@ const TeamPerformance: React.FC = () => {
               <div className="flex flex-wrap justify-between items-center gap-2 text-[12px] pt-3 border-t border-[rgba(0,0,0,0.07)]">
                 <span className="flex items-center gap-1.5 text-[#6E6E73] tabular-nums">
                   <Clock size={13} strokeWidth={1.5} />
-                  {user.avgDays === null ? 'No average yet' : `${days(user.avgDays)} ${team.avg}`}
+                  {user.avgDays === null ? 'No average yet' : `${user.avgDays < 1 ? 'Less than a day' : days(user.avgDays)} ${team.avg}`}
                 </span>
                 {user.overdueCount > 0 ? (
                   <StatusBadge status="CRITICAL" label={`${user.overdueCount} ${team.late}`} />

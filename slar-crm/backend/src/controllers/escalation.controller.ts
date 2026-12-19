@@ -1,4 +1,4 @@
-import { Request, Response } from 'express';
+import { Response } from 'express';
 import { escalationEngineService } from '../services/escalation-engine.service';
 import { AuthenticatedRequest } from '../middlewares/auth';
 import { HttpError } from '../utils/access';

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { assignDocumentation, handleCancelCustomer, listCustomers, getCustomerById } from '../controllers/customer.controller';
+import { assignDocumentation, handleCancelCustomer, listCustomers, getCustomerById, updateCustomer } from '../controllers/customer.controller';
 import { authenticate, authorize } from '../middlewares/auth';
 import { UserRole } from '@slar-crm/shared';
 
@@ -7,6 +7,7 @@ const router = Router();
 
 router.get('/', authenticate, listCustomers);
 router.get('/:id', authenticate, getCustomerById);
+router.patch('/:id', authenticate, updateCustomer);
 
 router.patch(
   '/:id/assign-documentation',

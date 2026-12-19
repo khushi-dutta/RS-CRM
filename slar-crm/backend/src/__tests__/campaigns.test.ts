@@ -6,49 +6,52 @@ import jwt from 'jsonwebtoken';
 
 const prisma = new PrismaClient();
 
+// Needs a database: set TEST_DATABASE_URL (see jest.setup.js)
+const describeWithDatabase = process.env.TEST_DATABASE_URL ? describe : describe.skip;
+
+const TEST_EMAILS = ['campaigns_admin@test.com', 'campaigns_caller@test.com'];
+
+/** Removes what these tests make, and nothing else */
+async function cleanUp() {
+  const mine = { creator: { email: { in: TEST_EMAILS } } };
+  await prisma.callLog.deleteMany({ where: { caller: { email: { in: TEST_EMAILS } } } });
+  await prisma.campaign.deleteMany({ where: mine });
+  await prisma.campaignTemplate.deleteMany({ where: mine });
+  await prisma.rawLead.deleteMany({ where: { phone: { in: ['9000000001', '9000000002', '9000000003'] } } });
+  await prisma.user.deleteMany({ where: { email: { in: TEST_EMAILS } } });
+}
+
 let adminToken: string;
 let callerToken: string;
-let adminUserId: string;
-let callerUserId: string;
 let templateId: string;
 let campaignId: string;
 let rawLeadId: string;
 
 beforeAll(async () => {
-  try {
-    await prisma.campaign.deleteMany({});
-    await prisma.campaignTemplate.deleteMany({});
-    await prisma.rawLead.deleteMany({ where: { phone: { in: ['9000000001', '9000000002', '9000000003'] } } });
-    await prisma.user.deleteMany({ where: { email: { in: ['campaigns_admin@test.com', 'campaigns_caller@test.com'] } } });
+  if (!process.env.TEST_DATABASE_URL) return;
+  await cleanUp();
 
-    const pw = await bcrypt.hash('Test@1234', 10);
-    const admin = await prisma.user.create({
-      data: { email: 'campaigns_admin@test.com', password: pw, name: 'Camp Admin', role: 'ADMIN', isActive: true },
-    });
-    adminUserId = admin.id;
-    adminToken = jwt.sign({ id: admin.id, role: 'ADMIN', name: 'Camp Admin', dealerId: null, zoneId: null }, process.env.JWT_SECRET || 'testsecret', { expiresIn: '1h' });
+  const pw = await bcrypt.hash('Test@1234', 10);
+  const admin = await prisma.user.create({
+    data: { email: 'campaigns_admin@test.com', password: pw, name: 'Camp Admin', role: 'ADMIN', isActive: true },
+  });
+  adminToken = jwt.sign({ id: admin.id, role: 'ADMIN', name: 'Camp Admin', dealerId: null, zoneId: null }, process.env.JWT_SECRET || 'testsecret', { expiresIn: '1h' });
 
-    const caller = await prisma.user.create({
-      data: { email: 'campaigns_caller@test.com', password: pw, name: 'Caller', role: 'CALLING_STAFF', isActive: true },
-    });
-    callerUserId = caller.id;
-    callerToken = jwt.sign({ id: caller.id, role: 'CALLING_STAFF', name: 'Caller', dealerId: null, zoneId: null }, process.env.JWT_SECRET || 'testsecret', { expiresIn: '1h' });
-  } catch (e) { /* Skip if DB not connected */ }
+  const caller = await prisma.user.create({
+    data: { email: 'campaigns_caller@test.com', password: pw, name: 'Caller', role: 'CALLING_STAFF', isActive: true },
+  });
+  callerToken = jwt.sign({ id: caller.id, role: 'CALLING_STAFF', name: 'Caller', dealerId: null, zoneId: null }, process.env.JWT_SECRET || 'testsecret', { expiresIn: '1h' });
 });
 
 afterAll(async () => {
-  try {
-    await prisma.campaign.deleteMany({});
-    await prisma.campaignTemplate.deleteMany({});
-    await prisma.rawLead.deleteMany({ where: { phone: { in: ['9000000001', '9000000002', '9000000003'] } } });
-    await prisma.user.deleteMany({ where: { id: { in: [adminUserId, callerUserId].filter(Boolean) } } });
-    await prisma.$disconnect();
-  } catch (e) {}
+  if (!process.env.TEST_DATABASE_URL) return;
+  await cleanUp();
+  await prisma.$disconnect();
 });
 
 // ─── TEMPLATE TESTS ──────────────────────────────────────────────────────────
 
-describe('Templates', () => {
+describeWithDatabase('Templates', () => {
   it('POST /api/templates — should create a template', async () => {
     const res = await request(app)
       .post('/api/templates')
@@ -98,7 +101,7 @@ describe('Templates', () => {
 
 // ─── CAMPAIGN TESTS ───────────────────────────────────────────────────────────
 
-describe('Campaigns', () => {
+describeWithDatabase('Campaigns', () => {
   it('POST /api/campaigns — should create a campaign', async () => {
     if (!templateId) return;
     const res = await request(app)
@@ -175,7 +178,7 @@ describe('Campaigns', () => {
 
 // ─── RAW LEAD TESTS ────────────────────────────────────────────────────────────
 
-describe('Raw Leads', () => {
+describeWithDatabase('Raw Leads', () => {
   it('POST /api/raw-leads — should create single raw lead', async () => {
     const res = await request(app)
       .post('/api/raw-leads')
@@ -238,7 +241,7 @@ describe('Raw Leads', () => {
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ records })
       .expect(400);
-    expect(res.body.error.code).toBe('BAD_REQUEST');
+    expect(res.body.error.code).toBe('VALIDATION_ERROR');
   });
 
   it('POST /api/raw-leads/bulk — should deduplicate and insert records', async () => {
@@ -267,12 +270,14 @@ describe('Raw Leads', () => {
 
 // ─── WEBHOOK TESTS ─────────────────────────────────────────────────────────────
 
-describe('Webhooks', () => {
-  it('POST /api/webhooks/sendgrid — should accept event payload', async () => {
+describeWithDatabase('Webhooks', () => {
+  // Signed events are covered in phase1-security.test.ts
+  it('POST /api/webhooks/sendgrid — should refuse an unsigned event', async () => {
     const res = await request(app)
       .post('/api/webhooks/sendgrid')
       .send([{ event: 'open', email: 'x@y.com', sg_message_id: 'abc' }])
-      .expect(200);
+      .expect(401);
+    expect(res.body.error.code).toBe('MISSING_SIGNATURE');
   });
 
   it('GET /api/webhooks/whatsapp — should handle hub challenge', async () => {

@@ -1,4 +1,4 @@
-import { Request, Response } from 'express';
+import { Response } from 'express';
 import { prisma } from '../lib/clients';
 import { getOfficeLocation, saveOfficeLocation } from '../services/settings.service';
 import { sendServerError } from '../utils/server-error';
@@ -10,6 +10,7 @@ import { deactivateWithHandover, handOverWork } from '../services/handover.servi
 import { recordAudit } from '../utils/audit';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PHONE_PATTERN = /^\+?\d{10,13}$/;
 
 export const getDashboard = async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -43,13 +44,18 @@ export const getDashboard = async (req: AuthenticatedRequest, res: Response) => 
       { stage: 'Won', leads: countOf.get('WON') || 0 },
     ];
 
+    const openLeads = ['NEW', 'FOLLOW_UP', 'VISIT_SCHEDULED', 'PROPOSAL_SENT', 'NEGOTIATION']
+      .reduce((sum, stage) => sum + (countOf.get(stage as any) || 0), 0);
+
     res.json({
       success: true,
       data: {
         customerCount,
         leadCount,
+        openLeads,
         teamCount,
-        revenue: invoices._sum.paidAmount || 0,
+        // General staff see the pipeline, not the company's income
+        ...(req.user?.role === UserRole.DEALER_ADMIN && { revenue: invoices._sum.paidAmount || 0 }),
         pipeline,
       },
     });
@@ -158,6 +164,14 @@ export const updateTeamMember = async (req: AuthenticatedRequest, res: Response)
     const { phone, role, zoneId, reassignToId } = req.body;
     const name = req.body.name !== undefined ? String(req.body.name ?? '').trim() : undefined;
     if (name !== undefined && !name) return res.status(400).json({ success: false, error: 'Name cannot be empty' });
+    const email = req.body.email !== undefined ? String(req.body.email ?? '').trim().toLowerCase() : undefined;
+    if (email !== undefined && !EMAIL_PATTERN.test(email)) {
+      return res.status(400).json({ success: false, error: 'Enter a valid email address' });
+    }
+    if (email && email !== existing.email) {
+      const taken = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+      if (taken) return res.status(409).json({ success: false, error: 'Another user already has this email' });
+    }
     if (existing.role === 'DEALER_ADMIN' && role && role !== 'DEALER_ADMIN') {
       return res.status(403).json({ success: false, error: 'The dealer admin keeps their role' });
     }
@@ -167,7 +181,7 @@ export const updateTeamMember = async (req: AuthenticatedRequest, res: Response)
       'CALLING_STAFF', 'SALESPERSON', 'DOCUMENTATION', 
       'INSTALLATION', 'WAREHOUSE', 'ACCOUNTANT', 'DEALER_STAFF'
     ];
-    if (role && !allowedRoles.includes(role)) {
+    if (role && role !== existing.role && !allowedRoles.includes(role)) {
       return res.status(400).json({ success: false, error: 'Invalid role assignment' });
     }
 
@@ -181,7 +195,7 @@ export const updateTeamMember = async (req: AuthenticatedRequest, res: Response)
      if (role && role !== existing.role && existing.isActive) await handOverWork(tx, existing, reassignToId);
      return tx.user.update({
       where: { id },
-      data: { name, phone, role: role as UserRole, ...(cleanZoneId !== undefined && { zoneId: cleanZoneId }) },
+      data: { name, email, phone, role: role as UserRole, ...(cleanZoneId !== undefined && { zoneId: cleanZoneId }) },
       select: {
         id: true,
         name: true,
@@ -203,6 +217,32 @@ export const updateTeamMember = async (req: AuthenticatedRequest, res: Response)
     }
 
     res.json({ success: true, data: updated });
+  } catch (error: any) {
+    sendServerError(res, error);
+  }
+};
+
+export const resetTeamMemberPassword = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const dealerId = req.user?.dealerId;
+    const { id } = req.params;
+    if (!dealerId) return res.status(403).json({ success: false, error: 'Not a dealer' });
+
+    const existing = await prisma.user.findUnique({ where: { id }, select: { id: true, name: true, dealerId: true, isActive: true } });
+    if (!existing || existing.dealerId !== dealerId || !existing.isActive) {
+      return res.status(404).json({ success: false, error: 'User not found in your team' });
+    }
+    if (id === req.user!.id) {
+      return res.status(400).json({ success: false, error: 'Change your own password from your profile menu' });
+    }
+
+    const temporary = await createTemporaryPassword();
+    await prisma.user.update({ where: { id }, data: { password: temporary.hash } });
+    await invalidateUserSessions(id, { mustChangePassword: true });
+    await recordAudit(req, 'PASSWORD_RESET', `Password reset for ${existing.name}`, { userId: id });
+
+    // The only time anyone sees this password: the dealer admin passes it on
+    res.json({ success: true, message: 'Password reset', temporaryPassword: temporary.password });
   } catch (error: any) {
     sendServerError(res, error);
   }
@@ -254,7 +294,14 @@ export const updateSettings = async (req: AuthenticatedRequest, res: Response) =
     if (!dealerId) return res.status(403).json({ success: false, error: 'Not a dealer' });
 
     // Only the main company switches a dealer on or off, so isActive is not read here
-    const { companyName, contactName, email, phone, address, office } = req.body;
+    const { office } = req.body;
+    const read = (key: string) => (req.body[key] === undefined ? undefined : String(req.body[key] ?? '').trim());
+    const [companyName, contactName, email, phone, address] = ['companyName', 'contactName', 'email', 'phone', 'address'].map(read);
+    if (companyName === '') return res.status(400).json({ success: false, error: 'Company name is required' });
+    if (email !== undefined && !EMAIL_PATTERN.test(email)) return res.status(400).json({ success: false, error: 'Enter a valid email address' });
+    if (phone !== undefined && !PHONE_PATTERN.test(phone.replace(/[\s-]/g, ''))) {
+      return res.status(400).json({ success: false, error: 'Enter a valid phone number' });
+    }
     if (office) await saveOfficeLocation(dealerId, office, req.user!.id);
 
     const updated = await prisma.dealer.update({

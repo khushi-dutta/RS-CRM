@@ -1,4 +1,4 @@
-import { Request, Response } from 'express';
+import { Response } from 'express';
 import { performanceMonitorService } from '../services/performance-monitor.service';
 import { AuthenticatedRequest } from '../middlewares/auth';
 

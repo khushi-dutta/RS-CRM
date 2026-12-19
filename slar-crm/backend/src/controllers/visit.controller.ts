@@ -3,9 +3,10 @@ import { prisma } from '../lib/clients';
 import { haversineDistance, getAddressCoordinates } from '../utils/geo';
 import { optimizeRoute } from '../services/route.service';
 import { getIO } from '../lib/socket';
+import { getOfficeLocation } from '../services/settings.service';
 import { uploadBufferToS3, uploadBase64ToS3 } from '../utils/s3';
 import { indiaDate, indiaDayRange, startOfIndiaDay } from '../utils/india-time';
-import { HttpError, assertNotCancelled, assertNotCustomer, findLeadForUser, findSalesperson, findVisitForUser, parsePageParams, visitScope } from '../utils/access';
+import { HttpError, assertNotCancelled, assertNotCustomer, findLeadForUser, findSalesperson, findVisitForUser, parseBookingDay, parseBookingTime, parsePageParams, visitScope } from '../utils/access';
 import { followUpEvent, splitAddress } from '../utils/lead';
 
 const ONE_HOUR = 60 * 60 * 1000;
@@ -15,12 +16,6 @@ const INDIA_OFFSET = 5.5 * ONE_HOUR;
 const startOfMonthInIndia = (now: Date) => {
   const india = new Date(now.getTime() + INDIA_OFFSET);
   return new Date(Date.UTC(india.getUTCFullYear(), india.getUTCMonth(), 1) - INDIA_OFFSET);
-};
-
-const parseDate = (value: any, label: string) => {
-  const date = new Date(value);
-  if (!value || isNaN(date.getTime())) throw new HttpError(400, 'VALIDATION_ERROR', `${label} is not valid`);
-  return date;
 };
 
 const assertActiveVisit = (visit: { status: string }) => {
@@ -93,7 +88,7 @@ export const scheduleVisit = async (req: Request, res: Response, next: NextFunct
     if (!['SALES_VISIT', 'SITE_SURVEY'].includes(visitType)) {
       throw new HttpError(400, 'VALIDATION_ERROR', 'visitType must be SALES_VISIT or SITE_SURVEY');
     }
-    const startsAt = parseDate(req.body.scheduledAt, 'Visit date');
+    const startsAt = parseBookingTime(req.body.scheduledAt, 'Visit time');
 
     const lead = leadId ? await findLeadForUser(user, leadId) : null;
     if (lead) await assertNotCustomer(lead.id);
@@ -204,14 +199,14 @@ export const getVisit = async (req: Request, res: Response, next: NextFunction) 
         siteSurveys: true // include form data
       }
     });
-    if (!visit) return res.status(404).json({ success: false });
+    if (!visit) throw new HttpError(404, 'NOT_FOUND', 'Visit not found');
     res.json({ success: true, data: visit });
   } catch(err) { next(err); }
 };
 
 export const rescheduleVisit = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const startsAt = parseDate(req.body.scheduledAt, 'Visit date');
+    const startsAt = parseBookingTime(req.body.scheduledAt, 'Visit time');
     const visit = await findVisitForUser((req as any).user, req.params.id);
     assertActiveVisit(visit);
 
@@ -264,7 +259,8 @@ export const getMyRoute = async (req: Request, res: Response, next: NextFunction
     });
 
     const route = optimizeRoute(visits);
-    res.json({ success: true, data: route });
+    // The route starts at the office, when its place is saved in the settings
+    res.json({ success: true, data: route, office: await getOfficeLocation(user.dealerId ?? null) });
   } catch(err) { next(err); }
 };
 
@@ -313,6 +309,7 @@ export const updateVisitForm = async (req: Request, res: Response, next: NextFun
     
     const user = (req as any).user;
     const visit = await findVisitForUser(user, visitId);
+    assertActiveVisit(visit);
 
     if (!visit.customerId) {
       const survey = {
@@ -410,7 +407,7 @@ export const recordVisitOutcome = async (req: Request, res: Response, next: Next
 
     const result = OUTCOMES[outcome];
     if (!result) throw new HttpError(400, 'VALIDATION_ERROR', 'outcome must be AGREED, FOLLOW_UP or NOT_INTERESTED');
-    const followUpAt = outcome === 'FOLLOW_UP' ? parseDate(followUpDate, 'Follow-up date') : null;
+    const followUpAt = outcome === 'FOLLOW_UP' ? parseBookingDay(followUpDate, 'Follow-up date') : null;
     const reason = outcome === 'NOT_INTERESTED' ? lostReason?.trim() : null;
     if (outcome === 'NOT_INTERESTED' && !reason) {
       throw new HttpError(400, 'LOST_REASON_REQUIRED', 'Please give the reason this lead was lost');
@@ -495,6 +492,7 @@ export const uploadDocuments = async (req: Request, res: Response, next: NextFun
     if (!visit.customerId) {
       throw new HttpError(400, 'NO_CUSTOMER_YET', 'Documents can be uploaded once the deal is closed and the customer exists');
     }
+    assertActiveVisit(visit);
 
     const customerId = visit.customerId;
     const timestamp = Date.now();

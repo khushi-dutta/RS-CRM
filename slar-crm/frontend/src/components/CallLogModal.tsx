@@ -1,9 +1,10 @@
 import React from 'react';
 import { Modal, Form, Input, DatePicker, Radio, Select, message } from 'antd';
 import { Calendar, Ban, PhoneMissed, AlertTriangle, ThumbsUp, CheckCircle2 } from 'lucide-react';
-import dayjs from 'dayjs';
 import { useAddCallLog, useConvertLead, useSalespeople, useZones } from '../api/queries';
 import { Button } from './ui/Button';
+import { errorText } from '../lib/documents';
+import { futureOnly, notInThePast } from '../lib/schedule';
 
 interface CallLogModalProps {
   visible: boolean;
@@ -66,7 +67,7 @@ export const CallLogModal: React.FC<CallLogModalProps> = ({ visible, onClose, ra
       form.resetFields();
     } catch (err: any) {
       if (err.errorFields) return;
-      message.error(err.response?.data?.error?.message || 'Error saving call log');
+      message.error(errorText(err, 'The call log was not saved'));
     }
   };
 
@@ -106,8 +107,8 @@ export const CallLogModal: React.FC<CallLogModalProps> = ({ visible, onClose, ra
         </Form.Item>
 
         {disposition === 'FOLLOW_UP' && (
-          <Form.Item name="followUpAt" label="Schedule Follow-Up" rules={[{ required: true, message: 'Select date and time' }]}>
-            <DatePicker showTime className="w-full" disabledDate={(d) => d && d < dayjs().startOf('day')} />
+          <Form.Item name="followUpAt" label="Schedule Follow-Up" rules={[{ required: true, message: 'Select date and time' }, notInThePast]}>
+            <DatePicker showTime={{ format: 'HH:mm' }} format="DD MMM YYYY, HH:mm" className="w-full" {...futureOnly} />
           </Form.Item>
         )}
 

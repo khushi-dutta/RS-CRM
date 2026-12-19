@@ -1,5 +1,4 @@
 import { Request, Response, NextFunction } from 'express';
-import { prisma } from '../lib/clients';
 
 // POST /api/webhooks/whatsapp
 export const whatsappWebhook = async (req: Request, res: Response, next: NextFunction) => {
@@ -35,9 +34,7 @@ export const whatsappWebhook = async (req: Request, res: Response, next: NextFun
         }
         // Handle inbound messages / replies
         if (value?.messages) {
-          for (const message of value.messages) {
-            // Store as a CallLog or create a new RawLead
-          }
+          // Not built yet: store each one as a CallLog or create a new RawLead
         }
       }
     }
@@ -50,7 +47,7 @@ export const sendgridWebhook = async (req: Request, res: Response, next: NextFun
   try {
     const events: any[] = req.body || [];
     for (const event of events) {
-      const { event: eventType, sg_message_id, email } = event;
+      const { event: eventType } = event;
       if (eventType === 'open') {
         // Update the campaign's 'opened' count
         // In a full impl, map sg_message_id → campaignId

@@ -1,17 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { Modal, Form, Select, InputNumber, Input, DatePicker, message, Row, Col, Tooltip } from 'antd';
-import { MessageCircle, Mail, CheckCircle2 } from 'lucide-react';
+import { Alert, Modal, Form, Select, InputNumber, Input, DatePicker, message, Row, Col, Tooltip } from 'antd';
+import { Mail, CheckCircle2 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import dayjs from 'dayjs';
 import { api } from '../../lib/api';
 import { errorText } from '../../lib/documents';
+import { PAYMENT_MODES, PAYMENT_STAGES, isFutureDay, paymentDateForServer } from '../../lib/payments';
 import CustomerLink from '../../components/CustomerLink';
 import { DataTable } from '../../components/ui/DataTable';
 import { Button } from '../../components/ui/Button';
 import { StatusBadge } from '../../components/ui/Badge';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
-const { Option } = Select;
 const { TextArea } = Input;
 
 interface ReceivableRow {
@@ -37,10 +37,9 @@ const Receivables: React.FC = () => {
   const [searchText, setSearchText] = useState('');
   const [paymentModalVisible, setPaymentModalVisible] = useState(false);
   const [selectedRecord, setSelectedRecord] = useState<ReceivableRow | null>(null);
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [form] = Form.useForm();
 
-  const { data: grouped, isLoading } = useQuery({
+  const { data: grouped, isLoading, isError, isLoadingError, error } = useQuery({
     queryKey: ['finance-receivables'],
     queryFn: async () => (await api.get('/accounts/receivables')).data.data,
     refetchInterval: 30000,
@@ -80,7 +79,7 @@ const Receivables: React.FC = () => {
         mode: values.mode,
         transactionRef: values.transactionRef,
         notes: values.notes,
-        paymentDate: values.paymentDate?.toISOString(),
+        paymentDate: paymentDateForServer(values.paymentDate),
       }),
     onSuccess: () => {
       message.success('Payment recorded successfully');
@@ -127,7 +126,7 @@ const Receivables: React.FC = () => {
   };
 
   const submitPayment = () => {
-    form.validateFields().then((values) => paymentMutation.mutate(values));
+    form.validateFields().then((values) => paymentMutation.mutate(values), () => undefined);
   };
 
   const filteredData = useMemo(() => {
@@ -204,17 +203,6 @@ const Receivables: React.FC = () => {
           <Button variant="primary" size="compact" onClick={() => handleRecordPayment(r)}>
             Record Payment
           </Button>
-          <Tooltip title="WhatsApp/Email reminders coming soon">
-            <span>
-              <Button
-                variant="ghost"
-                size="icon"
-                disabled
-                aria-label="Reminders coming soon"
-                icon={<MessageCircle size={14} strokeWidth={1.5} />}
-              />
-            </span>
-          </Tooltip>
         </div>
       ),
     },
@@ -227,22 +215,21 @@ const Receivables: React.FC = () => {
           Accounts Receivable
         </h1>
         <p className="text-[13.5px] text-[#6E6E73] mt-0.5 mb-0">
-          Track overdue invoices, collect milestone installments, and dispatch reminders
+          Track overdue invoices and record the payments you receive
         </p>
       </div>
 
+      {isError && <Alert type="error" showIcon message={errorText(error, 'The receivables could not be loaded')} />}
+
       <DataTable
-        rowSelection={{
-          selectedRowKeys,
-          onChange: setSelectedRowKeys,
-        }}
         columns={columns}
         dataSource={filteredData}
         rowKey="id"
+        failed={isLoadingError}
         loading={isLoading}
         pagination={{ pageSize: 15 }}
-        emptyTitle="No pending receivables"
-        emptyDescription="All issued customer invoices are currently settled."
+        emptyTitle={isError ? 'Not loaded' : 'No pending receivables'}
+        emptyDescription={isError ? undefined : 'All issued customer invoices are currently settled.'}
         toolbar={{
           searchValue: searchText,
           onSearchChange: setSearchText,
@@ -255,16 +242,6 @@ const Receivables: React.FC = () => {
             { key: 'DUE_THIS_WEEK', label: 'Due This Week' },
             { key: 'DUE_THIS_MONTH', label: 'Due Later' },
           ].map((tab) => ({ ...tab, count: rows.filter((row) => inTab(row, tab.key)).length })),
-          selectedCount: selectedRowKeys.length,
-          bulkActions: (
-            <Tooltip title="Automated reminders coming soon">
-              <span>
-                <Button variant="ghost" size="compact" disabled icon={<Mail size={13} />}>
-                  Reminders (Coming soon)
-                </Button>
-              </span>
-            </Tooltip>
-          ),
         }}
       />
 
@@ -287,7 +264,7 @@ const Receivables: React.FC = () => {
             </Col>
             <Col xs={24} sm={12}>
               <Form.Item name="paymentDate" label="Payment Date" rules={[{ required: true, message: 'Select date' }]}>
-                <DatePicker className="w-full" />
+                <DatePicker className="w-full" allowClear={false} disabledDate={isFutureDay} />
               </Form.Item>
             </Col>
           </Row>
@@ -295,23 +272,12 @@ const Receivables: React.FC = () => {
           <Row gutter={16}>
             <Col xs={24} sm={12}>
               <Form.Item name="milestone" label="Milestone" rules={[{ required: true }]}>
-                <Select>
-                  <Option value="BOOKING">Booking Amount</Option>
-                  <Option value="FIRST_INSTALLMENT">First Installment</Option>
-                  <Option value="SECOND_INSTALLMENT">Second Installment</Option>
-                  <Option value="FINAL">Final Payment</Option>
-                  <Option value="OTHER">Other</Option>
-                </Select>
+                <Select options={PAYMENT_STAGES} />
               </Form.Item>
             </Col>
             <Col xs={24} sm={12}>
               <Form.Item name="mode" label="Payment Mode" rules={[{ required: true }]}>
-                <Select>
-                  <Option value="NEFT">NEFT / RTGS</Option>
-                  <Option value="UPI">UPI</Option>
-                  <Option value="CHEQUE">Cheque</Option>
-                  <Option value="CASH">Cash</Option>
-                </Select>
+                <Select options={PAYMENT_MODES} />
               </Form.Item>
             </Col>
           </Row>

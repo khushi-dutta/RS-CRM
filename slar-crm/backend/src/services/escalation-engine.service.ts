@@ -1,6 +1,7 @@
 import { TaskStatus, EscalationStatus } from '@prisma/client';
 import { JwtPayload } from '@slar-crm/shared';
 import { prisma } from '../lib/clients';
+import { startOfIndiaDay } from '../utils/india-time';
 import { getIO } from '../lib/socket';
 import { sendNotification } from './notification.service';
 import { HttpError, escalationScope } from '../utils/access';
@@ -60,7 +61,7 @@ export class EscalationEngineService {
     const overdueTasks = await prisma.task.findMany({
       where: {
         status: { notIn: [TaskStatus.COMPLETED, TaskStatus.CANCELLED] },
-        dueDate: { lt: now },
+        dueDate: { lt: startOfIndiaDay(now) },
         assignedTo: { not: null },
         ...(actor?.dealerId ? { assignee: { dealerId: actor.dealerId } } : {}),
       },

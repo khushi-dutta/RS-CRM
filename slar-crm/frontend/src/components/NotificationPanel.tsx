@@ -32,14 +32,16 @@ const getNotificationIcon = (type: string) => {
 };
 
 export const NotificationPanel: React.FC<NotificationPanelProps> = ({ visible, onClose }) => {
-  const { notifications, unreadCount, load, markAsRead, markAllAsRead, remove } = useNotifications();
+  const { notifications, unreadCount, load, open, markAllAsRead, remove, hasMore, loadMore, loadingMore } = useNotifications();
   const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     if (!visible) return;
     setLoading(true);
+    setFailed(false);
     load()
-      .catch((err) => console.error('Error fetching notifications:', err))
+      .catch(() => setFailed(true))
       .finally(() => setLoading(false));
   }, [visible, load]);
 
@@ -80,16 +82,23 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({ visible, o
       ) : notifications.length === 0 ? (
         <EmptyState
           icon={<Bell size={20} strokeWidth={1.5} />}
-          title="No notifications yet"
-          description="Updates about your work will appear here."
+          title={failed ? 'Could not load your notifications' : 'No notifications yet'}
+          description={failed ? 'Please try again in a moment.' : 'Updates about your work will appear here.'}
         />
       ) : (
         <List
           dataSource={notifications}
+          loadMore={
+            hasMore && (
+              <div className="p-4 text-center">
+                <Button variant="secondary" size="compact" loading={loadingMore} onClick={loadMore}>Show Older</Button>
+              </div>
+            )
+          }
           renderItem={(notification) => (
             <div
               key={notification.id}
-              onClick={() => markAsRead(notification.id)}
+              onClick={() => open(notification) && onClose()}
               className={`flex items-start gap-3 px-5 py-3.5 border-b border-[rgba(0,0,0,0.07)] dark:border-white/10 cursor-pointer hover:bg-[#F5F5F7] dark:hover:bg-white/5 transition-colors ${
                 !notification.isRead ? 'bg-[rgba(0,113,227,0.04)]' : ''
               }`}

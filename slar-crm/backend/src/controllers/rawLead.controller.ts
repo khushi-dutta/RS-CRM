@@ -1,7 +1,7 @@
-import { Request, Response, NextFunction } from 'express';
+import { Response, NextFunction } from 'express';
 import { prisma } from '../lib/clients';
 import { AuthenticatedRequest } from '../middlewares/auth';
-import { HttpError, findSalesperson } from '../utils/access';
+import { HttpError, findSalesperson, parseBookingTime, parsePageParams } from '../utils/access';
 import { nextCode, withUniqueRetry } from '../utils/codes';
 import { startOfIndiaDay } from '../utils/india-time';
 
@@ -24,14 +24,23 @@ const assertCampaigns = async (req: AuthenticatedRequest, ids: string[]) => {
 // GET /api/raw-leads
 export const listRawLeads = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
-    const { status, assignedTo, source, followUpFrom, followUpTo, page = '1', limit = '20' } = req.query;
-    const skip = (parseInt(page as string) - 1) * parseInt(limit as string);
+    const { status, assignedTo, source, followUpFrom, followUpTo, openOnly } = req.query;
+    const { page, limit, skip } = parsePageParams(req.query, 20);
 
     const where: any = {};
     if (req.user?.dealerId) where.dealerId = req.user.dealerId;
     if (status) where.status = status;
     if (assignedTo) where.assignedTo = assignedTo;
     if (source) where.source = source;
+    // The ones somebody still has to call
+    if (openOnly === 'true') where.status = { notIn: ['CONVERTED', 'NOT_INTERESTED', 'WRONG_NUMBER', 'DUPLICATE'] };
+    const search = String(req.query.search ?? '').trim();
+    if (search) {
+      const text = { contains: search, mode: 'insensitive' };
+      where.OR = [{ name: text }, { email: text }, { phone: { contains: search } }];
+      // Phones are saved without spaces, so "98765 43210" has to match too
+      if (/^[\d\s\-()+]+$/.test(search) && normalizePhone(search)) where.OR.push({ phone: { contains: normalizePhone(search) } });
+    }
     if (followUpFrom || followUpTo) {
       where.followUpAt = {};
       if (followUpFrom) where.followUpAt.gte = new Date(followUpFrom as string);
@@ -42,13 +51,14 @@ export const listRawLeads = async (req: AuthenticatedRequest, res: Response, nex
       prisma.rawLead.findMany({
         where,
         include: { assignee: { select: { name: true } } },
-        orderBy: { createdAt: 'desc' },
+        // Follow-ups come in the order they are due
+        orderBy: followUpFrom || followUpTo ? { followUpAt: 'asc' } : { createdAt: 'desc' },
         skip,
-        take: parseInt(limit as string),
+        take: limit,
       }),
       prisma.rawLead.count({ where }),
     ]);
-    res.json({ success: true, data: { rawLeads, total, page: parseInt(page as string), limit: parseInt(limit as string) } });
+    res.json({ success: true, data: { rawLeads, total, page, limit } });
   } catch (err) { next(err); }
 };
 
@@ -90,6 +100,7 @@ export const getCallingDashboardStats = async (req: AuthenticatedRequest, res: R
       success: true,
       data: {
         total,
+        new: countMap.get('NEW') || 0,
         contacted,
         interested,
         followUp,
@@ -251,7 +262,7 @@ export const updateRawLead = async (req: AuthenticatedRequest, res: Response, ne
       where: { id: req.params.id },
       data: {
         ...(status && { status }),
-        ...(followUpAt && { followUpAt: new Date(followUpAt) }),
+        ...(followUpAt && { followUpAt: parseBookingTime(followUpAt, 'Follow-up time') }),
         ...(assignedTo && { assignedTo }),
       },
     });
@@ -262,7 +273,8 @@ export const updateRawLead = async (req: AuthenticatedRequest, res: Response, ne
 // POST /api/raw-leads/:id/call-log
 export const addCallLog = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
-    const { callType, disposition, notes, followUpAt, duration } = req.body;
+    const { callType, disposition, notes, duration } = req.body;
+    const followUpAt = req.body.followUpAt ? parseBookingTime(req.body.followUpAt, 'Follow-up time') : null;
     const rawLead = await findRawLeadForUser(req);
     const log = await prisma.callLog.create({
       data: {
@@ -272,7 +284,7 @@ export const addCallLog = async (req: AuthenticatedRequest, res: Response, next:
         callType,
         disposition,
         notes,
-        followUpAt: followUpAt ? new Date(followUpAt) : null,
+        followUpAt,
         duration: duration ? parseInt(duration) : null,
       },
     });
@@ -289,7 +301,7 @@ export const addCallLog = async (req: AuthenticatedRequest, res: Response, next:
         where: { id: req.params.id },
         data: {
           status: statusMap[disposition] as any,
-          followUpAt: followUpAt ? new Date(followUpAt) : undefined,
+          followUpAt: followUpAt ?? undefined,
           // Whoever books the follow-up owns it if nobody else does, so the reminder reaches somebody
           ...(followUpAt && !rawLead.assignedTo ? { assignedTo: req.user!.id } : {}),
         },

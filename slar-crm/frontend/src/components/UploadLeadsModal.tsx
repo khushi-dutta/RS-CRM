@@ -1,8 +1,9 @@
 import React, { useState } from "react";
 import { Modal, Upload, message } from "antd";
-import { FileSpreadsheet } from "lucide-react";
+import { Download, FileSpreadsheet } from "lucide-react";
 import { api as backendApi } from "../lib/api";
 import { Button } from "./ui/Button";
+import { errorText, saveCsv } from '../lib/documents';
 
 interface UploadLeadsModalProps {
   visible: boolean;
@@ -30,12 +31,21 @@ export const UploadLeadsModal: React.FC<UploadLeadsModalProps> = ({ visible, onC
       if (inserted) message.success(`Uploaded ${inserted} leads successfully`);
       if (errors.length) {
         Modal.warning({
-          title: `${errors.length} rows were not uploaded`,
+          title: errors.length === 1 ? '1 row was not uploaded' : `${errors.length} rows were not uploaded`,
           content: (
-            <div className="space-y-1 text-[13px] text-[#6E6E73] mt-2">
-              {errors.slice(0, 10).map((e: any) => (
-                <div key={e.row} className="tabular-nums">Row {e.row}: {e.reason}</div>
-              ))}
+            <div className="mt-2 space-y-3">
+              <div className="max-h-[300px] overflow-y-auto space-y-1 text-[13px] text-[#6E6E73]">
+                {errors.map((e: any, i: number) => (
+                  <div key={i} className="tabular-nums">Row {e.row}: {e.reason}</div>
+                ))}
+              </div>
+              <Button
+                size="compact"
+                icon={<Download size={13} />}
+                onClick={() => saveCsv('rows-not-uploaded.csv', ['Row', 'Reason'], errors.map((e: any) => [e.row, e.reason]))}
+              >
+                Download this list
+              </Button>
             </div>
           ),
         });
@@ -44,7 +54,7 @@ export const UploadLeadsModal: React.FC<UploadLeadsModalProps> = ({ visible, onC
       setFile(null);
       onClose();
     } catch (err: any) {
-      message.error(err.response?.data?.error?.message || "Failed to upload leads");
+      message.error(errorText(err, "Failed to upload leads"));
     } finally {
       setLoading(false);
     }
@@ -62,14 +72,14 @@ export const UploadLeadsModal: React.FC<UploadLeadsModalProps> = ({ visible, onC
       onCancel={onClose}
       footer={null}
       width={460}
-      destroyOnClose
+      destroyOnHidden
     >
       <Upload.Dragger
         maxCount={1}
         beforeUpload={beforeUpload}
         accept=".xlsx,.xls,.csv"
         onRemove={() => setFile(null)}
-        className="!rounded-[12px] !border-[rgba(0,0,0,0.12)] !bg-[#F9FAFB]"
+        className="!rounded-[12px] !border-[rgba(0,0,0,0.12)] dark:!border-white/15 !bg-[#F9FAFB] dark:!bg-white/5"
       >
         <div className="py-4 flex flex-col items-center">
           <div className="w-10 h-10 rounded-full bg-[#EAF3FF] text-[#0071E3] flex items-center justify-center mb-3">

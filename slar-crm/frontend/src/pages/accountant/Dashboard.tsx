@@ -8,6 +8,7 @@ import { api } from '../../lib/api';
 import { Card, KpiCard, KpiStrip } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { EmptyState } from '../../components/ui/EmptyState';
+import { LoadError } from '../../components/ui/LoadError';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
 const Dashboard: React.FC = () => {
@@ -23,23 +24,27 @@ const Dashboard: React.FC = () => {
     ),
   });
 
-  const { data: summary, isLoading: summaryLoading } = useQuery({
+  const summaryQuery = useQuery({
     queryKey: ['finance-summary'],
     queryFn: async () => (await api.get('/accounts/summary')).data.data,
     refetchInterval: 30000,
   });
 
-  const { data: monthly = [], isLoading: flowLoading } = useQuery<any[]>({
+  const monthlyQuery = useQuery<any[]>({
     queryKey: ['finance-monthly'],
     queryFn: async () => (await api.get('/accounts/monthly-collection')).data.data || [],
     refetchInterval: 30000,
   });
 
-  const { data: receivables, isLoading: recLoading } = useQuery({
+  const receivablesQuery = useQuery({
     queryKey: ['finance-receivables'],
     queryFn: async () => (await api.get('/accounts/receivables')).data.data,
     refetchInterval: 30000,
   });
+
+  const { data: summary, isLoading: summaryLoading } = summaryQuery;
+  const { data: monthly = [], isLoading: flowLoading } = monthlyQuery;
+  const { data: receivables, isLoading: recLoading } = receivablesQuery;
 
   const stats = summary || {
     totalRevenue: 0,
@@ -81,15 +86,18 @@ const Dashboard: React.FC = () => {
           Financial Overview
         </h1>
         <p className="text-[13.5px] text-[#6E6E73] mt-0.5 mb-0">
-          Collections velocity, aging receivables, and billing pipeline across {stats.totalCustomers || 0} customers
+          Collections velocity, aging receivables, and billing pipeline{summary ? ` across ${stats.totalCustomers || 0} customers` : ''}
         </p>
       </div>
+
+      <LoadError queries={[summaryQuery, monthlyQuery, receivablesQuery]} message="The finance overview could not be loaded" />
 
       <KpiStrip cols={4}>
         <KpiCard
           label="Collected This Month"
           value={`₹${Math.round(stats.thisMonthCollected || 0).toLocaleString('en-IN')}`}
           loading={summaryLoading}
+          failed={summaryQuery.isLoadingError}
           trend="Month to date"
           trendVariant="success"
           icon={<TrendingUp size={16} strokeWidth={1.5} />}
@@ -98,6 +106,7 @@ const Dashboard: React.FC = () => {
           label="Total Outstanding"
           value={`₹${Math.round(stats.totalOutstanding || 0).toLocaleString('en-IN')}`}
           loading={summaryLoading}
+          failed={summaryQuery.isLoadingError}
           trend="Open invoices"
           trendVariant="warning"
           icon={<IndianRupee size={16} strokeWidth={1.5} />}
@@ -107,6 +116,7 @@ const Dashboard: React.FC = () => {
           label="Overdue Balance"
           value={`₹${Math.round(stats.overdueAmount || 0).toLocaleString('en-IN')}`}
           loading={summaryLoading}
+          failed={summaryQuery.isLoadingError}
           trend={`${stats.overdueCount || 0} overdue`}
           trendVariant={stats.overdueCount ? 'danger' : 'neutral'}
           icon={<AlertCircle size={16} strokeWidth={1.5} />}
@@ -116,13 +126,14 @@ const Dashboard: React.FC = () => {
           label="Total Revenue"
           value={`₹${Math.round(stats.totalRevenue || 0).toLocaleString('en-IN')}`}
           loading={summaryLoading}
+          failed={summaryQuery.isLoadingError}
           hint={`Avg deal: ₹${Math.round(stats.avgDealValue || 0).toLocaleString('en-IN')}`}
           icon={<FileText size={16} strokeWidth={1.5} />}
         />
       </KpiStrip>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <Card title="Monthly Collections" subtitle="12-month received payments" loading={flowLoading} className="lg:col-span-2 min-w-0">
+        <Card title="Monthly Collections" subtitle="12-month received payments" loading={flowLoading} failed={monthlyQuery.isLoadingError} className="lg:col-span-2 min-w-0">
           <div className="h-80 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={monthly} margin={{ top: 8, right: 16, left: 4, bottom: 0 }}>
@@ -137,7 +148,7 @@ const Dashboard: React.FC = () => {
         </Card>
 
         <div className="space-y-4 min-w-0">
-          <Card title="Receivables Mix" loading={recLoading} empty={!agingData.length} emptyTitle="No open receivables">
+          <Card title="Receivables Mix" loading={recLoading} failed={receivablesQuery.isLoadingError} empty={!agingData.length} emptyTitle="No open receivables">
             <div className="h-44 w-full flex justify-center">
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
@@ -160,7 +171,7 @@ const Dashboard: React.FC = () => {
             </div>
           </Card>
 
-          <Card title="Overdue Accounts" noPadding>
+          <Card title="Overdue Accounts" noPadding failed={receivablesQuery.isLoadingError}>
             {overdueList.length === 0 ? (
               <EmptyState title="No overdue accounts" description="All active invoices are within their due dates." className="py-8" />
             ) : (

@@ -22,7 +22,7 @@ router.post('/', authorize(...CALLERS), [
   body('name').notEmpty(), body('phone').notEmpty(), validate,
 ], createRawLead);
 router.post('/bulk', authorize(UserRole.ADMIN, UserRole.CALLING_STAFF, UserRole.DEALER_ADMIN), [
-  body('records').isArray({ min: 1, max: 5000 }), validate,
+  body('records').isArray({ min: 1, max: 5000 }).withMessage('Upload between 1 and 5000 leads at a time'), validate,
 ], bulkCreateRawLeads);
 router.post('/parse-excel', authenticate, upload.single('file'), parseExcel);
 router.get('/:id', authorize(...CALLERS), getRawLead);

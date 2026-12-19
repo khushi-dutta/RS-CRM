@@ -3,6 +3,7 @@ import { Modal, Form, Input, DatePicker, Radio, message } from 'antd';
 import { CheckCircle2, XCircle, RefreshCw } from 'lucide-react';
 import dayjs from 'dayjs';
 import { api } from '../lib/api';
+import { errorText } from '../lib/documents';
 import { Button } from './ui/Button';
 
 export type VisitOutcome = 'AGREED' | 'FOLLOW_UP' | 'NOT_INTERESTED';
@@ -32,7 +33,7 @@ export default function VisitOutcomeModal({ visit, onClose, onSaved }: Props) {
       message.success('Visit outcome saved');
       onSaved(values.outcome);
     } catch (err: any) {
-      message.error(err.response?.data?.error?.message || 'The outcome was not saved. Please try again.');
+      message.error(errorText(err, 'The outcome was not saved. Please try again.'));
     } finally {
       setSaving(false);
     }

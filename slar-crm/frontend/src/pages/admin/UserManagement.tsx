@@ -1,17 +1,22 @@
 import React, { useMemo, useState } from 'react';
 import { Modal, Select, Form, Input, Row, Col, message, Popconfirm } from 'antd';
-import { UserPlus, Key, EyeOff, Edit, Mail, Phone, MapPin, Shield } from 'lucide-react';
+import { UserPlus, Key, EyeOff, UserCheck, Edit, Mail, Phone, MapPin, Shield, Building2 } from 'lucide-react';
+import dayjs from 'dayjs';
 import { useQuery } from '@tanstack/react-query';
 import backendApi from '../../lib/axios';
 import { errorText } from '../../lib/documents';
+import { ROLE_OPTIONS, roleLabel, rolesFor } from '../../lib/roles';
 import TemporaryPasswordModal, { TemporaryPassword } from '../../components/TemporaryPasswordModal';
 import { Button } from '../../components/ui/Button';
 import { StatusBadge } from '../../components/ui/Badge';
 import { DataTable } from '../../components/ui/DataTable';
 import { SlideOverDrawer } from '../../components/ui/SlideOverDrawer';
+import { LoadError } from '../../components/ui/LoadError';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
 const { Option } = Select;
+
+const loginTime = (at?: string | null) => (at ? dayjs(at).format('DD MMM YYYY, h:mm A') : null);
 
 const UserManagement: React.FC = () => {
   const [searchText, setSearchText] = useState('');
@@ -46,13 +51,15 @@ const UserManagement: React.FC = () => {
     []
   );
 
-  const { data: users = [], isLoading, refetch } = useQuery({
+  const usersQuery = useQuery({
     queryKey: ['admin-users'],
     queryFn: async () => {
-      const res = await backendApi.get('/admin/users');
+      const res = await backendApi.get('/admin/users', { params: { limit: 1000 } });
       return res.data.data || [];
     },
   });
+
+  const { data: users = [], isLoading, refetch } = usersQuery;
 
   const { data: zones = [] } = useQuery({
     queryKey: ['zones'],
@@ -62,7 +69,15 @@ const UserManagement: React.FC = () => {
     },
   });
 
+  const { data: dealers = [] } = useQuery<any[]>({
+    queryKey: ['admin-dealers'],
+    queryFn: async () => (await backendApi.get('/admin/dealers')).data?.data || [],
+  });
+  const companyOptions = dealers.filter((d) => d.isActive).map((d) => ({ value: d.id, label: d.name }));
+
   const createRole = Form.useWatch('role', form);
+  const createDealerId = Form.useWatch('dealerId', form);
+  const editDealerId = Form.useWatch('dealerId', editForm);
   const editRole = Form.useWatch('role', editForm);
 
   const filteredUsers = useMemo(() => {
@@ -93,7 +108,7 @@ const UserManagement: React.FC = () => {
       refetch();
     } catch (error: any) {
       if (error.errorFields) return;
-      message.error(error.response?.data?.error || 'Failed to create user');
+      message.error(errorText(error, 'Failed to create user'));
     } finally {
       setSaving(false);
     }
@@ -103,25 +118,26 @@ const UserManagement: React.FC = () => {
     try {
       const values = await editForm.validateFields();
       setSaving(true);
-      await backendApi.put(`/admin/users/${editingUser.id}`, values);
+      // A cleared box is sent as empty, not left out
+      await backendApi.put(`/admin/users/${editingUser.id}`, {
+        ...values,
+        zoneId: values.zoneId ?? null,
+        dealerId: values.dealerId ?? null,
+        monthlySalary: values.monthlySalary || 0,
+      });
       message.success('User profile updated');
       setEditingUser(null);
       refetch();
     } catch (error: any) {
       if (error.errorFields) return;
-      message.error(error.response?.data?.error || 'Failed to update user');
+      message.error(errorText(error, 'Failed to update user'));
     } finally {
       setSaving(false);
     }
   };
 
-  const needsReassignment =
-    deactivateModal?.role === 'SALESPERSON' ||
-    deactivateModal?.role === 'DOCUMENTATION' ||
-    deactivateModal?.role === 'INSTALLATION';
-
   const fallbackCandidates = useMemo(() => {
-    if (!deactivateModal || !needsReassignment) return [];
+    if (!deactivateModal) return [];
     return users.filter(
       (u: any) =>
         u.isActive &&
@@ -129,28 +145,15 @@ const UserManagement: React.FC = () => {
         u.role === deactivateModal.role &&
         (deactivateModal.dealerId ? u.dealerId === deactivateModal.dealerId : !u.dealerId)
     );
-  }, [users, deactivateModal, needsReassignment]);
+  }, [users, deactivateModal]);
 
   const handleDeactivate = async () => {
     if (!deactivateModal) return;
-    if (needsReassignment && fallbackCandidates.length > 0 && !reassignUserId) {
-      message.warning('Select a fallback operator to transfer open pipeline customers');
-      return;
-    }
-
-    const payload: Record<string, string | undefined> = {};
-    if (deactivateModal.role === 'SALESPERSON' && reassignUserId) {
-      payload.reassignSalespersonId = reassignUserId;
-    } else if (deactivateModal.role === 'DOCUMENTATION' && reassignUserId) {
-      payload.reassignDocId = reassignUserId;
-    } else if (deactivateModal.role === 'INSTALLATION' && reassignUserId) {
-      payload.reassignInstallerId = reassignUserId;
-    }
 
     try {
       setDeactivating(true);
-      await backendApi.delete(`/admin/users/${deactivateModal.id}`, { data: payload });
-      message.success(`User ${deactivateModal.name} deactivated`);
+      const { data: res } = await backendApi.delete(`/admin/users/${deactivateModal.id}`, { data: { reassignToId: reassignUserId } });
+      message.success(`${deactivateModal.name}: ${res.message || 'User deactivated'}`);
       setDeactivateModal(null);
       setReassignUserId(undefined);
       refetch();
@@ -161,12 +164,29 @@ const UserManagement: React.FC = () => {
     }
   };
 
+  const reactivate = async (record: any) => {
+    try {
+      await backendApi.put(`/admin/users/${record.id}`, { isActive: true });
+      message.success(`${record.name} can sign in again`);
+      setSelectedUser(null);
+      refetch();
+    } catch (error) {
+      message.error(errorText(error, 'The user was not reactivated'));
+    }
+  };
+
+  const openEditor = (record: any) => {
+    editForm.resetFields();
+    editForm.setFieldsValue(record);
+    setEditingUser(record);
+  };
+
   const resetPassword = async (record: any) => {
     try {
       const { data: res } = await backendApi.post(`/admin/users/${record.id}/reset-password`);
       setTemporaryPassword({ name: record.name, email: record.email, password: res.temporaryPassword });
     } catch (error: any) {
-      message.error(error.response?.data?.error || 'Failed to reset the password');
+      message.error(errorText(error, 'Failed to reset the password'));
     }
   };
 
@@ -179,6 +199,7 @@ const UserManagement: React.FC = () => {
         <div>
           <div className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">{t}</div>
           <div className="text-[12px] text-[#6E6E73]">{r.email}</div>
+          {r.dealer && <div className="text-[11.5px] text-[#86868B]">{r.dealer.companyName}</div>}
         </div>
       ),
     },
@@ -186,7 +207,7 @@ const UserManagement: React.FC = () => {
       title: 'Role',
       dataIndex: 'role',
       key: 'role',
-      render: (t: string) => <StatusBadge status={t} dot={false} />,
+      render: (t: string) => <StatusBadge status={t} label={roleLabel(t)} dot={false} />,
     },
     {
       title: 'Zone',
@@ -215,9 +236,9 @@ const UserManagement: React.FC = () => {
     },
     {
       title: 'Last Login',
-      dataIndex: 'lastLogin',
-      key: 'lastLogin',
-      render: (t: string) => <span className="text-[#6E6E73] tabular-nums">{t || '—'}</span>,
+      dataIndex: 'lastLoginAt',
+      key: 'lastLoginAt',
+      render: (t: string) => <span className="text-[#6E6E73] tabular-nums">{loginTime(t) || 'Never'}</span>,
     },
     {
       title: 'Actions',
@@ -229,10 +250,7 @@ const UserManagement: React.FC = () => {
             variant="ghost"
             size="icon"
             aria-label="Edit user"
-            onClick={() => {
-              setEditingUser(r);
-              editForm.setFieldsValue(r);
-            }}
+            onClick={() => openEditor(r)}
             icon={<Edit size={14} strokeWidth={1.5} />}
           />
           <Popconfirm
@@ -243,6 +261,16 @@ const UserManagement: React.FC = () => {
           >
             <Button variant="ghost" size="icon" aria-label="Reset password" icon={<Key size={14} strokeWidth={1.5} />} />
           </Popconfirm>
+          {!r.isActive && (
+            <Popconfirm title={`Let ${r.name} sign in again?`} okText="Reactivate" onConfirm={() => reactivate(r)}>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Reactivate user"
+                icon={<UserCheck size={14} strokeWidth={1.5} className="text-[#157F3D]" />}
+              />
+            </Popconfirm>
+          )}
           {r.isActive && (
             <Button
               variant="ghost"
@@ -276,10 +304,13 @@ const UserManagement: React.FC = () => {
         </div>
       </div>
 
+      <LoadError queries={[usersQuery]} message="The users could not be loaded" />
+
       <DataTable
         columns={columns}
         dataSource={filteredUsers}
         loading={isLoading}
+        failed={usersQuery.isLoadingError}
         rowKey="id"
         onRowClick={(record) => setSelectedUser(record)}
         emptyTitle="No matching users"
@@ -300,17 +331,7 @@ const UserManagement: React.FC = () => {
               value={roleFilter}
               onChange={setRoleFilter}
               style={{ minWidth: 160 }}
-              options={[
-                { value: 'ALL', label: 'All Roles' },
-                { value: 'ADMIN', label: 'Admin' },
-                { value: 'PROJECT_HEAD', label: 'Project Head' },
-                { value: 'SALESPERSON', label: 'Salesperson' },
-                { value: 'DOCUMENTATION', label: 'Documentation' },
-                { value: 'WAREHOUSE', label: 'Warehouse' },
-                { value: 'INSTALLATION', label: 'Installation' },
-                { value: 'ACCOUNTANT', label: 'Accountant' },
-                { value: 'CALLING_STAFF', label: 'Calling Staff' },
-              ]}
+              options={[{ value: 'ALL', label: 'All Roles' }, ...ROLE_OPTIONS]}
             />
           ),
         }}
@@ -328,8 +349,7 @@ const UserManagement: React.FC = () => {
               variant="secondary"
               size="compact"
               onClick={() => {
-                setEditingUser(selectedUser);
-                editForm.setFieldsValue(selectedUser);
+                openEditor(selectedUser);
                 setSelectedUser(null);
               }}
             >
@@ -360,7 +380,11 @@ const UserManagement: React.FC = () => {
                         </div>
                         <div className="flex items-center gap-2.5 text-[13.5px]">
                           <Shield size={15} strokeWidth={1.5} className="text-[#86868B]" />
-                          <span>Role: {selectedUser.role?.replace(/_/g, ' ')}</span>
+                          <span>Role: {roleLabel(selectedUser.role)}</span>
+                        </div>
+                        <div className="flex items-center gap-2.5 text-[13.5px]">
+                          <Building2 size={15} strokeWidth={1.5} className="text-[#86868B]" />
+                          <span>Company: {selectedUser.dealer?.companyName || 'Main company'}</span>
                         </div>
                       </div>
 
@@ -371,7 +395,7 @@ const UserManagement: React.FC = () => {
                         </div>
                         <div className="p-3.5 rounded-[10px] border border-[rgba(0,0,0,0.07)] dark:border-white/10">
                           <div className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#6E6E73]">Last Login</div>
-                          <div className="text-[14px] font-medium mt-1.5">{selectedUser.lastLogin || 'Never'}</div>
+                          <div className="text-[14px] font-medium mt-1.5">{loginTime(selectedUser.lastLoginAt) || 'Never'}</div>
                         </div>
                       </div>
                     </div>
@@ -385,9 +409,16 @@ const UserManagement: React.FC = () => {
                       <p className="text-[13px] text-[#6E6E73]">
                         Resetting the password generates a one-time temporary credential and revokes the existing password immediately.
                       </p>
-                      <Button variant="secondary" icon={<Key size={14} />} onClick={() => resetPassword(selectedUser)}>
-                        Generate Temporary Password
-                      </Button>
+                      <Popconfirm
+                        title={`Reset password for ${selectedUser.name}?`}
+                        description="Their existing password will immediately stop working."
+                        okText="Reset"
+                        onConfirm={() => resetPassword(selectedUser)}
+                      >
+                        <Button variant="secondary" icon={<Key size={14} />}>
+                          Generate Temporary Password
+                        </Button>
+                      </Popconfirm>
                     </div>
                   ),
                 },
@@ -425,18 +456,13 @@ const UserManagement: React.FC = () => {
             </Col>
             <Col xs={24} sm={12}>
               <Form.Item label="Authorization Role" name="role" rules={[{ required: true, message: 'Select a role' }]}>
-                <Select placeholder="Select role">
-                  <Option value="SALESPERSON">Sales Associate</Option>
-                  <Option value="DOCUMENTATION">Documentation Officer</Option>
-                  <Option value="INSTALLATION">Installation Engineer</Option>
-                  <Option value="WAREHOUSE">Warehouse Admin</Option>
-                  <Option value="ACCOUNTANT">Financial Accountant</Option>
-                  <Option value="PROJECT_HEAD">Project Head</Option>
-                  <Option value="ADMIN">Super Administrator</Option>
-                </Select>
+                <Select placeholder="Select role" options={rolesFor(createDealerId)} />
               </Form.Item>
             </Col>
           </Row>
+          <Form.Item label="Company" name="dealerId" extra="Leave empty for the main company.">
+            <Select allowClear showSearch optionFilterProp="label" placeholder="Main company" options={companyOptions} />
+          </Form.Item>
           <Row gutter={16}>
             <Col xs={24} sm={12}>
               <Form.Item
@@ -480,25 +506,20 @@ const UserManagement: React.FC = () => {
       >
         <Form form={editForm} layout="vertical" validateTrigger={['onBlur', 'onSubmit']} requiredMark={false}>
           <Row gutter={16}>
-            <Col xs={24} sm={12}><Form.Item label="Full Name" name="name"><Input /></Form.Item></Col>
-            <Col xs={24} sm={12}><Form.Item label="Corporate Email" name="email"><Input type="email" /></Form.Item></Col>
+            <Col xs={24} sm={12}><Form.Item label="Full Name" name="name" rules={[{ required: true, whitespace: true, message: 'Full name is required' }]}><Input /></Form.Item></Col>
+            <Col xs={24} sm={12}><Form.Item label="Corporate Email" name="email" rules={[{ required: true, type: 'email', message: 'Valid email is required' }]}><Input type="email" /></Form.Item></Col>
           </Row>
           <Row gutter={16}>
             <Col xs={24} sm={12}><Form.Item label="Phone Number" name="phone"><Input className="tabular-nums" /></Form.Item></Col>
             <Col xs={24} sm={12}>
-              <Form.Item label="Authorization Role" name="role">
-                <Select>
-                  <Option value="SALESPERSON">Sales Associate</Option>
-                  <Option value="DOCUMENTATION">Documentation Officer</Option>
-                  <Option value="INSTALLATION">Installation Engineer</Option>
-                  <Option value="WAREHOUSE">Warehouse Admin</Option>
-                  <Option value="ACCOUNTANT">Financial Accountant</Option>
-                  <Option value="PROJECT_HEAD">Project Head</Option>
-                  <Option value="ADMIN">Super Administrator</Option>
-                </Select>
+              <Form.Item label="Authorization Role" name="role" rules={[{ required: true, message: 'Select a role' }]}>
+                <Select options={rolesFor(editDealerId)} />
               </Form.Item>
             </Col>
           </Row>
+          <Form.Item label="Company" name="dealerId" extra="Leave empty for the main company.">
+            <Select allowClear showSearch optionFilterProp="label" placeholder="Main company" options={companyOptions} />
+          </Form.Item>
           <Row gutter={16}>
             <Col xs={24} sm={12}>
               <Form.Item
@@ -546,18 +567,20 @@ const UserManagement: React.FC = () => {
       >
         <div className="bg-[#FEECEC] text-[#B91C1C] px-3.5 py-2.5 rounded-[8px] text-[12.5px] mb-4">
           <strong className="block mb-0.5">Session & Access Revocation</strong>
-          {needsReassignment
-            ? 'Deactivating this user will immediately end their active sessions and transfer their open customers to the selected operator.'
-            : 'Deactivating this user will immediately end their active sessions and block sign-in.'}
+          This signs them out at once and blocks sign-in. Their open leads, visits, customers and tasks go to a colleague with the same role.
         </div>
 
-        {needsReassignment && (
+        {deactivateModal && (
           <Form layout="vertical" requiredMark={false}>
-            <Form.Item label={`Fallback operator for ${deactivateModal?.role || ''} customers`}>
+            <Form.Item
+              label="Who takes over their open work?"
+              extra={fallbackCandidates.length ? 'Leave empty and the colleague with the least open work gets it.' : undefined}
+            >
               <Select
                 showSearch
                 optionFilterProp="label"
-                placeholder={fallbackCandidates.length ? 'Select fallback employee...' : 'No active operator with same role available'}
+                allowClear
+                placeholder={fallbackCandidates.length ? 'Least busy colleague' : 'Nobody else has this role'}
                 value={reassignUserId}
                 onChange={(val) => setReassignUserId(val)}
                 disabled={fallbackCandidates.length === 0}

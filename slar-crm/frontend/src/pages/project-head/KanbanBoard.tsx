@@ -318,6 +318,7 @@ const KanbanBoard: React.FC = () => {
     },
   ];
 
+  const notLoaded = isError && !customers.length;
   const activeTotal = customers.filter((c) => c.stage !== 'COMPLETED').length;
 
   return (
@@ -333,7 +334,7 @@ const KanbanBoard: React.FC = () => {
         </div>
         <div className="text-[12.5px] text-[#6E6E73] tabular-nums flex items-center gap-1.5">
           <Layers size={14} strokeWidth={1.5} />
-          <span>{activeTotal} active · {customers.length} total</span>
+          <span>{notLoaded ? 'Not loaded' : `${activeTotal} active · ${customers.length} total`}</span>
         </div>
       </div>
 
@@ -363,14 +364,16 @@ const KanbanBoard: React.FC = () => {
               </div>
               <div className="flex items-baseline justify-between gap-2">
                 <span className="text-[22px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] tabular-nums leading-tight">
-                  {s.count}
+                  {notLoaded ? '—' : s.count}
                 </span>
                 <span className="text-[11.5px] font-medium text-[#6E6E73] tabular-nums">
-                  {shortRupees(s.totalValue)}
+                  {notLoaded ? '' : shortRupees(s.totalValue)}
                 </span>
               </div>
               <div className="mt-1.5 text-[11.5px] font-medium tabular-nums">
-                {s.key === 'COMPLETED' ? (
+                {notLoaded ? (
+                  <span className="text-[#6E6E73]">Not loaded</span>
+                ) : s.key === 'COMPLETED' ? (
                   <span className="text-[#157F3D]">Finished</span>
                 ) : s.critical > 0 ? (
                   <span className="text-[#B91C1C]">{s.critical} delayed</span>
@@ -387,7 +390,7 @@ const KanbanBoard: React.FC = () => {
         })}
       </div>
 
-      {isError && !customers.length ? (
+      {notLoaded ? (
         <LoadError error={error} onRetry={refetch} />
       ) : (
         <DataTable

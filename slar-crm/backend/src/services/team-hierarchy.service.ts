@@ -68,6 +68,8 @@ export class TeamHierarchyService {
               supervisorId: change.newSupervisorId,
               level,
               path,
+              // Somebody taken out of the chart earlier comes back with this
+              isActive: true,
               updatedAt: new Date()
             },
             create: {

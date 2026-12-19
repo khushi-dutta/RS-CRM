@@ -6,9 +6,12 @@ import backendApi from '../../lib/axios';
 import { CheckCircle2, XCircle, Calendar, Trash2, Plus } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
+import { LoadError } from '../../components/ui/LoadError';
+import { useIsPhone } from '../../hooks/useIsPhone';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
 import { useAuthStore } from '../../store/authStore';
 import { errorText } from '../../lib/documents';
+import { ROLE_OPTIONS, roleLabel } from '../../lib/roles';
 
 const DAY_STATUSES = [
   { value: 'PRESENT', label: 'Present' },
@@ -18,13 +21,11 @@ const DAY_STATUSES = [
   { value: 'ABSENT', label: 'Absent' },
 ];
 /** Short marks for the matrix */
-const MARK: Record<string, { text: string; color: string; title: string }> = {
-  HALF_DAY: { text: '½', color: '#B45309', title: 'Half day' },
-  PAID_LEAVE: { text: 'PL', color: '#1D4ED8', title: 'Paid leave' },
-  LEAVE: { text: 'L', color: '#6D28D9', title: 'Leave' },
+const MARK: Record<string, { text: string; className: string; title: string }> = {
+  HALF_DAY: { text: '½', className: 'text-[#B45309]', title: 'Half day' },
+  PAID_LEAVE: { text: 'PL', className: 'text-[#1D4ED8] dark:text-[#8AB4FF]', title: 'Paid leave' },
+  LEAVE: { text: 'L', className: 'text-[#6D28D9] dark:text-[#C4A7FF]', title: 'Leave' },
 };
-
-const { Option } = Select;
 
 const AdminAttendance: React.FC = () => {
   const [selectedMonth, setSelectedMonth] = useState<dayjs.Dayjs>(dayjs());
@@ -33,6 +34,7 @@ const AdminAttendance: React.FC = () => {
   const [form] = Form.useForm();
   const [dayForm] = Form.useForm();
   const queryClient = useQueryClient();
+  const isPhone = useIsPhone();
   const role = useAuthStore((s) => s.user?.role);
   const dealerId = useAuthStore((s) => s.user?.dealerId);
   // Admins and accountants record leave and half days; holidays belong to the main company
@@ -59,7 +61,7 @@ const AdminAttendance: React.FC = () => {
 
   usePageHeader(
     {
-      breadcrumbs: [role === 'ACCOUNTANT' ? 'Finance' : 'Admin', 'Attendance & Leave'],
+      breadcrumbs: [role === 'ACCOUNTANT' ? 'Finance' : role === 'DEALER_ADMIN' ? 'Dealer Portal' : 'Admin', 'Attendance & Leave'],
       title: 'Attendance Tracker',
       primaryAction: canManageHolidays ? (
         <Button
@@ -79,7 +81,7 @@ const AdminAttendance: React.FC = () => {
   const year = selectedMonth.year();
   const daysInMonth = selectedMonth.daysInMonth();
 
-  const { data: matrixData, isLoading } = useQuery({
+  const matrixQuery = useQuery({
     queryKey: ['attendance-matrix', month, year],
     queryFn: async () => {
       const res = await backendApi.get('/attendance/matrix', {
@@ -89,13 +91,16 @@ const AdminAttendance: React.FC = () => {
     },
   });
 
-  const { data: holidays, refetch: refetchHolidays } = useQuery({
+  const holidaysQuery = useQuery({
     queryKey: ['holidays', month, year],
     queryFn: async () => {
       const res = await backendApi.get('/holidays', { params: { month, year } });
       return res.data.data;
     },
   });
+
+  const { data: matrixData, isLoading } = matrixQuery;
+  const { data: holidays, refetch: refetchHolidays } = holidaysQuery;
 
   const filteredData = React.useMemo(() => {
     if (!matrixData) return [];
@@ -113,7 +118,7 @@ const AdminAttendance: React.FC = () => {
       form.resetFields();
       refetchHolidays();
     } catch (error: any) {
-      message.error(error.response?.data?.message || 'Failed to add holiday');
+      message.error(errorText(error, 'Failed to add holiday'));
     }
   };
 
@@ -122,8 +127,8 @@ const AdminAttendance: React.FC = () => {
       await backendApi.delete(`/holidays/${id}`);
       message.success('Holiday removed');
       refetchHolidays();
-    } catch {
-      message.error('Failed to remove holiday');
+    } catch (error) {
+      message.error(errorText(error, 'Failed to remove holiday'));
     }
   };
 
@@ -133,11 +138,11 @@ const AdminAttendance: React.FC = () => {
       dataIndex: 'user',
       key: 'user',
       fixed: 'left',
-      width: 190,
+      width: isPhone ? 112 : 140,
       render: (user: any) => (
         <div>
           <div className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">{user.name}</div>
-          <div className="text-[11.5px] text-[#6E6E73]">{user.role?.replace(/_/g, ' ')}</div>
+          <div className="text-[11px] text-[#6E6E73]">{roleLabel(user.role)}</div>
         </div>
       ),
     },
@@ -153,7 +158,7 @@ const AdminAttendance: React.FC = () => {
       title: i.toString(),
       dataIndex: ['records', i],
       key: `day_${i}`,
-      width: 52,
+      width: isPhone ? 36 : 25,
       align: 'center' as const,
       className: isWeekend || isHoliday ? 'bg-[#F9FAFB] dark:bg-white/5' : '',
       onCell: (row: any) =>
@@ -167,16 +172,25 @@ const AdminAttendance: React.FC = () => {
               title: 'Click to record leave, a half day or a correction',
             }
           : {},
-      render: (record: any) => {
+      render: (record: any, row: any) => {
         if (!record) {
           if (isHoliday) {
             return <span className="text-[11px] text-[#B45309] font-semibold">H</span>;
           }
-          return <span className="text-[#86868B]/50">—</span>;
+          // A past working day with nothing recorded is an absence, the same as in payroll
+          const joined = !row.user.createdAt || dateStr >= dayjs(row.user.createdAt).format('YYYY-MM-DD');
+          if (!isWeekend && joined && row.user.isActive && date.isBefore(dayjs(), 'day')) {
+            return (
+              <span title="Nothing recorded: counted as absent">
+                <XCircle size={15} strokeWidth={1.75} className="text-[#B91C1C] mx-auto opacity-60" />
+              </span>
+            );
+          }
+          return <span className="text-[#86868B]">—</span>;
         }
         const mark = MARK[record.status];
         if (mark) {
-          return <span className="text-[11px] font-semibold" style={{ color: mark.color }} title={mark.title}>{mark.text}</span>;
+          return <span className={`text-[11px] font-semibold ${mark.className}`} title={mark.title}>{mark.text}</span>;
         }
         if (record.status === 'PRESENT') {
           return (
@@ -206,14 +220,15 @@ const AdminAttendance: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
-          <Select value={roleFilter} onChange={setRoleFilter} className="w-full sm:w-[170px]">
-            <Option value="ALL">All Roles</Option>
-            <Option value="SALESPERSON">Salespersons</Option>
-            <Option value="INSTALLATION">Installation</Option>
-            <Option value="DOCUMENTATION">Documentation</Option>
-            <Option value="CALLING_STAFF">Calling Staff</Option>
-            <Option value="PROJECT_HEAD">Project Heads</Option>
-          </Select>
+          <Select
+            value={roleFilter}
+            onChange={setRoleFilter}
+            className="w-full sm:w-[170px]"
+            options={[
+              { value: 'ALL', label: 'All Roles' },
+              ...ROLE_OPTIONS.filter((r) => matrixData?.some((row: any) => row.user.role === r.value)),
+            ]}
+          />
           <DatePicker
             picker="month"
             value={selectedMonth}
@@ -224,13 +239,19 @@ const AdminAttendance: React.FC = () => {
         </div>
       </div>
 
+      <LoadError queries={[matrixQuery, holidaysQuery]} message="The attendance could not be loaded" />
+
       <Card noPadding>
         <Table
+          className="attendance-matrix"
+          tableLayout="fixed"
+          locale={{ emptyText: matrixQuery.isLoadingError ? 'Not loaded' : 'No team members' }}
           columns={columns}
           dataSource={filteredData}
           rowKey={(record) => record.user.id}
           loading={isLoading}
-          scroll={{ x: 'max-content' }}
+          // Fits a laptop without scrolling; a phone scrolls the days beside the names
+          scroll={{ x: isPhone ? 112 + daysInMonth * 36 : 140 + daysInMonth * 25 }}
           pagination={false}
           size="middle"
         />
@@ -256,11 +277,11 @@ const AdminAttendance: React.FC = () => {
             <span>Half Day</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="font-semibold text-[#1D4ED8]">PL</span>
+            <span className="font-semibold text-[#1D4ED8] dark:text-[#8AB4FF]">PL</span>
             <span>Paid Leave</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="font-semibold text-[#6D28D9]">L</span>
+            <span className="font-semibold text-[#6D28D9] dark:text-[#C4A7FF]">L</span>
             <span>Leave</span>
           </div>
           <div className="flex items-center gap-1.5">
@@ -279,7 +300,7 @@ const AdminAttendance: React.FC = () => {
         okText="Save"
         confirmLoading={savingDay}
         width={400}
-        destroyOnClose
+        destroyOnHidden
       >
         <Form form={dayForm} layout="vertical" requiredMark={false}>
           <Form.Item name="status" label="Day" rules={[{ required: true }]}>
@@ -304,7 +325,7 @@ const AdminAttendance: React.FC = () => {
         width={480}
       >
         <Form form={form} onFinish={handleAddHoliday} layout="vertical" requiredMark={false} className="mb-5">
-          <div className="flex items-end gap-2">
+          <div className="flex flex-wrap sm:flex-nowrap items-end gap-2">
             <Form.Item name="date" label="Date" rules={[{ required: true }]} className="mb-0 flex-1">
               <DatePicker className="w-full" />
             </Form.Item>
@@ -327,7 +348,7 @@ const AdminAttendance: React.FC = () => {
             <List.Item
               actions={[
                 <Popconfirm key="del" title="Remove this holiday?" onConfirm={() => handleDeleteHoliday(item.id)}>
-                  <Button variant="ghost" size="icon" icon={<Trash2 size={14} className="text-[#B91C1C]" />} />
+                  <Button variant="ghost" size="icon" aria-label={`Remove ${item.name}`} icon={<Trash2 size={14} className="text-[#B91C1C]" />} />
                 </Popconfirm>,
               ]}
             >

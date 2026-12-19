@@ -1,5 +1,4 @@
 import React, { useMemo } from 'react';
-import { Alert } from 'antd';
 import { Package, AlertTriangle, XCircle, Truck } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
@@ -9,6 +8,7 @@ import { Card, KpiCard, KpiStrip } from '../../components/ui/Card';
 import { DataTable } from '../../components/ui/DataTable';
 import { Button } from '../../components/ui/Button';
 import { StatusBadge } from '../../components/ui/Badge';
+import { LoadError } from '../../components/ui/LoadError';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
 const COLORS = ['#22C55E', '#F59E0B', '#EF4444'];
@@ -118,7 +118,7 @@ const Dashboard: React.FC = () => {
       dataIndex: 'neededFor',
       key: 'neededFor',
       align: 'right' as const,
-      render: (val: number) => <StatusBadge status="INFO" dot={false} label={`${val} customers`} />,
+      render: (val: number) => <StatusBadge status="INFO" dot={false} label={`${val} customer${val === 1 ? '' : 's'}`} />,
     },
   ];
 
@@ -133,15 +133,13 @@ const Dashboard: React.FC = () => {
         </p>
       </div>
 
-      {(stockQuery.isError || pipelineQuery.isError) && (
-        <Alert message="Some figures could not be loaded. Please refresh the page." type="error" showIcon />
-      )}
+      <LoadError queries={[stockQuery, pipelineQuery]} message="Some figures could not be loaded" />
 
       <KpiStrip cols={4}>
-        <KpiCard label="Items In Stock" value={stats.inStock} loading={stockQuery.isLoading} trend="Available SKUs" trendVariant="success" icon={<Package size={16} strokeWidth={1.5} />} />
-        <KpiCard label="Low Stock Items" value={stats.lowStock} loading={stockQuery.isLoading} trend={stats.lowStock > 0 ? 'Reorder soon' : 'Healthy'} trendVariant={stats.lowStock > 0 ? 'warning' : 'neutral'} icon={<AlertTriangle size={16} strokeWidth={1.5} />} />
-        <KpiCard label="Out of Stock" value={stats.outOfStock} loading={stockQuery.isLoading} trend={stats.outOfStock > 0 ? 'Blocking dispatch' : 'None'} trendVariant={stats.outOfStock > 0 ? 'danger' : 'neutral'} icon={<XCircle size={16} strokeWidth={1.5} />} />
-        <KpiCard label="Ready to Dispatch" value={stats.readyOrders} loading={pipelineQuery.isLoading} trend="Full BOM ready" trendVariant="info" icon={<Truck size={16} strokeWidth={1.5} />} onClick={() => navigate('/warehouse/pipeline')} />
+        <KpiCard label="Items In Stock" value={stats.inStock} loading={stockQuery.isLoading} failed={stockQuery.isLoadingError} trend="Available SKUs" trendVariant="success" icon={<Package size={16} strokeWidth={1.5} />} />
+        <KpiCard label="Low Stock Items" value={stats.lowStock} loading={stockQuery.isLoading} failed={stockQuery.isLoadingError} trend={stats.lowStock > 0 ? 'Reorder soon' : 'Healthy'} trendVariant={stats.lowStock > 0 ? 'warning' : 'neutral'} icon={<AlertTriangle size={16} strokeWidth={1.5} />} />
+        <KpiCard label="Out of Stock" value={stats.outOfStock} loading={stockQuery.isLoading} failed={stockQuery.isLoadingError} trend={stats.outOfStock > 0 ? 'Blocking dispatch' : 'None'} trendVariant={stats.outOfStock > 0 ? 'danger' : 'neutral'} icon={<XCircle size={16} strokeWidth={1.5} />} />
+        <KpiCard label="Ready to Dispatch" value={stats.readyOrders} loading={pipelineQuery.isLoading} failed={pipelineQuery.isLoadingError} trend="Full BOM ready" trendVariant="info" icon={<Truck size={16} strokeWidth={1.5} />} onClick={() => navigate('/warehouse/pipeline')} />
       </KpiStrip>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
@@ -149,6 +147,7 @@ const Dashboard: React.FC = () => {
           title="Dispatch Readiness"
           subtitle="Customers waiting by stock status"
           loading={pipelineQuery.isLoading}
+          failed={pipelineQuery.isLoadingError}
           empty={!pipeline.length}
           emptyTitle="No customers waiting for parts"
         >
@@ -171,6 +170,7 @@ const Dashboard: React.FC = () => {
           title="Most-Needed Shortages"
           subtitle="Parts blocking active BOMs"
           loading={pipelineQuery.isLoading}
+          failed={pipelineQuery.isLoadingError}
           className="lg:col-span-2 min-w-0"
           noPadding
         >

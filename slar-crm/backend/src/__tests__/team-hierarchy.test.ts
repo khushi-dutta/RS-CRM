@@ -15,17 +15,16 @@ const mockPrisma = {
   $transaction: jest.fn(),
 };
 
-// Mock the prisma instance
-jest.mock('@prisma/client', () => ({
-  PrismaClient: jest.fn(() => mockPrisma),
-}));
+// The service gets the stand-in above; the shared client must not connect to anything
+jest.mock('../lib/clients', () => ({ prisma: {} }));
 
 describe('TeamHierarchyService', () => {
   let service: TeamHierarchyService;
 
   beforeEach(() => {
     service = new TeamHierarchyService(mockPrisma as any);
-    jest.clearAllMocks();
+    // Also forgets the answers an earlier test prepared
+    jest.resetAllMocks();
   });
 
   describe('validateHierarchyChange', () => {

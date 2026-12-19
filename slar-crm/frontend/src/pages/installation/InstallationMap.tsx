@@ -306,7 +306,7 @@ export default function InstallationMap() {
       <div className="flex flex-col h-[calc(100vh-80px)]">
         {/* Nav Header */}
         <div className="flex items-center gap-3 p-3 bg-blue-600 text-white flex-shrink-0">
-          <Button icon={<ArrowLeftOutlined />} type="text" className="text-white hover:text-blue-200" onClick={() => { setNavTarget(null); setNavLegs([]); }} />
+          <Button aria-label="Stop navigation" icon={<ArrowLeftOutlined />} type="text" className="text-white hover:text-blue-200" onClick={() => { setNavTarget(null); setNavLegs([]); }} />
           <div className="flex-1 min-w-0">
             <div className="font-bold text-base truncate">{navTarget.name}</div>
             <div className="text-xs opacity-80 truncate">{navTarget.address}</div>
@@ -327,7 +327,7 @@ export default function InstallationMap() {
                 <span key={i} className="flex items-center gap-1">
                   <span className="w-4 h-4 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-[10px]">{i + 1}</span>
                   <span dangerouslySetInnerHTML={{ __html: step.instructions?.replace(/<[^>]+>/g, '') || '' }} />
-                  <span className="text-blue-600 font-medium">({step.distance?.text})</span>
+                  <span className="text-blue-600 dark:text-blue-400 font-medium">({step.distance?.text})</span>
                   {i < 3 && <span className="text-blue-400">→</span>}
                 </span>
               ))}
@@ -348,7 +348,7 @@ export default function InstallationMap() {
                 if (order) setOptimizedOrder(order);
               }}
             />
-          ) : <div className="w-full h-full flex items-center justify-center text-gray-400">Loading map...</div>}
+          ) : <div className="w-full h-full flex items-center justify-center text-gray-500 dark:text-gray-400">Loading map...</div>}
         </div>
 
         {/* Bottom: proximity unlock */}
@@ -366,8 +366,8 @@ export default function InstallationMap() {
             </Button>
           ) : (
             <div className="text-center">
-              <div className="text-2xl font-bold text-blue-600">{distances[navTarget.id] !== undefined ? fmtDist(distances[navTarget.id]) : '...'}</div>
-              <div className="text-xs text-gray-500">to destination • the site form unlocks within 200m</div>
+              <div className="text-2xl font-bold text-blue-600 dark:text-blue-400">{distances[navTarget.id] !== undefined ? fmtDist(distances[navTarget.id]) : '...'}</div>
+              <div className="text-xs text-gray-500 dark:text-gray-400">to destination • the site form unlocks within 200m</div>
             </div>
           )}
         </div>
@@ -384,7 +384,7 @@ export default function InstallationMap() {
           <Title level={4} className="!mb-0">Today's Installation Route</Title>
           <Text type="secondary" className="text-xs">
             <EnvironmentOutlined className="mr-1" />
-            From: <span className="font-medium text-blue-600">{startLocation.label}</span>
+            From: <span className="font-medium text-blue-600 dark:text-blue-400">{startLocation.label}</span>
           </Text>
         </div>
         <Space wrap>
@@ -426,7 +426,7 @@ export default function InstallationMap() {
               }}
             />
           ) : (
-            <div className="w-full h-full flex items-center justify-center text-gray-400">
+            <div className="w-full h-full flex items-center justify-center text-gray-500 dark:text-gray-400">
               <div className="text-center"><CarOutlined className="text-4xl mb-2" /><div>Loading Google Maps...</div></div>
             </div>
           )}
@@ -450,10 +450,10 @@ export default function InstallationMap() {
                         <div className="w-6 h-6 rounded-full bg-blue-600 text-white text-xs flex items-center justify-center font-bold flex-shrink-0">{idx + 1}</div>
                         <div className="min-w-0">
                           <div className="font-semibold text-sm truncate" title={v.name}>{v.name}</div>
-                          <div className="text-xs text-gray-500 truncate" title={v.address}>{v.address}</div>
-                          {v.scheduledAt && dayjs(v.scheduledAt).isBefore(dayjs(), 'day') && <div className="text-xs text-red-500 mt-0.5">Overdue since {dayjs(v.scheduledAt).format('D MMM')}</div>}
+                          <div className="text-xs text-gray-500 dark:text-gray-400 truncate" title={v.address}>{v.address}</div>
+                          {v.scheduledAt && dayjs(v.scheduledAt).isBefore(dayjs(), 'day') && <div className="text-xs text-red-600 dark:text-red-400 mt-0.5">Overdue since {dayjs(v.scheduledAt).format('D MMM')}</div>}
                           {v.scheduledAt && !dayjs(v.scheduledAt).isBefore(dayjs(), 'day') && (
-                            <div className="text-xs text-blue-600 mt-0.5">
+                            <div className="text-xs text-blue-600 dark:text-blue-400 mt-0.5">
                               <ClockCircleOutlined className="mr-1" />{dayjs(v.scheduledAt).format('hh:mm A')}
                             </div>
                           )}
@@ -465,10 +465,10 @@ export default function InstallationMap() {
                       </div>
                     </div>
 
-                    <div className={`text-xs mt-2 font-medium flex items-center gap-1 ${near ? 'text-blue-600' : 'text-gray-500'}`}>
+                    <div className={`text-xs mt-2 font-medium flex items-center gap-1 ${near ? 'text-blue-600 dark:text-blue-400' : 'text-gray-500 dark:text-gray-400'}`}>
                       <EnvironmentOutlined />
                       {dist !== undefined ? `${fmtDist(dist)} away` : 'No map position'}
-                      {near && dist !== undefined && <span className="text-blue-600 font-bold"> — You're here!</span>}
+                      {near && dist !== undefined && <span className="text-blue-600 dark:text-blue-400 font-bold"> — You're here!</span>}
                     </div>
 
                     <div className="flex flex-wrap gap-2 mt-2">
@@ -495,14 +495,14 @@ export default function InstallationMap() {
                       </Button>
                     </div>
                     {!near && v.status !== 'COMPLETED' && (
-                      <div className="text-xs text-orange-500 mt-1 flex items-center gap-1">
+                      <div className="text-xs text-orange-700 dark:text-orange-400 mt-1 flex items-center gap-1">
                         <WarningOutlined /> Within 200m to mark complete
                       </div>
                     )}
                   </div>
                 );
               })}
-              {todaySites.length === 0 && <div className="text-center text-gray-400 py-4 text-sm">No surveys or installations for today</div>}
+              {todaySites.length === 0 && <div className="text-center text-gray-500 dark:text-gray-400 py-4 text-sm">No surveys or installations for today</div>}
             </div>
           </Card>
         </div>

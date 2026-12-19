@@ -1,14 +1,16 @@
 import React, { useState } from 'react';
-import { Row, Col, Input, Modal, Form, message, Alert } from 'antd';
+import { Row, Col, Input, Modal, Form, message, Alert, Popconfirm, Skeleton } from 'antd';
 import { Store, Users, Building2 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { errorText } from '../../lib/documents';
+import { roleLabel } from '../../lib/roles';
 import { Card, KpiCard, KpiStrip } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { StatusBadge } from '../../components/ui/Badge';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { SlideOverDrawer } from '../../components/ui/SlideOverDrawer';
+import { LoadError } from '../../components/ui/LoadError';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
 const DealerManagement: React.FC = () => {
@@ -18,9 +20,18 @@ const DealerManagement: React.FC = () => {
   const [form] = Form.useForm();
   const queryClient = useQueryClient();
 
-  const { data: dealers = [], isLoading } = useQuery<any[]>({
+  const dealersQuery = useQuery<any[]>({
     queryKey: ['admin-dealers'],
     queryFn: async () => (await api.get('/admin/dealers')).data?.data || [],
+  });
+
+  const { data: dealers = [], isLoading, isLoadingError: failed } = dealersQuery;
+
+  const staff = useQuery<any[]>({
+    queryKey: ['admin-users', 'dealer', selectedDealer?.id],
+    queryFn: async () =>
+      (await api.get('/admin/users', { params: { dealerId: selectedDealer.id, limit: 1000 } })).data?.data || [],
+    enabled: !!selectedDealer,
   });
 
   const createDealerMutation = useMutation({
@@ -68,8 +79,8 @@ const DealerManagement: React.FC = () => {
   );
 
   const handleCreateDealer = async () => {
-    const values = await form.validateFields();
-    createDealerMutation.mutate(values);
+    const values = await form.validateFields().catch(() => null);
+    if (values) createDealerMutation.mutate(values);
   };
 
   const totalRevenue = dealers.reduce((s, d) => s + Number(d.revenue || 0), 0);
@@ -102,14 +113,16 @@ const DealerManagement: React.FC = () => {
         />
       )}
 
+      <LoadError queries={[dealersQuery]} message="The dealers could not be loaded" />
+
       <KpiStrip cols={4}>
-        <KpiCard label="Total Dealers" value={dealers.length} loading={isLoading} hint={`${activeCount} currently active`} icon={<Building2 size={16} strokeWidth={1.5} />} />
-        <KpiCard label="Active Branches" value={activeCount} loading={isLoading} trend="Operational" trendVariant="success" icon={<Store size={16} strokeWidth={1.5} />} />
-        <KpiCard label="Partner Customers" value={totalCustomers.toLocaleString('en-IN')} loading={isLoading} icon={<Users size={16} strokeWidth={1.5} />} />
-        <KpiCard label="Network Revenue" value={`₹${(totalRevenue / 100000).toFixed(1)}L`} loading={isLoading} trendVariant="info" trend="Realized" />
+        <KpiCard label="Total Dealers" value={dealers.length} loading={isLoading} failed={failed} hint={`${activeCount} currently active`} icon={<Building2 size={16} strokeWidth={1.5} />} />
+        <KpiCard label="Active Branches" value={activeCount} loading={isLoading} failed={failed} trend="Operational" trendVariant="success" icon={<Store size={16} strokeWidth={1.5} />} />
+        <KpiCard label="Partner Customers" value={totalCustomers.toLocaleString('en-IN')} loading={isLoading} failed={failed} icon={<Users size={16} strokeWidth={1.5} />} />
+        <KpiCard label="Network Revenue" value={`₹${(totalRevenue / 100000).toFixed(1)}L`} loading={isLoading} failed={failed} trendVariant="info" trend="Realized" />
       </KpiStrip>
 
-      {!isLoading && dealers.length === 0 ? (
+      {failed ? null : !isLoading && dealers.length === 0 ? (
         <Card>
           <EmptyState
             title="No dealers provisioned yet"
@@ -163,14 +176,24 @@ const DealerManagement: React.FC = () => {
                   <Button variant="secondary" size="compact" icon={<Users size={13} strokeWidth={1.5} />} onClick={() => setSelectedDealer(d)}>
                     Staff ({d.staff})
                   </Button>
-                  <Button
-                    variant={d.status === 'ACTIVE' ? 'destructive' : 'secondary'}
-                    size="compact"
-                    loading={toggleMutation.isPending}
-                    onClick={() => toggleMutation.mutate({ id: d.id, isActive: d.status !== 'ACTIVE' })}
+                  <Popconfirm
+                    title={d.status === 'ACTIVE' ? `Deactivate ${d.name}?` : `Reactivate ${d.name}?`}
+                    description={
+                      d.status === 'ACTIVE'
+                        ? 'Everyone at this dealer is signed out at once and cannot sign in.'
+                        : 'Everyone at this dealer can sign in again.'
+                    }
+                    okText={d.status === 'ACTIVE' ? 'Deactivate' : 'Reactivate'}
+                    onConfirm={() => toggleMutation.mutate({ id: d.id, isActive: d.status !== 'ACTIVE' })}
                   >
-                    {d.status === 'ACTIVE' ? 'Deactivate' : 'Reactivate'}
-                  </Button>
+                    <Button
+                      variant={d.status === 'ACTIVE' ? 'destructive' : 'secondary'}
+                      size="compact"
+                      loading={toggleMutation.isPending && toggleMutation.variables?.id === d.id}
+                    >
+                      {d.status === 'ACTIVE' ? 'Deactivate' : 'Reactivate'}
+                    </Button>
+                  </Popconfirm>
                 </div>
               </div>
             </Card>
@@ -208,6 +231,28 @@ const DealerManagement: React.FC = () => {
               <div className="flex justify-between"><span className="text-[#6E6E73]">Admin Email</span><span className="font-medium">{selectedDealer.adminEmail}</span></div>
               <div className="flex justify-between"><span className="text-[#6E6E73]">Address / Territory</span><span className="font-medium">{selectedDealer.zone}</span></div>
               <div className="flex justify-between"><span className="text-[#6E6E73]">Revenue</span><span className="font-semibold tabular-nums">₹{Number(selectedDealer.revenue || 0).toLocaleString('en-IN')}</span></div>
+            </div>
+            <div>
+              <div className="text-[11.5px] font-semibold uppercase tracking-[0.04em] text-[#6E6E73] mb-2">Staff</div>
+              {staff.isLoading ? (
+                <Skeleton active paragraph={{ rows: 3 }} title={false} />
+              ) : staff.isError ? (
+                <Alert type="error" showIcon message={errorText(staff.error, 'The staff list could not be loaded')} />
+              ) : !staff.data?.length ? (
+                <p className="text-[13px] text-[#6E6E73] m-0">Nobody works here yet.</p>
+              ) : (
+                <ul className="list-none m-0 p-0 divide-y divide-[rgba(0,0,0,0.07)] dark:divide-white/10">
+                  {staff.data.map((person) => (
+                    <li key={person.id} className="flex items-center justify-between gap-3 py-2.5">
+                      <div className="min-w-0">
+                        <div className="text-[13.5px] font-medium truncate">{person.name}</div>
+                        <div className="text-[12px] text-[#6E6E73] truncate">{roleLabel(person.role)} · {person.email}</div>
+                      </div>
+                      <StatusBadge status={person.isActive ? 'ACTIVE' : 'INACTIVE'} />
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           </div>
         )}

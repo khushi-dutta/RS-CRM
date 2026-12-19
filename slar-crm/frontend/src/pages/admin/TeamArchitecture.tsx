@@ -1,12 +1,14 @@
 import React, { useState, useMemo } from 'react';
-import { Tree, Row, Col, Avatar, Divider, message, Spin, Alert, Empty } from 'antd';
+import { Tree, Row, Col, Avatar, Divider, message, Select, Spin, Alert, Empty } from 'antd';
 import { Network, User, AlertCircle, Clock, CheckCircle2 } from 'lucide-react';
 import type { DataNode, TreeProps } from 'antd/es/tree';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
+import { errorText } from '../../lib/documents';
+import { roleLabel } from '../../lib/roles';
 import { Card } from '../../components/ui/Card';
-import { Button } from '../../components/ui/Button';
 import { StatusBadge } from '../../components/ui/Badge';
+import { LoadError } from '../../components/ui/LoadError';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
 interface TeamNode {
@@ -26,6 +28,8 @@ interface UserModel {
   name: string;
   email: string;
   role: string;
+  dealerId?: string | null;
+  isActive?: boolean;
 }
 
 const UNASSIGNED_ROOT_KEY = 'UNASSIGNED_MEMBERS_POOL';
@@ -39,7 +43,7 @@ const TeamArchitecture: React.FC = () => {
     title: 'Team Architecture',
   });
 
-  const { data: usersResponse, isLoading: isLoadingUsers } = useQuery({
+  const usersQuery = useQuery({
     queryKey: ['users'],
     queryFn: async () => {
       const res = await api.get('/users?isActive=true');
@@ -47,13 +51,16 @@ const TeamArchitecture: React.FC = () => {
     },
   });
 
-  const { data: hierarchyResponse, isLoading: isLoadingHierarchy } = useQuery({
+  const hierarchyQuery = useQuery({
     queryKey: ['team-hierarchy'],
     queryFn: async () => {
       const res = await api.get('/team/hierarchy/tree');
       return res.data.data as TeamNode[];
     },
   });
+
+  const { data: usersResponse, isLoading: isLoadingUsers } = usersQuery;
+  const { data: hierarchyResponse, isLoading: isLoadingHierarchy } = hierarchyQuery;
 
   const updateHierarchyMutation = useMutation({
     mutationFn: async (payload: { userId: string; newSupervisorId: string | null; action: 'MOVE' | 'ASSIGN' | 'REMOVE' }) => {
@@ -65,7 +72,7 @@ const TeamArchitecture: React.FC = () => {
       queryClient.invalidateQueries({ queryKey: ['team-hierarchy'] });
     },
     onError: (err: any) => {
-      message.error(err.response?.data?.error || 'Failed to update hierarchy');
+      message.error(errorText(err, 'Failed to update hierarchy'));
     },
   });
 
@@ -94,10 +101,10 @@ const TeamArchitecture: React.FC = () => {
       assignedUserIds.add(node.userId);
       nodes[node.userId] = {
         title: (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">{node.name}</span>
             <span className="text-[11px] font-medium text-[#0062C4] bg-[#EAF3FF] px-2 py-0.5 rounded-full">
-              {node.role.replace(/_/g, ' ')}
+              {roleLabel(node.role)}
             </span>
           </div>
         ),
@@ -128,10 +135,10 @@ const TeamArchitecture: React.FC = () => {
       icon: <Network size={15} strokeWidth={1.5} className="text-[#6E6E73]" />,
       children: unassignedUsers.map((u) => ({
         title: (
-          <div className="flex items-center gap-2 opacity-85">
-            <span>{u.name}</span>
-            <span className="text-[11px] text-[#6E6E73] bg-[#F2F2F7] dark:bg-white/10 px-1.5 py-0.5 rounded">
-              {u.role.replace(/_/g, ' ')}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[#1D1D1F]">{u.name}</span>
+            <span className="text-[11px] text-[#6E6E73] dark:text-[#D1D1D6] bg-[#F2F2F7] dark:bg-white/10 px-1.5 py-0.5 rounded">
+              {roleLabel(u.role)}
             </span>
           </div>
         ),
@@ -204,6 +211,18 @@ const TeamArchitecture: React.FC = () => {
   const selectedUserDetails = usersResponse?.find((u) => u.id === selectedUserId);
   const selectedHierarchyNode = hierarchyResponse?.find((h) => h.userId === selectedUserId);
 
+  // Nobody can report to themselves or to a person below them
+  const managerOptions = (usersResponse || [])
+    .filter((u) => u.id !== selectedUserId)
+    .filter((u) => !hierarchyResponse?.some((h) => h.userId === u.id && h.path.includes(`/${selectedUserId}/`)))
+    .map((u) => ({ value: u.id, label: `${u.name} (${roleLabel(u.role)})` }));
+
+  const setManager = (value: string) => {
+    if (!selectedUserId) return;
+    if (value === 'NONE') updateHierarchyMutation.mutate({ userId: selectedUserId, newSupervisorId: null, action: 'REMOVE' });
+    else updateHierarchyMutation.mutate({ userId: selectedUserId, newSupervisorId: value === 'TOP' ? null : value, action: 'ASSIGN' });
+  };
+
   return (
     <div className="space-y-5">
       <div>
@@ -221,10 +240,11 @@ const TeamArchitecture: React.FC = () => {
             <div className="bg-[#EAF3FF] text-[#0062C4] px-3.5 py-2.5 rounded-[8px] mb-4 text-[12.5px] flex items-start gap-2">
               <AlertCircle size={15} strokeWidth={1.75} className="mt-0.5 shrink-0" />
               <span>
-                Drag members from Unassigned Pool onto supervisors to map reporting paths, or drop nodes back into Unassigned Pool to detach them.
+                Drag a person onto their manager, or select them and choose the manager on the right. Drop them back into the Unassigned Pool to detach them.
               </span>
             </div>
 
+            <LoadError queries={[usersQuery, hierarchyQuery]} message="The team could not be loaded" />
             {isLoadingUsers || isLoadingHierarchy ? (
               <div className="flex justify-center p-12"><Spin size="large" /></div>
             ) : (
@@ -248,8 +268,8 @@ const TeamArchitecture: React.FC = () => {
               <div className="text-center mb-5 relative">
                 <div className="absolute top-0 right-0">
                   <StatusBadge
-                    status={selectedHierarchyNode?.isActive ? 'ACTIVE' : 'INACTIVE'}
-                    label={selectedHierarchyNode?.isActive ? 'Active' : 'Inactive'}
+                    status={selectedUserDetails.isActive === false ? 'INACTIVE' : 'ACTIVE'}
+                    label={selectedUserDetails.isActive === false ? 'Inactive' : 'Active'}
                   />
                 </div>
                 <Avatar size={56} className="bg-[#EAF3FF] text-[#0071E3] font-semibold mb-2.5" icon={<User size={26} />} />
@@ -257,11 +277,30 @@ const TeamArchitecture: React.FC = () => {
                   {selectedUserDetails.name}
                 </h2>
                 <div className="mt-1.5">
-                  <StatusBadge status={selectedUserDetails.role} dot={false} />
+                  <StatusBadge status={selectedUserDetails.role} label={roleLabel(selectedUserDetails.role)} dot={false} />
                 </div>
               </div>
 
               <Divider className="my-4" />
+
+              <div className="mb-4">
+                <div className="text-[12px] font-medium text-[#6E6E73] mb-1.5">Reports to</div>
+                <Select
+                  className="w-full"
+                  aria-label="Reports to"
+                  showSearch
+                  optionFilterProp="label"
+                  loading={updateHierarchyMutation.isPending}
+                  disabled={updateHierarchyMutation.isPending}
+                  value={selectedHierarchyNode ? selectedHierarchyNode.supervisorId || 'TOP' : 'NONE'}
+                  onChange={setManager}
+                  options={[
+                    { value: 'NONE', label: 'Nobody (unassigned)' },
+                    { value: 'TOP', label: 'Top of the organization' },
+                    ...managerOptions,
+                  ]}
+                />
+              </div>
 
               {isLoadingPerformance ? (
                 <div className="flex justify-center py-6"><Spin /></div>
@@ -305,11 +344,6 @@ const TeamArchitecture: React.FC = () => {
                 <Empty description="No performance history snapshot found." image={Empty.PRESENTED_IMAGE_SIMPLE} />
               )}
 
-              <div className="mt-5 pt-4 border-t border-[rgba(0,0,0,0.07)]">
-                <Button variant="primary" fullWidth>
-                  Request Formal Audit
-                </Button>
-              </div>
             </Card>
           ) : (
             <Card className="h-full flex items-center justify-center min-h-[300px]">
@@ -328,6 +362,9 @@ const TeamArchitecture: React.FC = () => {
         .org-tree .ant-tree-node-content-wrapper {
           border-radius: 8px !important;
           padding: 3px 8px !important;
+          display: flex !important;
+          align-items: center;
+          gap: 6px;
         }
         .org-tree .ant-tree-treenode-selected .ant-tree-node-content-wrapper {
           background-color: rgba(0, 113, 227, 0.08) !important;

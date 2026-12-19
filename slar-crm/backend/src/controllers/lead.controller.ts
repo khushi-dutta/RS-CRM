@@ -2,8 +2,10 @@ import { Parser } from "json2csv";
 import { parseSpreadsheetBuffer } from "../utils/spreadsheet";
 
 import { Request, Response, NextFunction } from 'express';
+import { NotificationType } from '@slar-crm/shared';
 import { prisma } from '../lib/clients';
-import { HttpError, assertNotCustomer, findLeadForUser, findSalesperson, leadScope, parsePageParams } from '../utils/access';
+import { sendNotification } from '../services/notification.service';
+import { HttpError, assertNotCustomer, findLeadForUser, findSalesperson, leadScope, parseBookingDay, parsePageParams } from '../utils/access';
 import { followUpEvent, joinAddress, splitAddress } from '../utils/lead';
 
 const toCoordinate = (value: any, label: string) => {
@@ -16,6 +18,8 @@ const toCoordinate = (value: any, label: string) => {
 // WON is missing on purpose: a lead is won only by closing the deal, which creates the customer.
 const MANUAL_STATUSES = ['NEW', 'FOLLOW_UP', 'VISIT_SCHEDULED', 'PROPOSAL_SENT', 'NEGOTIATION', 'LOST'];
 
+const canReassign = (user: any) => ['ADMIN', 'PROJECT_HEAD', 'CALLING_STAFF', 'DEALER_ADMIN'].includes(user.role);
+
 const ALLOWED_LEAD_TRANSITIONS: Record<string, string[]> = {
   NEW: ['FOLLOW_UP', 'VISIT_SCHEDULED', 'LOST'],
   FOLLOW_UP: ['VISIT_SCHEDULED', 'PROPOSAL_SENT', 'LOST'],
@@ -25,6 +29,19 @@ const ALLOWED_LEAD_TRANSITIONS: Record<string, string[]> = {
   LOST: ['NEW', 'FOLLOW_UP'],
   WON: [],
 };
+
+/**
+ * The stages a lead may be moved to by hand. "Visit scheduled" needs a visit that is still to come and
+ * "Proposal sent" a proposal the customer has, so that neither can be claimed when it did not happen.
+ */
+async function nextStatuses(lead: { id: string; status: string }): Promise<string[]> {
+  const allowed = ALLOWED_LEAD_TRANSITIONS[lead.status] ?? [];
+  const [openVisits, sentProposals] = await Promise.all([
+    prisma.visit.count({ where: { leadId: lead.id, status: { in: ['SCHEDULED', 'CHECKED_IN'] } } }),
+    prisma.solarProposal.count({ where: { leadId: lead.id, status: { in: ['SENT', 'ACCEPTED'] } } }),
+  ]);
+  return allowed.filter((s) => (s !== 'VISIT_SCHEDULED' || openVisits > 0) && (s !== 'PROPOSAL_SENT' || sentProposals > 0));
+}
 
 const normalizePhone = (raw: any): string => String(raw ?? '').replace(/[\s\-()]/g, '').trim();
 const phoneVariantsFor = (raw: any): string[] => {
@@ -117,6 +134,8 @@ export const getLead = async (req: Request, res: Response, next: NextFunction) =
         notes: latest('NOTE_ADDED')?.description ?? null,
         followUpDate: isOpen ? (latest('FOLLOW_UP_SCHEDULED')?.metadata as any)?.followUpAt ?? null : null,
         visitDate: nextVisit?.scheduledAt ?? null,
+        nextStatuses: lead.customer ? [] : await nextStatuses(lead),
+        canReassign: canReassign((req as any).user) && !lead.customer,
         callLogs,
       },
     });
@@ -126,7 +145,7 @@ export const getLead = async (req: Request, res: Response, next: NextFunction) =
 export const updateLead = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const user = (req as any).user;
-    const { name, phone, email, address, city, pincode, lat, lng, mapLink, notes, followUpDate, lostReason } = req.body;
+    const { name, phone, email, address, city, pincode, lat, lng, mapLink, notes, followUpDate, lostReason, assignedSalesperson } = req.body;
     let { status } = req.body;
     const existing = await findLeadForUser(user, req.params.id);
 
@@ -135,8 +154,7 @@ export const updateLead = async (req: Request, res: Response, next: NextFunction
 
     let followUpAt: Date | null = null;
     if (followUpDate) {
-      followUpAt = new Date(followUpDate);
-      if (isNaN(followUpAt.getTime())) throw new HttpError(400, 'VALIDATION_ERROR', 'Follow-up date is not valid');
+      followUpAt = parseBookingDay(followUpDate, 'Follow-up date');
       // A follow-up must not pull a lead back from a later stage such as NEGOTIATION.
       if (!status && ['NEW', 'LOST'].includes(existing.status)) status = 'FOLLOW_UP';
     }
@@ -151,13 +169,25 @@ export const updateLead = async (req: Request, res: Response, next: NextFunction
       if (!allowedNext.includes(status)) {
         throw new HttpError(400, 'INVALID_STATUS_TRANSITION', `Cannot change status directly from ${existing.status} to ${status}`);
       }
+      // A new follow-up date moves a new or lost lead along by itself, which nextStatuses always allows
+      if (!(await nextStatuses(existing)).includes(status)) {
+        throw new HttpError(409, 'NOT_YET', status === 'PROPOSAL_SENT'
+          ? 'Send a proposal from this lead first. The stage then changes by itself.'
+          : 'Schedule a visit for this lead first. The stage then changes by itself.');
+      }
       if (status === 'LOST' && !lostReason?.trim()) {
         throw new HttpError(400, 'LOST_REASON_REQUIRED', 'Please give the reason this lead was lost');
       }
     }
     if (statusChanged || followUpAt) await assertNotCustomer(existing.id);
 
+    const newOwner = assignedSalesperson && assignedSalesperson !== existing.assignedSalesperson ? String(assignedSalesperson) : null;
+    if (newOwner && !canReassign(user)) throw new HttpError(403, 'FORBIDDEN', 'Your role cannot give this lead to another salesperson');
+    if (newOwner) await assertNotCustomer(existing.id);
+    const owner = newOwner ? await findSalesperson(newOwner, existing.dealerId) : null;
+
     const data: any = {};
+    if (owner) data.assignedSalesperson = owner.id;
     if (name !== undefined) data.name = String(name).trim();
     if (phone !== undefined) data.phone = String(phone).trim();
     if (email !== undefined) data.email = email || null;
@@ -184,6 +214,7 @@ export const updateLead = async (req: Request, res: Response, next: NextFunction
         description: `Status changed from ${existing.status} to ${status}${data.lostReason ? `: ${data.lostReason}` : ''}`,
       });
     }
+    if (owner) events.push({ eventType: 'ASSIGNMENT_CHANGED', description: `Lead given to ${owner.name}` });
     if (followUpAt) events.push(followUpEvent(followUpAt));
     if (notes?.trim()) events.push({ eventType: 'NOTE_ADDED', description: notes.trim() });
 
@@ -191,8 +222,27 @@ export const updateLead = async (req: Request, res: Response, next: NextFunction
       for (const event of events) {
         await tx.timelineEvent.create({ data: { ...event, leadId: existing.id, performedBy: user.id } });
       }
+      // The visits still to come go to the new salesperson too
+      if (owner) {
+        await tx.visit.updateMany({
+          where: { leadId: existing.id, status: 'SCHEDULED', assignedTo: existing.assignedSalesperson },
+          data: { assignedTo: owner.id },
+        });
+      }
       return tx.lead.update({ where: { id: existing.id }, data });
     });
+
+    if (owner && owner.id !== user.id) {
+      await sendNotification({
+        userId: owner.id,
+        type: NotificationType.NEW_LEAD_ASSIGNED,
+        title: 'Lead given to you',
+        message: `${updated.name} (${updated.leadCode}) is now yours`,
+        entityType: 'LEAD',
+        entityId: updated.id,
+        channels: ['IN_APP'],
+      });
+    }
 
     res.json({ success: true, data: { ...updated, ...splitAddress(updated.address) } });
   } catch (err) { next(err); }

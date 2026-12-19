@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Alert, Form, Input, Select, DatePicker, Table, message } from 'antd';
+import { Alert, Form, Input, Select, Table, message } from 'antd';
 import { Plus, Upload, Eye } from 'lucide-react';
 import { useDropzone } from 'react-dropzone';
 import { useNavigate } from 'react-router-dom';
@@ -7,7 +7,6 @@ import dayjs from 'dayjs';
 import {
   useCampaigns,
   useCreateCampaign,
-  useUpdateCampaignStatus,
   useTemplates,
   useParseExcel,
   useBulkUploadLeads,
@@ -17,13 +16,15 @@ import { Button } from '../../components/ui/Button';
 import { StatusBadge } from '../../components/ui/Badge';
 import { SlideOverDrawer } from '../../components/ui/SlideOverDrawer';
 import { Stepper, StickyStepFooter } from '../../components/ui/Stepper';
+import { LoadError } from '../../components/ui/LoadError';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
+import { errorText } from '../../lib/documents';
 
 const Campaigns: React.FC = () => {
   const navigate = useNavigate();
-  const { data: campaignData, isLoading } = useCampaigns({ limit: 100 });
+  const campaignsQuery = useCampaigns({ limit: 100 });
+  const { data: campaignData, isLoading } = campaignsQuery;
   const createCampaign = useCreateCampaign();
-  const updateStatus = useUpdateCampaignStatus();
   const parseExcel = useParseExcel();
   const bulkUpload = useBulkUploadLeads();
   const { data: templatesData } = useTemplates();
@@ -33,6 +34,9 @@ const Campaigns: React.FC = () => {
   const [searchText, setSearchText] = useState('');
   const [statusTab, setStatusTab] = useState('ALL');
   const [form] = Form.useForm();
+  const channel = Form.useWatch('type', form);
+  // A template made for both channels fits either one
+  const fitsChannel = (template: any, type?: string) => !type || template.type === type || template.type === 'BOTH';
 
   const [parsedData, setParsedData] = useState<any>(null);
   const [mappedContacts, setMappedContacts] = useState<any[]>([]);
@@ -74,7 +78,7 @@ const Campaigns: React.FC = () => {
       setMappedContacts(valid);
       message.success(`Parsed ${res.totalRows} rows, mapped ${valid.length} valid contacts.`);
     } catch (err: any) {
-      message.error(err.response?.data?.error?.message || 'Error parsing file');
+      message.error(errorText(err, 'The file could not be read'));
     }
   };
 
@@ -85,7 +89,7 @@ const Campaigns: React.FC = () => {
 
   const handleNext = () => {
     if (currentStep === 0) {
-      form.validateFields(['name', 'type', 'templateId']).then(() => setCurrentStep(1));
+      form.validateFields(['name', 'type', 'templateId']).then(() => setCurrentStep(1), () => undefined);
     } else {
       setCurrentStep((c) => c + 1);
     }
@@ -119,11 +123,11 @@ const Campaigns: React.FC = () => {
       setParsedData(null);
       setMappedContacts([]);
     } catch (err: any) {
-      message.error(err.response?.data?.error?.message || 'Failed to create campaign');
+      message.error(errorText(err, 'Failed to create campaign'));
     }
   };
 
-  const campaigns = campaignData?.campaigns || [];
+  const campaigns = useMemo(() => campaignData?.campaigns || [], [campaignData]);
   const filteredCampaigns = useMemo(() => {
     const q = searchText.trim().toLowerCase();
     return campaigns.filter((c: any) => {
@@ -152,11 +156,11 @@ const Campaigns: React.FC = () => {
       render: (_: any, r: any) => <StatusBadge status={r.status} />,
     },
     {
-      title: 'Scheduled',
+      title: 'Started',
       key: 'startedAt',
       render: (_: any, r: any) => (
         <span className="text-[#6E6E73] tabular-nums">
-          {r.startedAt ? dayjs(r.startedAt).format('MMM D, HH:mm') : '—'}
+          {r.startedAt && dayjs(r.startedAt).isBefore(dayjs()) ? dayjs(r.startedAt).format('D MMM YYYY, h:mm A') : 'Not started'}
         </span>
       ),
     },
@@ -205,11 +209,14 @@ const Campaigns: React.FC = () => {
         </p>
       </div>
 
+      <LoadError queries={[campaignsQuery]} message="The campaigns could not be loaded" />
+
       <DataTable
         columns={columns}
         dataSource={filteredCampaigns}
         rowKey="id"
         loading={isLoading}
+        failed={campaignsQuery.isLoadingError}
         onRowClick={(r) => navigate(`/calling-staff/campaigns/${r.id}`)}
         emptyTitle="No campaigns found"
         emptyDescription="Create an outreach campaign to engage uploaded lead lists."
@@ -268,15 +275,25 @@ const Campaigns: React.FC = () => {
                 <Input placeholder="e.g. Summer Solar Offer" />
               </Form.Item>
               <Form.Item name="type" label="Channel" rules={[{ required: true, message: 'Select a channel' }]}>
-                <Select placeholder="Select channel">
+                <Select
+                  placeholder="Select channel"
+                  onChange={(type) => {
+                    const chosen = templatesData?.find((t: any) => t.id === form.getFieldValue('templateId'));
+                    if (chosen && !fitsChannel(chosen, type)) form.setFieldsValue({ templateId: undefined });
+                  }}
+                >
                   <Select.Option value="WHATSAPP">WhatsApp</Select.Option>
                   <Select.Option value="EMAIL">Email</Select.Option>
                   <Select.Option value="BOTH">Both</Select.Option>
                 </Select>
               </Form.Item>
               <Form.Item name="templateId" label="Message Template" rules={[{ required: true, message: 'Select a template' }]}>
-                <Select placeholder="Choose template">
-                  {templatesData?.map((t: any) => (
+                <Select
+                  placeholder={channel ? 'Choose template' : 'Choose the channel first'}
+                  disabled={!channel}
+                  notFoundContent="No template for this channel yet. Create one under Templates."
+                >
+                  {templatesData?.filter((t: any) => fitsChannel(t, channel)).map((t: any) => (
                     <Select.Option key={t.id} value={t.id}>
                       {t.name} ({t.type})
                     </Select.Option>

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Modal, Form, Select, Input, DatePicker, message } from "antd";
 import dayjs from "dayjs";
 import { api } from "../lib/api";
+import { errorText } from "../lib/documents";
 import { Button } from "./ui/Button";
 
 export type InteractionOutcome = "FOLLOW_UP" | "NEGOTIATION" | "LOST" | "NOTE";
@@ -44,7 +45,7 @@ export const LogInteractionModal: React.FC<LogInteractionModalProps> = ({
       onSuccess?.();
       onClose();
     } catch (err: any) {
-      message.error(err.response?.data?.error?.message || "Failed to save the interaction");
+      message.error(errorText(err, "Failed to save the interaction"));
     } finally {
       setLoading(false);
     }
@@ -71,7 +72,8 @@ export const LogInteractionModal: React.FC<LogInteractionModalProps> = ({
             placeholder="Select outcome"
             options={[
               { value: "FOLLOW_UP", label: "Follow up later" },
-              { value: "NEGOTIATION", label: "Move to negotiation" },
+              // Negotiation starts once the customer has a proposal
+              ...(lead?.status === "PROPOSAL_SENT" ? [{ value: "NEGOTIATION", label: "Move to negotiation" }] : []),
               { value: "LOST", label: "Not interested / Lost" },
               { value: "NOTE", label: "Save a note only" },
             ]}

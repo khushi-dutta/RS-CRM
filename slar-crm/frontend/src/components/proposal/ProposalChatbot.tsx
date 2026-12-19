@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { 
-  Button, Input, Select, Avatar, Spin, message, Tooltip, Badge 
+  Button, Input, Select, Avatar, message, Tooltip, Badge 
 } from 'antd';
 import { 
   MessageCircleIcon, X, Mic, MicOff, Volume2, VolumeX,
@@ -256,7 +256,7 @@ export default function ProposalChatbot({
 
       {/* Chat window */}
       {isOpen && (
-        <div className="fixed bottom-24 right-6 w-[400px] h-[600px] bg-apple-cardLight dark:bg-apple-cardDark rounded-2xl shadow-2xl flex flex-col z-50 border border-gray-200">
+        <div className="fixed bottom-20 sm:bottom-24 right-3 sm:right-6 w-[calc(100vw-24px)] sm:w-[400px] h-[min(600px,calc(100vh-110px))] bg-apple-cardLight dark:bg-apple-cardDark rounded-2xl shadow-2xl flex flex-col z-50 border border-gray-200">
           {/* Header */}
           <div className="p-4 bg-[#0071E3] text-white rounded-t-[12px]">
             <div className="flex justify-between items-start mb-2">
@@ -267,7 +267,7 @@ export default function ProposalChatbot({
                   <p className="text-xs text-blue-100">Always here to help</p>
                 </div>
               </div>
-              <button 
+              <button aria-label="Close chat" 
                 onClick={() => setIsOpen(false)}
                 className="text-white hover:bg-apple-cardLight dark:bg-apple-cardDark/20 rounded-full p-1 transition"
               >
@@ -281,7 +281,7 @@ export default function ProposalChatbot({
               onChange={setLanguage} 
               size="small"
               className="w-full"
-              dropdownStyle={{ zIndex: 9999 }}
+              styles={{ popup: { root: { zIndex: 9999 } } }}
             >
               <Option value="en">🇬🇧 English</Option>
               <Option value="hi">🇮🇳 हिंदी</Option>
@@ -369,7 +369,7 @@ export default function ProposalChatbot({
               
               <div className="flex flex-col gap-2">
                 <Tooltip title={isRecording ? "Stop recording" : "Voice input"}>
-                  <Button
+                  <Button aria-label={isRecording ? "Stop recording" : "Speak"}
                     icon={isRecording ? <MicOff size={18} /> : <Mic size={18} />}
                     onClick={toggleVoiceInput}
                     type={isRecording ? 'primary' : 'default'}
@@ -380,7 +380,7 @@ export default function ProposalChatbot({
                 </Tooltip>
                 
                 <Tooltip title="Send message">
-                  <Button
+                  <Button aria-label="Send"
                     icon={<Send size={18} />}
                     onClick={() => sendMessage(inputText)}
                     type="primary"

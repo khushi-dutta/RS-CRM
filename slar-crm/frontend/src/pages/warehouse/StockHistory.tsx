@@ -27,7 +27,7 @@ const StockHistory: React.FC = () => {
     title: 'Stock History',
   });
 
-  const { data: transactions = [], isLoading, isError } = useQuery<any[]>({
+  const { data: transactions = [], isLoading, isError, isLoadingError } = useQuery<any[]>({
     queryKey: ['warehouse-transactions'],
     queryFn: async () => (await api.get('/warehouse/transactions')).data.data,
   });
@@ -120,6 +120,7 @@ const StockHistory: React.FC = () => {
         columns={columns}
         dataSource={rows}
         rowKey="id"
+        failed={isLoadingError}
         loading={isLoading}
         pagination={{ pageSize: 15 }}
         emptyTitle={isError ? 'History unavailable' : 'No transactions found'}

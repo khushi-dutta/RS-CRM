@@ -1,7 +1,9 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Modal, Form, Input, Select, DatePicker, message, Row, Col, Checkbox } from 'antd';
 import { Plus, CheckCircle2, Clock, AlertCircle, ListTodo, Trash2, Edit2 } from 'lucide-react';
 import { api } from '../../lib/api';
+import { errorText } from '../../lib/documents';
 import { useAuthStore } from '../../store/authStore';
 import dayjs from 'dayjs';
 import { KpiCard, KpiStrip } from '../../components/ui/Card';
@@ -9,6 +11,7 @@ import { DataTable } from '../../components/ui/DataTable';
 import { Button } from '../../components/ui/Button';
 import { StatusBadge } from '../../components/ui/Badge';
 import { SlideOverDrawer } from '../../components/ui/SlideOverDrawer';
+import { LoadError } from '../../components/ui/LoadError';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
 const { TextArea } = Input;
@@ -46,10 +49,7 @@ interface User {
 }
 
 export default function TasksPage() {
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [stats, setStats] = useState<TaskStats | null>(null);
-  const [users, setUsers] = useState<User[]>([]);
-  const [loading, setLoading] = useState(false);
+  const queryClient = useQueryClient();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [drawerTask, setDrawerTask] = useState<Task | null>(null);
@@ -83,52 +83,56 @@ export default function TasksPage() {
     []
   );
 
+  // Searches once typing stops
+  const [searchText, setSearchText] = useState('');
   useEffect(() => {
-    fetchTasks();
-    fetchStats();
-    fetchUsers();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters.status, filters.priority, filters.search, filters.dateRange]);
+    const timer = setTimeout(() => setFilters((f) => (f.search === searchText.trim() ? f : { ...f, search: searchText.trim() })), 300);
+    return () => clearTimeout(timer);
+  }, [searchText]);
 
-  const fetchTasks = async () => {
-    setLoading(true);
-    try {
-      const params = new URLSearchParams();
-      if (filters.status && filters.status !== 'ALL') params.append('status', filters.status);
-      if (filters.priority) params.append('priority', filters.priority);
-      if (filters.search) params.append('search', filters.search);
-      if (filters.dateRange && filters.dateRange[0] && filters.dateRange[1]) {
-        params.append('startDate', filters.dateRange[0].startOf('day').toISOString());
-        params.append('endDate', filters.dateRange[1].endOf('day').toISOString());
+  const params = {
+    ...(filters.status !== 'ALL' && { status: filters.status }),
+    ...(filters.priority && { priority: filters.priority }),
+    ...(filters.search && { search: filters.search }),
+    ...(filters.dateRange?.[0] && filters.dateRange[1] && {
+      startDate: filters.dateRange[0].startOf('day').toISOString(),
+      endDate: filters.dateRange[1].endOf('day').toISOString(),
+    }),
+  };
+  const tasksQuery = useQuery<Task[]>({
+    queryKey: ['tasks', params],
+    queryFn: async () => {
+      const all: Task[] = [];
+      for (let page = 1, pages = 1; page <= pages; page++) {
+        const { data } = await api.get('/tasks', { params: { ...params, page, pageSize: 100 } });
+        all.push(...data.tasks);
+        pages = data.pagination.totalPages;
       }
+      return all;
+    },
+    placeholderData: (previous) => previous,
+  });
+  const { data: tasks = [], isLoading } = tasksQuery;
+  const statsQuery = useQuery<TaskStats>({
+    queryKey: ['tasks', 'stats'],
+    queryFn: async () => (await api.get('/tasks/stats')).data,
+  });
+  const stats = statsQuery.data;
+  const { data: users = [] } = useQuery<User[]>({
+    queryKey: ['users', 'colleagues'],
+    queryFn: async () => (await api.get('/users')).data.data,
+  });
 
-      const response = await api.get(`/tasks?${params.toString()}`);
-      setTasks(response.data.tasks);
-    } catch {
-      message.error('Failed to fetch tasks');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fetchStats = async () => {
-    try {
-      const response = await api.get('/tasks/stats');
-      setStats(response.data);
-    } catch {
-      console.error('Failed to fetch stats');
-    }
-  };
-
-  const fetchUsers = async () => {
-    try {
-      const response = await api.get('/users');
-      const userData = response.data.success ? response.data.data : response.data;
-      setUsers(Array.isArray(userData) ? userData : []);
-    } catch {
-      setUsers([]);
-    }
-  };
+  const saveMutation = useMutation({
+    mutationFn: ({ id, ...values }: { id?: string; [field: string]: any }) =>
+      id ? api.put(`/tasks/${id}`, values) : api.post('/tasks', values),
+    onSuccess: () => {
+      message.success('Task saved');
+      setIsModalOpen(false);
+      queryClient.invalidateQueries({ queryKey: ['tasks'] });
+    },
+    onError: (err) => message.error(errorText(err, 'The task was not saved. Please try again.')),
+  });
 
   const handleEdit = (task: Task) => {
     setEditingTask(task);
@@ -139,31 +143,18 @@ export default function TasksPage() {
     setIsModalOpen(true);
   };
 
-  const handleSubmit = async (values: any) => {
-    try {
-      const payload = {
-        ...values,
-        dueDate: values.dueDate ? values.dueDate.toISOString() : null,
-      };
-
-      if (editingTask) {
-        await api.put(`/tasks/${editingTask.id}`, payload);
-        message.success('Task updated');
-      } else {
-        await api.post('/tasks', payload);
-        message.success('Task created');
-      }
-
-      setIsModalOpen(false);
-      form.resetFields();
-      fetchTasks();
-      fetchStats();
-    } catch {
-      message.error('Failed to save task');
-    }
+  const handleSubmit = (values: any) => {
+    // A due date lasts until the end of that day. An unchanged one is sent back exactly as it was.
+    const kept = editingTask?.dueDate && values.dueDate?.isSame(dayjs(editingTask.dueDate), 'day');
+    saveMutation.mutate({
+      ...values,
+      id: editingTask?.id,
+      assignedTo: values.assignedTo || null,
+      dueDate: kept ? editingTask!.dueDate : values.dueDate ? values.dueDate.endOf('day').toISOString() : null,
+    });
   };
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = (id: string) => {
     Modal.confirm({
       title: 'Delete Task',
       content: 'Are you sure you want to delete this task?',
@@ -173,35 +164,22 @@ export default function TasksPage() {
         try {
           await api.delete(`/tasks/${id}`);
           message.success('Task deleted');
-          fetchTasks();
-          fetchStats();
-        } catch {
-          message.error('Failed to delete task');
+          queryClient.invalidateQueries({ queryKey: ['tasks'] });
+        } catch (err) {
+          message.error(errorText(err, 'The task was not deleted. Please try again.'));
         }
       },
     });
   };
 
-  const handleStatusChange = async (taskId: string, newStatus: string) => {
-    try {
-      await api.put(`/tasks/${taskId}`, { status: newStatus });
-      message.success('Status updated');
-      fetchTasks();
-      fetchStats();
-    } catch {
-      message.error('Failed to update status');
-    }
-  };
-
-  const handleCheckboxToggle = async (taskId: string, currentStatus: string) => {
-    const newStatus = currentStatus === 'COMPLETED' ? 'TODO' : 'COMPLETED';
-    await handleStatusChange(taskId, newStatus);
-  };
+  const handleStatusChange = (id: string, status: string) => saveMutation.mutate({ id, status });
+  const handleCheckboxToggle = (id: string, status: string) =>
+    handleStatusChange(id, status === 'COMPLETED' ? 'TODO' : 'COMPLETED');
 
   const sortedTasks = useMemo(() => {
     return [...tasks].sort((a, b) => {
-      if (a.status === 'COMPLETED' && b.status !== 'COMPLETED') return 1;
-      if (a.status !== 'COMPLETED' && b.status === 'COMPLETED') return -1;
+      const closed = (t: Task) => Number(t.status === 'COMPLETED' || t.status === 'CANCELLED');
+      if (closed(a) !== closed(b)) return closed(a) - closed(b);
       return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     });
   }, [tasks]);
@@ -216,7 +194,8 @@ export default function TasksPage() {
           <Checkbox
             checked={record.status === 'COMPLETED'}
             onChange={() => handleCheckboxToggle(record.id, record.status)}
-            disabled={loading}
+            aria-label={`${record.title} is done`}
+            disabled={saveMutation.isPending}
           />
         </div>
       ),
@@ -291,10 +270,12 @@ export default function TasksPage() {
         const dueDate = dayjs(date);
         // A finished or cancelled task is never late
         const isOpen = task?.status !== 'COMPLETED' && task?.status !== 'CANCELLED';
-        const isOverdue = isOpen && dueDate.isBefore(dayjs()) && dueDate.isValid();
+        // and one that is due today is not late yet
+        const isOverdue = isOpen && dueDate.isBefore(dayjs(), 'day');
+        const isToday = isOpen && dueDate.isSame(dayjs(), 'day');
         return (
           <span className={`tabular-nums ${isOverdue ? 'text-[#B91C1C] font-semibold' : 'text-[#6E6E73]'}`}>
-            {dueDate.format('MMM DD, YYYY')}
+            {isToday ? 'Today' : dueDate.format('MMM DD, YYYY')}
           </span>
         );
       },
@@ -340,10 +321,13 @@ export default function TasksPage() {
         </KpiStrip>
       )}
 
+      <LoadError queries={[tasksQuery, statsQuery]} message="The tasks could not be loaded" />
+
       <DataTable
         columns={columns}
         dataSource={sortedTasks}
-        loading={loading}
+        loading={isLoading}
+        failed={tasksQuery.isLoadingError}
         rowKey="id"
         onRowClick={(record) => setDrawerTask(record)}
         emptyTitle="No tasks found"
@@ -351,8 +335,8 @@ export default function TasksPage() {
         emptyActionLabel="New Task"
         onEmptyAction={handleCreate}
         toolbar={{
-          searchValue: filters.search,
-          onSearchChange: (val) => setFilters({ ...filters, search: val }),
+          searchValue: searchText,
+          onSearchChange: setSearchText,
           searchPlaceholder: 'Search tasks...',
           activeTab: filters.status,
           onTabChange: (val) => setFilters({ ...filters, status: val }),
@@ -361,6 +345,7 @@ export default function TasksPage() {
             { key: 'TODO', label: 'To Do' },
             { key: 'IN_PROGRESS', label: 'In Progress' },
             { key: 'COMPLETED', label: 'Completed' },
+            { key: 'CANCELLED', label: 'Cancelled' },
           ],
           filters: (
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
@@ -377,7 +362,7 @@ export default function TasksPage() {
                 <Select.Option value="URGENT">Urgent</Select.Option>
               </Select>
               <RangePicker
-                placeholder={['Start', 'End']}
+                placeholder={['Created from', 'Created to']}
                 onChange={(dates) => setFilters({ ...filters, dateRange: dates as [dayjs.Dayjs, dayjs.Dayjs] | undefined })}
                 format="MMM DD, YYYY"
               />
@@ -465,7 +450,7 @@ export default function TasksPage() {
           <Row gutter={12}>
             <Col xs={24} sm={12}>
               <Form.Item name="dueDate" label="Due Date">
-                <DatePicker className="w-full" />
+                <DatePicker className="w-full" disabledDate={(d) => d.isBefore(dayjs(), 'day')} />
               </Form.Item>
             </Col>
             <Col xs={24} sm={12}>
@@ -475,22 +460,17 @@ export default function TasksPage() {
                   allowClear
                   showSearch
                   filterOption={(input, option) =>
-                    String(option?.children || '').toLowerCase().includes(input.toLowerCase())
+                    String(option?.label || '').toLowerCase().includes(input.toLowerCase())
                   }
-                >
-                  {users.map((u) => (
-                    <Select.Option key={u.id} value={u.id}>
-                      {u.name} ({u.role})
-                    </Select.Option>
-                  ))}
-                </Select>
+                  options={users.map((u) => ({ value: u.id, label: `${u.name} (${u.role.replace(/_/g, ' ').toLowerCase()})` }))}
+                />
               </Form.Item>
             </Col>
           </Row>
 
           <div className="flex justify-end gap-2 mt-4 pt-4 border-t border-[rgba(0,0,0,0.07)]">
             <Button variant="secondary" onClick={() => setIsModalOpen(false)}>Cancel</Button>
-            <Button variant="primary" type="submit">{editingTask ? 'Update Task' : 'Create Task'}</Button>
+            <Button variant="primary" type="submit" loading={saveMutation.isPending}>{editingTask ? 'Update Task' : 'Create Task'}</Button>
           </div>
         </Form>
       </Modal>

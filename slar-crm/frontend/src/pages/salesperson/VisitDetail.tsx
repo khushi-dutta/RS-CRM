@@ -2,12 +2,17 @@ import { useEffect, useState, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api as backendApi } from '../../lib/api';
-import { Card, Button, Form, Input, Select, InputNumber, Upload, message, Tabs, Typography, Spin, Popconfirm } from 'antd';
+import { Alert, Card, Button, DatePicker, Form, Input, Modal, Result, Select, InputNumber, Upload, message, Tabs, Typography, Spin, Popconfirm } from 'antd';
+import dayjs from 'dayjs';
 import type { UploadFile } from 'antd';
-import { EnvironmentOutlined, CheckCircleOutlined, UploadOutlined, ClearOutlined, SaveOutlined, CarOutlined } from '@ant-design/icons';
+import { CalendarOutlined, EnvironmentOutlined, CheckCircleOutlined, CloseCircleOutlined, UploadOutlined, ClearOutlined, SaveOutlined, CarOutlined } from '@ant-design/icons';
 import SignatureCanvas from 'react-signature-canvas';
 import VisitOutcomeModal from '../../components/VisitOutcomeModal';
-import { ACCEPTED_FILES, fileProblem } from '../../lib/documents';
+import { ACCEPTED_FILES, errorText, fileProblem } from '../../lib/documents';
+import { futureOnly, notInThePast } from '../../lib/schedule';
+import { LoadError } from '../../components/ui/LoadError';
+import { contactOf, fileTravelLogWhenDone } from '../../lib/travel';
+import { useAuthStore } from '../../store/authStore';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -15,7 +20,9 @@ const { TextArea } = Input;
 
 const VISIT_FILES = [
   { field: 'aadhaar_front', title: 'Aadhaar Front' },
+  { field: 'aadhaar_back', title: 'Aadhaar Back' },
   { field: 'electricity_bill', title: 'Electricity Bill' },
+  { field: 'site_photos', title: 'Site Photos (up to 10)', max: 10 },
 ];
 
 export default function VisitDetail() {
@@ -26,24 +33,30 @@ export default function VisitDetail() {
 
   const [currentLoc, setCurrentLoc] = useState<[number, number] | null>(null);
   const [distance, setDistance] = useState<number | null>(null);
+  const [locationProblem, setLocationProblem] = useState<string | null>(null);
+  const [rescheduleOpen, setRescheduleOpen] = useState(false);
+  const [rescheduleForm] = Form.useForm();
+  const user = useAuthStore((state) => state.user);
   const [checkInStatus, setCheckInStatus] = useState<any>(null);
   
   const [outcomeOpen, setOutcomeOpen] = useState(false);
   const [files, setFiles] = useState<Record<string, UploadFile[]>>({});
   const [form] = Form.useForm();
-  const showError = (fallback: string) => (err: any) => message.error(err.response?.data?.error?.message || fallback);
+  const showError = (fallback: string) => (err: any) => message.error(errorText(err, fallback));
   
   // Queries
-  const { data: visit, isLoading } = useQuery({
+  const { data: visit, isLoading, error, refetch } = useQuery({
     queryKey: ['visit', id],
-    queryFn: async () => (await backendApi.get(`/visits/${id}`)).data.data
+    queryFn: async () => (await backendApi.get(`/visits/${id}`)).data.data,
+    retry: false,
   });
 
-  const { data: surveyForm } = useQuery({
+  const surveyFormQuery = useQuery({
     queryKey: ['visit-form', id],
     queryFn: async () => (await backendApi.get(`/visits/${id}/form`)).data.data,
     enabled: !!visit && (visit.status === 'CHECKED_IN' || visit.status === 'COMPLETED')
   });
+  const surveyForm = surveyFormQuery.data;
 
   useEffect(() => {
     if (surveyForm) {
@@ -58,20 +71,29 @@ export default function VisitDetail() {
   }, [surveyForm, form]);
 
   useEffect(() => {
+    if (visit?.status === 'SCHEDULED' && !navigator.geolocation) setLocationProblem('This device cannot share its location.');
     if (navigator.geolocation && visit && visit.status === 'SCHEDULED') {
       const getDist = () => {
         navigator.geolocation.getCurrentPosition(
           async (pos) => {
             setCurrentLoc([pos.coords.latitude, pos.coords.longitude]);
+            setLocationProblem(null);
             try {
               const res = await backendApi.get(`/visits/${id}/checkin-status`, {
                 params: { lat: pos.coords.latitude, lng: pos.coords.longitude }
               });
               setCheckInStatus(res.data.data);
               setDistance(res.data.data.distance);
-            } catch(e) {}
+            } catch (err) {
+              setLocationProblem(errorText(err, 'The distance could not be measured'));
+            }
           },
-          () => {}, { enableHighAccuracy: true }
+          (err) => setLocationProblem(
+            err.code === err.PERMISSION_DENIED
+              ? 'Location is turned off for this site. Allow it in your browser settings to check in.'
+              : 'Your location could not be found. Move to an open place or turn on GPS.'
+          ),
+          { enableHighAccuracy: true, timeout: 15000 }
         );
       };
       getDist();
@@ -115,10 +137,43 @@ export default function VisitDetail() {
     onError: showError('The documents were not uploaded. Please try again.')
   });
 
+  const refreshVisit = () =>
+    ['visit', 'my-route', 'lead', 'customer', 'sales-dashboard-stats'].forEach((key) => queryClient.invalidateQueries({ queryKey: [key] }));
+
+  const cancelMutation = useMutation({
+    mutationFn: async () => backendApi.delete(`/visits/${id}`),
+    onSuccess: () => {
+      message.success('Visit cancelled');
+      refreshVisit();
+    },
+    onError: showError('The visit was not cancelled. Please try again.')
+  });
+
+  const rescheduleMutation = useMutation({
+    mutationFn: async (values: any) => backendApi.patch(`/visits/${id}`, { scheduledAt: values.scheduledAt.toISOString() }),
+    onSuccess: () => {
+      message.success('Visit moved');
+      setRescheduleOpen(false);
+      refreshVisit();
+    },
+    onError: showError('The visit was not moved. Please try again.')
+  });
+
+  // Only a salesperson claims petrol for their visits, not an admin who ends one for them
+  const fileTravelLog = () => {
+    if (!user || user.role !== 'SALESPERSON') return;
+    fileTravelLogWhenDone(user.id).then(
+      (done) => done && message[done.filed ? 'success' : 'info'](done.text),
+      () => message.warning('The daily travel log could not be submitted')
+    );
+  };
+
   const completeMutation = useMutation({
     mutationFn: async () => backendApi.post(`/visits/${id}/complete`),
     onSuccess: () => {
       message.success('Visit marked as completed!');
+      refreshVisit();
+      fileTravelLog();
       navigate('/salesperson/route');
     },
     onError: showError('The visit was not completed. Please try again.')
@@ -129,15 +184,17 @@ export default function VisitDetail() {
 
   const renderCheckInLocker = () => {
     if (visit.status === 'COMPLETED') return <div className="text-center p-6"><CheckCircleOutlined className="text-4xl text-emerald-500 mb-2" /><br/><b>Completed</b></div>;
+    if (visit.status === 'CANCELLED') return <Alert type="info" showIcon message="This visit was cancelled" description="Schedule a new visit if you still need to go." />;
     if (visit.status === 'CHECKED_IN') return null;
     
     return (
-      <Card className="text-center shadow-sm border-blue-200 bg-blue-50/50">
+      <Card className="text-center shadow-sm border-blue-200 bg-blue-50/50 dark:bg-blue-900/20">
         <CarOutlined className="text-4xl text-apple-gray mb-2" />
         <div className="mb-4">
-          <div className="text-2xl font-bold">{!hasPosition ? 'No map position' : distance !== null ? `${distance}m` : 'Measuring...'}</div>
+          <div className="text-2xl font-bold">{!hasPosition ? 'No map position' : distance !== null ? `${distance}m` : locationProblem ? 'Distance unknown' : 'Measuring...'}</div>
           <Text type="secondary">{hasPosition ? 'from customer location' : 'This address could not be found on the map, so check-in is not available'}</Text>
         </div>
+        {hasPosition && locationProblem && <Alert type="warning" showIcon className="mb-4 text-left" message={locationProblem} />}
         <Button 
           type="primary" 
           size="large" 
@@ -157,8 +214,7 @@ export default function VisitDetail() {
     if (sigPad.current?.isEmpty()) return message.error('Signature is required to complete documentation.');
     
     const chosen = VISIT_FILES.flatMap(({ field }) => {
-      const file = files[field]?.[0]?.originFileObj;
-      return file ? [{ field, file }] : [];
+      return (files[field] || []).flatMap((f) => (f.originFileObj ? [{ field, file: f.originFileObj }] : []));
     });
     const problem = fileProblem(chosen.map((c) => c.file));
     if (problem) return message.error(problem);
@@ -170,19 +226,61 @@ export default function VisitDetail() {
     uploadDocsMutation.mutate(formData);
   };
 
-  if (isLoading || !visit) return <div className="p-10 flex justify-center"><Spin size="large" /></div>;
+  if (isLoading) return <div className="p-10 flex justify-center"><Spin size="large" /></div>;
+  if (!visit) {
+    const missing = (error as any)?.response?.status === 404;
+    return (
+      <Result
+        status={missing ? '404' : 'warning'}
+        title={missing ? 'Visit not found' : 'Could not load the visit'}
+        subTitle={missing ? 'It does not exist, or it belongs to somebody else.' : errorText(error, 'Please try again.')}
+        extra={[
+          <Button key="back" onClick={() => navigate('/salesperson/route')}>Back to the Route</Button>,
+          ...(missing ? [] : [<Button key="retry" type="primary" onClick={() => refetch()}>Try Again</Button>]),
+        ]}
+      />
+    );
+  }
+
+  const isOpen = visit.status === 'SCHEDULED' || visit.status === 'CHECKED_IN';
 
   return (
     <div className="space-y-6 max-w-4xl mx-auto pb-20">
-      <div className="flex justify-between items-start">
-        <div>
-          <Title level={4} className="!mb-1">{visit.customer?.name || visit.lead?.name}</Title>
+      <div className="flex justify-between items-start gap-3">
+        <div className="min-w-0">
+          <Title level={4} className="!mb-1">{contactOf(visit).name}</Title>
           <Text type="secondary" className="flex items-center gap-1"><EnvironmentOutlined /> {visit.address}</Text>
+          <Text type="secondary" className="flex items-center gap-1"><CalendarOutlined /> {dayjs(visit.scheduledAt).format('ddd, D MMM YYYY, h:mm A')}</Text>
         </div>
-        <span className={['px-3 py-1 rounded-full text-xs font-semibold', visit.status === 'COMPLETED' ? 'bg-green-100 text-green-700' : visit.status === 'CHECKED_IN' ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-apple-textLight dark:text-apple-textDark'].join(' ')}>
+        <span className={['shrink-0 px-3 py-1 rounded-full text-xs font-semibold', visit.status === 'COMPLETED' ? 'bg-[#E8F8EE] text-[#157F3D]' : visit.status === 'CHECKED_IN' ? 'bg-[#EAF3FF] text-[#0062C4]' : 'bg-[#F2F2F7] text-[#1D1D1F]'].join(' ')}>
           {visit.status.replace('_', ' ')}
         </span>
       </div>
+
+      {isOpen && (
+        <div className="flex flex-wrap gap-2">
+          {visit.status === 'SCHEDULED' && (
+            <Button
+              icon={<CalendarOutlined />}
+              onClick={() => {
+                rescheduleForm.setFieldsValue({ scheduledAt: dayjs(visit.scheduledAt) });
+                setRescheduleOpen(true);
+              }}
+            >
+              Change Time
+            </Button>
+          )}
+          <Popconfirm
+            title="Cancel this visit?"
+            description={isLeadVisit ? 'The lead goes back to Follow Up when it has no other visit.' : undefined}
+            okText="Cancel Visit"
+            cancelText="Keep It"
+            onConfirm={() => cancelMutation.mutate()}
+          >
+            <Button danger icon={<CloseCircleOutlined />} loading={cancelMutation.isPending}>Cancel Visit</Button>
+          </Popconfirm>
+        </div>
+      )}
 
       {renderCheckInLocker()}
 
@@ -193,7 +291,8 @@ export default function VisitDetail() {
               key: '1',
               label: 'Site Survey',
               children: (
-                <Form layout="vertical" form={form} onFinish={(v) => saveFormMutation.mutate(v)}>
+                <Form layout="vertical" form={form} disabled={!isOpen} onFinish={(v) => saveFormMutation.mutate(v)}>
+                  <LoadError className="mb-4" queries={[surveyFormQuery]} message="The saved survey could not be loaded. Saving now would replace it." />
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4">
                     <Form.Item label="System Size (kW)" name="systemSizeKw"><InputNumber className="w-full" /></Form.Item>
                     <Form.Item label="Roof Type" name="roofType">
@@ -208,21 +307,22 @@ export default function VisitDetail() {
                     <Form.Item label="Est. Panel Count" name="panelCount"><InputNumber className="w-full" /></Form.Item>
                     <Form.Item className="md:col-span-2" label="Survey Notes" name="notes"><TextArea rows={3} /></Form.Item>
                   </div>
-                  <Button type="primary" htmlType="submit" loading={saveFormMutation.isPending} icon={<SaveOutlined />}>Save Survey</Button>
+                  {isOpen && <Button type="primary" htmlType="submit" loading={saveFormMutation.isPending} icon={<SaveOutlined />}>Save Survey</Button>}
                 </Form>
               )
             },
             // Documents belong to a customer, and a lead has none until the deal is closed
-            ...(isLeadVisit ? [] : [{
+            ...(isLeadVisit || !isOpen ? [] : [{
               key: '2',
               label: 'Documents & Sign',
               children: (
                 <div className="space-y-6">
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {VISIT_FILES.map(({ field, title }) => (
+                    {VISIT_FILES.map(({ field, title, max }) => (
                       <Card key={field} size="small" title={title}>
                         <Upload
-                          maxCount={1}
+                          maxCount={max || 1}
+                          multiple={!!max}
                           accept={ACCEPTED_FILES}
                           beforeUpload={() => false}
                           fileList={files[field] || []}
@@ -238,7 +338,7 @@ export default function VisitDetail() {
                   
                   <div>
                     <Text strong>Customer Signature</Text>
-                    <div className="border border-transparent rounded-lg mt-2 overflow-hidden bg-transparent touch-none">
+                    <div className="border border-solid border-[rgba(0,0,0,0.12)] rounded-lg mt-2 overflow-hidden bg-white dark:bg-white touch-none">
                       <SignatureCanvas 
                         ref={sigPad}
                         penColor="black"
@@ -276,11 +376,28 @@ export default function VisitDetail() {
         </div>
       )}
 
+      <Modal
+        title="Change the time of this visit"
+        open={rescheduleOpen}
+        onCancel={() => setRescheduleOpen(false)}
+        onOk={() => rescheduleForm.submit()}
+        okText="Save"
+        confirmLoading={rescheduleMutation.isPending}
+        forceRender
+      >
+        <Form form={rescheduleForm} layout="vertical" onFinish={(v) => rescheduleMutation.mutate(v)}>
+          <Form.Item name="scheduledAt" label="New date and time" rules={[{ required: true, message: 'Choose a date and time' }, notInThePast]}>
+            <DatePicker showTime={{ minuteStep: 15 }} format="DD MMM YYYY, HH:mm" className="w-full" {...futureOnly} />
+          </Form.Item>
+        </Form>
+      </Modal>
+
       <VisitOutcomeModal
         visit={outcomeOpen ? visit : null}
         onClose={() => setOutcomeOpen(false)}
         onSaved={(outcome) => {
-          ['visit', 'my-route', 'lead'].forEach((key) => queryClient.invalidateQueries({ queryKey: [key] }));
+          refreshVisit();
+          fileTravelLog();
           navigate(outcome === 'AGREED' ? `/salesperson/leads/${visit.leadId}?closeDeal=1` : '/salesperson/route');
         }}
       />

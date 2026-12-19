@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Form, Input, Select, DatePicker, Modal, message } from 'antd';
+import { Form, Input, Select, DatePicker, Modal, Popconfirm, message } from 'antd';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -26,6 +26,8 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import backendApi from '../../lib/axios';
+import { useSalespeople } from '../../api/queries';
+import { errorText } from '../../lib/documents';
 import dayjs from 'dayjs';
 import DealClosingModal from '../../components/deal/DealClosingModal';
 import { ScheduleVisitModal } from '../../components/ScheduleVisitModal';
@@ -38,7 +40,6 @@ import { EmptyState } from '../../components/ui/EmptyState';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
 const { TextArea } = Input;
-const { Option } = Select;
 
 const PIPELINE_STAGES = [
   { key: 'NEW', label: 'New Lead' },
@@ -49,14 +50,8 @@ const PIPELINE_STAGES = [
   { key: 'WON', label: 'Won' },
 ];
 
-const MANUAL_STATUSES = [
-  { value: 'NEW', label: 'New' },
-  { value: 'FOLLOW_UP', label: 'Follow Up' },
-  { value: 'VISIT_SCHEDULED', label: 'Sales Visit Scheduled' },
-  { value: 'PROPOSAL_SENT', label: 'Proposal Sent' },
-  { value: 'NEGOTIATION', label: 'Negotiation' },
-  { value: 'LOST', label: 'Lead Lost' },
-];
+const stageLabel = (status: string) =>
+  status === 'LOST' ? 'Lead Lost' : PIPELINE_STAGES.find((s) => s.key === status)?.label || status;
 
 const rupees = (n: number) => `₹${Math.round(n || 0).toLocaleString('en-IN')}`;
 const getInitials = (name: string) => name.split(' ').map((n) => n[0]).join('').toUpperCase().slice(0, 2);
@@ -95,6 +90,8 @@ export default function LeadDetail() {
     retry: false,
   });
 
+  const { data: salespeople } = useSalespeople(!!lead?.canReassign);
+
   const refreshLead = () => {
     ['lead', 'sales-leads', 'my-leads-summary', 'proposals'].forEach((key) =>
       queryClient.invalidateQueries({ queryKey: [key] })
@@ -111,7 +108,7 @@ export default function LeadDetail() {
       setFollowUpModalOpen(false);
     },
     onError: (err: any) => {
-      message.error(err.response?.data?.error?.message || 'Failed to update lead');
+      message.error(errorText(err, 'Failed to update lead'));
     },
   });
 
@@ -125,7 +122,7 @@ export default function LeadDetail() {
       if (action === 'accept') message.success('Proposal accepted. You can now close the deal.');
       refreshLead();
     },
-    onError: (err: any) => message.error(err.response?.data?.error?.message || 'That did not work. Please try again.'),
+    onError: (err: any) => message.error(errorText(err, 'That did not work. Please try again.')),
   });
 
   useEffect(() => {
@@ -223,6 +220,7 @@ export default function LeadDetail() {
       lat: lead.lat || '',
       lng: lead.lng || '',
       notes: lead.notes || '',
+      assignedSalesperson: lead.assignedSalesperson,
     });
     setEditDrawerOpen(true);
   };
@@ -239,7 +237,7 @@ export default function LeadDetail() {
 
   const handleChangeStatus = () => {
     if (lead.customer) return;
-    statusForm.setFieldsValue({ status: lead.status === 'WON' ? undefined : lead.status, lostReason: lead.lostReason });
+    statusForm.setFieldsValue({ status: undefined, lostReason: lead.lostReason });
     setStatusModalOpen(true);
   };
 
@@ -508,7 +506,14 @@ export default function LeadDetail() {
               <div className="space-y-3 text-[13px]">
                 <div className="flex justify-between gap-3">
                   <span className="text-[#6E6E73]">Salesperson</span>
-                  <span className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">{lead.salesperson?.name || '—'}</span>
+                  <span className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
+                    {lead.salesperson?.name || '—'}
+                    {lead.canReassign && (
+                      <button type="button" onClick={handleEditLead} className="ml-2 bg-transparent border-0 p-0 text-[12px] text-[#0071E3] hover:underline cursor-pointer">
+                        Change
+                      </button>
+                    )}
+                  </span>
                 </div>
                 <div className="flex justify-between gap-3">
                   <span className="text-[#6E6E73]">Operational Zone</span>
@@ -565,15 +570,21 @@ export default function LeadDetail() {
                         </Button>
                       )}
                       {!lead.customer && ['DRAFT', 'SENT', 'REJECTED'].includes(p.status) && (
-                        <Button
-                          variant="primary"
-                          size="compact"
-                          icon={<CheckCircle2 size={13} />}
-                          loading={proposalMutation.isPending && proposalMutation.variables?.proposal.id === p.id && proposalMutation.variables?.action === 'accept'}
-                          onClick={() => proposalMutation.mutate({ proposal: p, action: 'accept' })}
+                        <Popconfirm
+                          title={`Did the customer accept v${p.versionNumber} (${rupees(p.netCost)})?`}
+                          description="The other proposals for this lead are then marked as rejected, and this one can no longer be changed."
+                          okText="Yes, accepted"
+                          onConfirm={() => proposalMutation.mutate({ proposal: p, action: 'accept' })}
                         >
-                          Accept
-                        </Button>
+                          <Button
+                            variant="primary"
+                            size="compact"
+                            icon={<CheckCircle2 size={13} />}
+                            loading={proposalMutation.isPending && proposalMutation.variables?.proposal.id === p.id && proposalMutation.variables?.action === 'accept'}
+                          >
+                            Accept
+                          </Button>
+                        </Popconfirm>
                       )}
                     </div>
                   </div>
@@ -711,6 +722,26 @@ export default function LeadDetail() {
               <Input className="tabular-nums" />
             </Form.Item>
           </div>
+          {lead.canReassign && (
+            <Form.Item
+              label="Salesperson"
+              name="assignedSalesperson"
+              extra="The visits still to come move to the new salesperson too."
+              rules={[{ required: true, message: 'Choose a salesperson' }]}
+            >
+              <Select
+                showSearch
+                optionFilterProp="label"
+                options={[
+                  // The present owner stays in the list even when they are not active any more
+                  { value: lead.assignedSalesperson, label: lead.salesperson?.name || 'Current salesperson' },
+                  ...(salespeople || [])
+                    .filter((u) => u.id !== lead.assignedSalesperson && (u.dealerId || null) === (lead.dealerId || null))
+                    .map((u) => ({ value: u.id, label: u.name })),
+                ]}
+              />
+            </Form.Item>
+          )}
           <Form.Item label="Google Maps Link" name="mapLink">
             <Input prefix={<Link2 size={14} className="text-[#86868B]" />} placeholder="https://maps.google.com/..." />
           </Form.Item>
@@ -737,19 +768,18 @@ export default function LeadDetail() {
         width={440}
       >
         <Form form={statusForm} layout="vertical" requiredMark={false}>
-          <Form.Item label="Status" name="status" rules={[{ required: true }]}>
-            <Select>
-              {MANUAL_STATUSES.map((s) => (
-                <Option key={s.value} value={s.value}>{s.label}</Option>
-              ))}
-            </Select>
+          <Form.Item label="Move to" name="status" rules={[{ required: true, message: 'Choose the new status' }]}>
+            <Select
+              placeholder={`Now: ${stageLabel(lead.status)}`}
+              options={(lead.nextStatuses || []).map((s: string) => ({ value: s, label: stageLabel(s) }))}
+            />
           </Form.Item>
           {newStatus === 'LOST' && (
             <Form.Item label="Reason" name="lostReason" rules={[{ required: true, whitespace: true, message: 'Please give the reason' }]}>
               <Input placeholder="e.g. Chose a competitor, too expensive" />
             </Form.Item>
           )}
-          <div className="text-[12px] text-[#6E6E73] mb-4">To mark this lead as won, use Close Deal.</div>
+          <div className="text-[12px] text-[#6E6E73] mb-4">Scheduling a visit, sending a proposal and closing the deal change the status by themselves.</div>
           <div className="flex justify-end gap-2 pt-3 border-t border-[rgba(0,0,0,0.07)]">
             <Button variant="secondary" onClick={() => setStatusModalOpen(false)} disabled={updateLeadMutation.isPending}>
               Cancel

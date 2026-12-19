@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Modal, Form, Input, message } from "antd";
 import { api as backendApi } from "../lib/api";
 import { Button } from "./ui/Button";
+import { errorText } from '../lib/documents';
 
 interface AddLeadModalProps {
   visible: boolean;
@@ -22,7 +23,7 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({ visible, onClose, on
       if (onSuccess) onSuccess();
       onClose();
     } catch (err: any) {
-      message.error(err.response?.data?.error?.message || "Failed to create lead");
+      message.error(errorText(err, "Failed to create lead"));
     } finally {
       setLoading(false);
     }
@@ -35,7 +36,7 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({ visible, onClose, on
       onCancel={onClose}
       footer={null}
       width={540}
-      destroyOnClose
+      destroyOnHidden
     >
       <Form
         layout="vertical"

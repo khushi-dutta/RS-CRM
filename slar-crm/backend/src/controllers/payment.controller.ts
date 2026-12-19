@@ -85,8 +85,8 @@ export const recordPayment = async (req: Request, res: Response, next: NextFunct
             type: 'PAYMENT_RECEIVED',
             title: 'Payment Received',
             message: `${amountText} received from ${customer.name} (${customer.customerCode})`,
-            entityType: 'Payment',
-            entityId: created.id,
+            entityType: 'CUSTOMER',
+            entityId: customerId,
           })),
         });
       }

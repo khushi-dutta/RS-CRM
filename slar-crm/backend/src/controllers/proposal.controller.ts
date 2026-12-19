@@ -200,6 +200,30 @@ export const reviseProposal = async (req: Request, res: Response, next: NextFunc
 };
 
 // Accepting records the customer's choice. The lead is won, and the customer created, only by closing the deal.
+/** Accepts a proposal and rejects the lead's other ones. The salesperson and the customer's link both end here. */
+export const markAccepted = (
+  proposal: { id: string; leadId: string; status: ProposalStatus },
+  performedBy: string,
+  description: string
+) =>
+  prisma.$transaction(async (tx) => {
+    // Only from the status that was checked: a second click, or a revision made meanwhile, finds it changed
+    const { count } = await tx.solarProposal.updateMany({
+      where: { id: proposal.id, status: proposal.status },
+      data: { status: ProposalStatus.ACCEPTED, acceptedAt: new Date() },
+    });
+    if (!count) throw new HttpError(409, 'CHANGED', 'This proposal was just changed. Reload the page to see it as it is now');
+    await tx.solarProposal.updateMany({
+      where: { leadId: proposal.leadId, id: { not: proposal.id }, status: { not: ProposalStatus.SUPERSEDED } },
+      data: { status: ProposalStatus.REJECTED },
+    });
+    await tx.lead.update({ where: { id: proposal.leadId }, data: { status: 'NEGOTIATION', lostReason: null } });
+    await tx.timelineEvent.create({
+      data: { leadId: proposal.leadId, eventType: 'PROPOSAL_ACCEPTED', description, performedBy },
+    });
+    return tx.solarProposal.findUniqueOrThrow({ where: { id: proposal.id } });
+  });
+
 export const acceptProposal = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const user = (req as any).user;
@@ -212,25 +236,7 @@ export const acceptProposal = async (req: Request, res: Response, next: NextFunc
       throw new HttpError(409, 'SUPERSEDED', 'A newer version of this proposal exists');
     }
 
-    const accepted = await prisma.$transaction(async (tx) => {
-      await tx.solarProposal.updateMany({
-        where: { leadId: proposal.leadId, id: { not: proposal.id }, status: { not: ProposalStatus.SUPERSEDED } },
-        data: { status: ProposalStatus.REJECTED },
-      });
-      await tx.lead.update({ where: { id: proposal.leadId }, data: { status: 'NEGOTIATION', lostReason: null } });
-      await tx.timelineEvent.create({
-        data: {
-          leadId: proposal.leadId,
-          eventType: 'PROPOSAL_ACCEPTED',
-          description: `Customer accepted proposal v${proposal.versionNumber}. Ready to close the deal`,
-          performedBy: user.id,
-        },
-      });
-      return tx.solarProposal.update({
-        where: { id: proposal.id },
-        data: { status: ProposalStatus.ACCEPTED, acceptedAt: new Date() },
-      });
-    });
+    const accepted = await markAccepted(proposal, user.id, `Customer accepted proposal v${proposal.versionNumber}. Ready to close the deal`);
 
     res.json({ success: true, data: accepted });
   } catch (err) {

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Input, Popconfirm, Progress, Select, Spin, Switch, message } from 'antd';
+import { Alert, Input, Modal, Popconfirm, Progress, Select, Spin, Switch, message } from 'antd';
 import { CheckCircle2, Download, FileText, RefreshCw, Trash2, Upload as UploadIcon } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
@@ -7,6 +7,7 @@ import { ACCEPTED_FILES, errorText, fileProblem, openDocument, saveFile, uploadC
 import { SlideOverDrawer } from '../../components/ui/SlideOverDrawer';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
+import { useUnsavedChanges } from '../../hooks/useUnsavedChanges';
 
 interface ChecklistDrawerProps {
   customer: { id: string; name: string; customerCode: string } | null;
@@ -64,6 +65,20 @@ const ChecklistDrawer: React.FC<ChecklistDrawerProps> = ({ customer, onClose }) 
   useEffect(() => {
     setForm(checklist.data ? Object.fromEntries(FIELDS.map((f) => [f, checklist.data[f]])) : null);
   }, [checklist.data]);
+
+  const dirty = !!form && !!checklist.data && FIELDS.some((f) => (form[f] ?? '') !== (checklist.data[f] ?? ''));
+  useUnsavedChanges(dirty);
+
+  const close = () => {
+    if (!dirty) return onClose();
+    Modal.confirm({
+      title: 'Close without saving?',
+      content: 'Your changes to this checklist are not saved yet.',
+      okText: 'Close Without Saving',
+      cancelText: 'Keep Editing',
+      onOk: onClose,
+    });
+  };
 
   const save = useMutation({
     mutationFn: () => api.patch(`/documentation/checklist/${id}`, form),
@@ -136,7 +151,7 @@ const ChecklistDrawer: React.FC<ChecklistDrawerProps> = ({ customer, onClose }) 
   return (
     <SlideOverDrawer
       open={!!customer}
-      onClose={onClose}
+      onClose={close}
       width={600}
       title={`Documentation Checklist — ${customer?.name || ''}`}
       subtitle={customer ? <span className="font-mono tabular-nums">{customer.customerCode}</span> : null}
@@ -147,8 +162,8 @@ const ChecklistDrawer: React.FC<ChecklistDrawerProps> = ({ customer, onClose }) 
             <Progress percent={percent} size="small" strokeColor="#0071E3" className="w-28 m-0" />
           </div>
           <div className="flex gap-2">
-            <Button variant="secondary" onClick={onClose}>Cancel</Button>
-            <Button variant="primary" onClick={() => save.mutate()} loading={save.isPending} disabled={!form}>
+            <Button variant="secondary" onClick={close}>Cancel</Button>
+            <Button variant="primary" onClick={() => save.mutate()} loading={save.isPending} disabled={!dirty}>
               Save Updates
             </Button>
           </div>

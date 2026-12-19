@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { Modal, Form, Input, DatePicker, Select, message } from "antd";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import dayjs from "dayjs";
 import { api } from "../lib/api";
+import { errorText } from "../lib/documents";
+import { futureOnly, notInThePast } from "../lib/schedule";
 import { Button } from "./ui/Button";
 
 interface ScheduleVisitModalProps {
@@ -35,7 +36,7 @@ export const ScheduleVisitModal: React.FC<ScheduleVisitModalProps> = ({
     const timer = setTimeout(() => setSearch(searchTerm.trim()), 300);
     return () => clearTimeout(timer);
   }, [searchTerm]);
-  const { data: leads = [], isFetching } = useQuery<any[]>({
+  const { data: leads = [], isFetching, isError } = useQuery<any[]>({
     queryKey: ["visit-lead-options", search],
     queryFn: async () =>
       (await api.get("/leads", { params: { limit: 50, search: search || undefined } })).data.data.leads,
@@ -68,7 +69,7 @@ export const ScheduleVisitModal: React.FC<ScheduleVisitModalProps> = ({
       onSuccess?.();
       onClose();
     } catch (err: any) {
-      message.error(err.response?.data?.error?.message || "Failed to schedule the visit");
+      message.error(errorText(err, "Failed to schedule the visit"));
     } finally {
       setLoading(false);
     }
@@ -101,6 +102,7 @@ export const ScheduleVisitModal: React.FC<ScheduleVisitModalProps> = ({
               filterOption={false}
               onSearch={setSearchTerm}
               loading={isFetching}
+              notFoundContent={isFetching ? "Searching…" : isError ? "The leads could not be loaded. Type to try again." : "No lead found"}
               placeholder="Search by name or phone"
               options={leads
                 .filter((l) => l.status !== "WON")
@@ -110,12 +112,12 @@ export const ScheduleVisitModal: React.FC<ScheduleVisitModalProps> = ({
           </Form.Item>
         )}
 
-        <Form.Item name="scheduledAt" label="Date & Time" rules={[{ required: true, message: "Please select a date and time" }]}>
+        <Form.Item name="scheduledAt" label="Date & Time" rules={[{ required: true, message: "Please select a date and time" }, notInThePast]}>
           <DatePicker
             showTime={{ minuteStep: 15 }}
             format="YYYY-MM-DD HH:mm"
             className="w-full"
-            disabledDate={(d) => d.isBefore(dayjs(), "day")}
+            {...futureOnly}
           />
         </Form.Item>
 

@@ -62,9 +62,11 @@ const VALID_ROLES = new Set<string>(Object.values(UserRole));
 
 export const getUsers = async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { page, limit, skip } = parsePageParams(req.query, 200);
+    const { page, limit, skip } = parsePageParams(req.query, 200, 1000);
+    const where = req.query.dealerId ? { dealerId: String(req.query.dealerId) } : {};
     const [users, total] = await Promise.all([
       prisma.user.findMany({
+        where,
         select: {
           id: true, name: true, email: true, phone: true, role: true,
           isActive: true, lastLoginAt: true, dealerId: true, zoneId: true, monthlySalary: true,
@@ -75,7 +77,7 @@ export const getUsers = async (req: AuthenticatedRequest, res: Response) => {
         skip,
         take: limit,
       }),
-      prisma.user.count(),
+      prisma.user.count({ where }),
     ]);
     res.json({ success: true, data: users, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } });
   } catch (err: any) {
@@ -565,37 +567,90 @@ export const updateConfig = async (req: AuthenticatedRequest, res: Response) => 
 
 export const getAudit = async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { search, category, limit = '100', from, to } = req.query;
-    const take = Math.min(200, Math.max(10, parseInt(String(limit), 10) || 100));
+    const { search, category, scope, from, to } = req.query;
+    const { page, limit, skip } = parsePageParams(req.query, 100, 1000);
+    // Two tables are merged by time, so each is read up to the end of the page asked for
+    const upTo = skip + limit;
 
     const dateFilter: any = {};
     if (from) dateFilter.gte = new Date(String(from));
     if (to) dateFilter.lte = new Date(String(to));
     const hasDateFilter = Object.keys(dateFilter).length > 0;
 
-    const [events, escalations] = await Promise.all([
+    const text = (value: string) => ({ contains: value, mode: 'insensitive' as const });
+    const eventAnd: any[] = hasDateFilter ? [{ createdAt: dateFilter }] : [];
+    const escalationAnd: any[] = hasDateFilter ? [{ triggeredAt: dateFilter }] : [];
+
+    let wantEscalations = true;
+
+    const q = String(search ?? '').trim();
+    if (q) {
+      const id = q.replace(/^(EVT|ESC)-/i, '').toLowerCase();
+      eventAnd.push({
+        OR: [
+          { id: { startsWith: id } },
+          { eventType: text(q) },
+          { eventType: text(q.replace(/\s+/g, '_')) },
+          { description: text(q) },
+          { performer: { name: text(q) } },
+          { customer: { OR: [{ name: text(q) }, { customerCode: text(q) }] } },
+          { lead: { OR: [{ name: text(q) }, { leadCode: text(q) }] } },
+        ],
+      });
+      escalationAnd.push({
+        OR: [
+          { id: { startsWith: id } },
+          { reason: text(q) },
+          { customer: { OR: [{ name: text(q) }, { customerCode: text(q) }] } },
+        ],
+      });
+    }
+
+    const typeHas = (...words: string[]) => ({ OR: words.map((w) => ({ eventType: text(w) })) });
+    const automatic = { performedBy: null };
+    if (category === 'USER_MANAGEMENT') {
+      eventAnd.push(typeHas('USER', 'PASSWORD'));
+      wantEscalations = false;
+    } else if (category === 'CONFIG') {
+      eventAnd.push(typeHas('CONFIG', 'SETTING'));
+      wantEscalations = false;
+    } else if (category === 'DB_AUTO') {
+      eventAnd.push(automatic);
+    }
+    if (scope === 'CRITICAL') {
+      eventAnd.push(typeHas('CANCEL', 'REJECT', 'FAIL'));
+      escalationAnd.push({ resolved: false, escalationLevel: { gte: 2 } });
+    } else if (scope === 'CRON') {
+      eventAnd.push(automatic);
+    }
+    const eventWhere = { AND: eventAnd };
+    const escalationWhere = { AND: escalationAnd };
+
+    const [events, escalations, eventCount, escalationCount] = await Promise.all([
       prisma.timelineEvent.findMany({
-        where: hasDateFilter ? { createdAt: dateFilter } : undefined,
+        where: eventWhere,
         include: {
           performer: { select: { name: true, role: true } },
           customer: { select: { name: true, customerCode: true } },
           lead: { select: { name: true, leadCode: true } },
         },
         orderBy: { createdAt: 'desc' },
-        take,
+        take: upTo,
       }),
-      prisma.escalationLog.findMany({
-        where: hasDateFilter ? { triggeredAt: dateFilter } : undefined,
+      !wantEscalations ? [] : prisma.escalationLog.findMany({
+        where: escalationWhere,
         include: {
           customer: { select: { name: true, customerCode: true } },
           assignee: { select: { name: true } },
         },
         orderBy: { triggeredAt: 'desc' },
-        take: 50,
+        take: upTo,
       }),
+      prisma.timelineEvent.count({ where: eventWhere }),
+      wantEscalations ? prisma.escalationLog.count({ where: escalationWhere }) : 0,
     ]);
 
-    let rows = [
+    const rows = [
       ...events.map((e) => {
         const typeUpper = String(e.eventType || '').toUpperCase();
         const status = typeUpper.includes('CANCEL') || typeUpper.includes('REJECT') || typeUpper.includes('FAIL')
@@ -631,25 +686,12 @@ export const getAudit = async (req: AuthenticatedRequest, res: Response) => {
       })),
     ].sort((a, b) => new Date(b.ts).getTime() - new Date(a.ts).getTime());
 
-    if (search) {
-      const q = String(search).toLowerCase();
-      rows = rows.filter(
-        (r) =>
-          r.id.toLowerCase().includes(q) ||
-          r.actor.toLowerCase().includes(q) ||
-          r.action.toLowerCase().includes(q) ||
-          r.target.toLowerCase().includes(q) ||
-          r.details.toLowerCase().includes(q)
-      );
-    }
-
-    if (category && category !== 'ALL') {
-      if (category === 'USER_MANAGEMENT') rows = rows.filter((r) => r.action.includes('USER') || r.action.includes('PASSWORD'));
-      else if (category === 'CONFIG') rows = rows.filter((r) => r.action.includes('CONFIG') || r.action.includes('SETTING'));
-      else if (category === 'DB_AUTO') rows = rows.filter((r) => r.actor.includes('CRON') || r.actor === 'System');
-    }
-
-    res.json({ success: true, data: rows.slice(0, take) });
+    const total = eventCount + escalationCount;
+    res.json({
+      success: true,
+      data: rows.slice(skip, upTo),
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+    });
   } catch (err: any) {
     sendServerError(res, err);
   }

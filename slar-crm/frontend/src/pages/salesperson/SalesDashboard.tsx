@@ -13,6 +13,7 @@ import { Card, KpiCard, KpiStrip } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { StatusBadge } from '../../components/ui/Badge';
 import { EmptyState } from '../../components/ui/EmptyState';
+import { LoadError } from '../../components/ui/LoadError';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
 /** A zone's corners as [lat, lng], or null when the zone was saved without an area. */
@@ -42,23 +43,27 @@ export default function SalesDashboard() {
     ),
   });
 
-  const { data: routeData, isLoading: routeLoading } = useQuery({
+  const routeQuery = useQuery({
     queryKey: ['my-route'],
     queryFn: async () => (await backendApi.get('/visits/my-route')).data.data,
     refetchInterval: 30000,
   });
 
-  const { data: leadsData, isLoading: leadsLoading } = useQuery({
+  const leadsQuery = useQuery({
     queryKey: ['my-leads-summary'],
     queryFn: async () => (await backendApi.get('/leads', { params: { limit: 6 } })).data.data.leads,
     refetchInterval: 30000,
   });
 
-  const { data: salesStats, isLoading: statsLoading } = useQuery({
+  const statsQuery = useQuery({
     queryKey: ['sales-dashboard-stats'],
     queryFn: async () => (await backendApi.get('/visits/dashboard-stats')).data.data,
     refetchInterval: 30000,
   });
+
+  const { data: routeData, isLoading: routeLoading } = routeQuery;
+  const { data: leadsData, isLoading: leadsLoading } = leadsQuery;
+  const { data: salesStats, isLoading: statsLoading } = statsQuery;
 
   // The route holds every open visit, whatever its date
   const visits = (routeData || []).filter((v: any) => dayjs(v.scheduledAt).isSame(dayjs(), 'day'));
@@ -101,26 +106,29 @@ export default function SalesDashboard() {
         </p>
       </div>
 
+      <LoadError queries={[statsQuery, routeQuery, leadsQuery]} message="Your overview could not be loaded" />
+
       <KpiStrip cols={4}>
-        <KpiCard label="Distance Today" value={salesStats ? `${distanceTraveled} km` : '—'} loading={statsLoading} hint="Logged check-in route" icon={<Map size={16} strokeWidth={1.5} />} />
+        <KpiCard label="Distance Today" value={salesStats ? `${distanceTraveled} km` : '—'} loading={statsLoading} failed={statsQuery.isLoadingError} hint="Logged check-in route" icon={<Map size={16} strokeWidth={1.5} />} />
         <KpiCard
           label="Closest Unvisited Lead"
           value={salesStats ? closestLead?.name || 'None' : '—'}
           loading={statsLoading}
+          failed={statsQuery.isLoadingError}
           hint={salesStats ? closestLead?.hint ?? 'Queue clear' : undefined}
           icon={<MapPin size={16} strokeWidth={1.5} />}
         />
-        <KpiCard label="Today's Visits" value={visits.length} loading={routeLoading} trend="Scheduled stops" trendVariant="info" icon={<Calendar size={16} strokeWidth={1.5} />} onClick={() => navigate('/salesperson/route')} />
-        <KpiCard label="Won This Month" value={salesStats?.wonThisMonth ?? '—'} loading={statsLoading} trend="Closed deals" trendVariant="success" icon={<Trophy size={16} strokeWidth={1.5} />} />
+        <KpiCard label="Today's Visits" value={visits.length} loading={routeLoading} failed={routeQuery.isLoadingError} trend="Scheduled stops" trendVariant="info" icon={<Calendar size={16} strokeWidth={1.5} />} onClick={() => navigate('/salesperson/route')} />
+        <KpiCard label="Won This Month" value={salesStats?.wonThisMonth ?? '—'} loading={statsLoading} failed={statsQuery.isLoadingError} trend="Closed deals" trendVariant="success" icon={<Trophy size={16} strokeWidth={1.5} />} />
       </KpiStrip>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <Card title="Weekly Activity" subtitle="This week vs prior week">
+        <Card title="Weekly Activity" subtitle="This week vs prior week" loading={statsLoading} failed={statsQuery.isLoadingError}>
           <div className="h-48">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={sparklineData}>
                 <Line type="monotone" dataKey="current" stroke="#0071E3" strokeWidth={2.5} dot={false} />
-                <Line type="monotone" dataKey="prev" stroke="#D2D2D7" strokeWidth={2} strokeDasharray="4 4" dot={false} />
+                <Line type="monotone" dataKey="prev" stroke="#8E8E93" strokeWidth={2} strokeDasharray="4 4" dot={false} />
                 <RechartsTooltip />
               </LineChart>
             </ResponsiveContainer>
@@ -162,6 +170,7 @@ export default function SalesDashboard() {
         <Card
           title="Today's Route"
           loading={routeLoading}
+          failed={routeQuery.isLoadingError}
           noPadding
           extra={
             <Button variant="ghost" size="compact" onClick={() => navigate('/salesperson/route')}>
@@ -224,6 +233,7 @@ export default function SalesDashboard() {
         <Card
           title="Recent Leads"
           loading={leadsLoading}
+          failed={leadsQuery.isLoadingError}
           noPadding
           extra={
             <Button variant="ghost" size="compact" iconRight={<ArrowRight size={13} />} onClick={() => navigate('/salesperson/leads')}>

@@ -6,6 +6,9 @@ import {
   notifyTaskStatusChange 
 } from '../services/notification-generator.service';
 import { AuthenticatedRequest } from '../middlewares/auth';
+import { startOfIndiaDay } from '../utils/india-time';
+
+const isPastDay = (dueDate: any) => Boolean(dueDate) && new Date(dueDate) < startOfIndiaDay();
 
 const ALLOWED_TASK_SORT_FIELDS = new Set(['createdAt', 'updatedAt', 'dueDate', 'priority', 'status', 'title']);
 
@@ -178,10 +181,11 @@ export const createTask = async (req: AuthenticatedRequest, res: Response) => {
       return res.status(401).json({ error: 'Unauthorized' });
     }
 
-    console.log('Creating task for user:', userId, 'User object:', req.user);
+    const { title, description, priority, status, dueDate, assignedTo } = req.body;
 
-    const { title, description, priority, dueDate, assignedTo } = req.body;
-
+    if (isPastDay(dueDate)) {
+      return res.status(400).json({ error: 'The due date cannot be in the past' });
+    }
     if (!title) {
       return res.status(400).json({ error: 'Title is required' });
     }
@@ -204,6 +208,8 @@ export const createTask = async (req: AuthenticatedRequest, res: Response) => {
         title,
         description,
         priority: priority || TaskPriority.MEDIUM,
+        status: status || TaskStatus.TODO,
+        completedAt: status === TaskStatus.COMPLETED ? new Date() : null,
         dueDate: dueDate ? new Date(dueDate) : null,
         createdBy: userId,
         assignedTo: assignedTo || null
@@ -257,6 +263,11 @@ export const updateTask = async (req: AuthenticatedRequest, res: Response) => {
     // Check if user has permission to update
     if (existingTask.createdBy !== userId && existingTask.assignedTo !== userId) {
       return res.status(403).json({ error: 'Access denied' });
+    }
+
+    // A task that is already late can still be edited, as long as its date stays the same
+    if (isPastDay(dueDate) && new Date(dueDate).getTime() !== existingTask.dueDate?.getTime()) {
+      return res.status(400).json({ error: 'The due date cannot be in the past' });
     }
 
     const updateData: any = {};
@@ -381,7 +392,8 @@ export const getTaskStats = async (req: AuthenticatedRequest, res: Response) => 
         where: {
           ...where,
           status: { notIn: [TaskStatus.COMPLETED, TaskStatus.CANCELLED] },
-          dueDate: { lt: new Date() }
+          // Due today is not late yet
+          dueDate: { lt: startOfIndiaDay() }
         }
       })
     ]);

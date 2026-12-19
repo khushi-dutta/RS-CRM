@@ -1,19 +1,21 @@
 import React from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Progress, message } from 'antd';
-import { ArrowLeft, Play, Pause, Users, Send, CheckCircle2, Eye, AlertCircle } from 'lucide-react';
+import { ArrowLeft, Play, Pause, Users, Send, CheckCircle2, AlertCircle } from 'lucide-react';
 import { useCampaign, useUpdateCampaignStatus } from '../../api/queries';
 import { errorText } from '../../lib/documents';
 import { Card, KpiCard, KpiStrip } from '../../components/ui/Card';
 import { DataTable } from '../../components/ui/DataTable';
 import { Button } from '../../components/ui/Button';
 import { StatusBadge } from '../../components/ui/Badge';
+import { LoadError } from '../../components/ui/LoadError';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
 const CampaignDetail: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { data: campaign, isLoading } = useCampaign(id as string);
+  const campaignQuery = useCampaign(id as string);
+  const { data: campaign, isLoading } = campaignQuery;
   const updateStatus = useUpdateCampaignStatus();
 
   const handleStatusChange = (status: string) => {
@@ -56,6 +58,10 @@ const CampaignDetail: React.FC = () => {
         <div className="h-64 rounded-[12px] skeleton-shimmer" />
       </div>
     );
+  }
+
+  if (!campaign && (campaignQuery.error as any)?.response?.status !== 404) {
+    return <LoadError queries={[campaignQuery]} message="The campaign could not be loaded" />;
   }
 
   if (!campaign) {

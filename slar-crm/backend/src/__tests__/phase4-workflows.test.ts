@@ -356,6 +356,7 @@ const mockPrisma: any = {
     }),
   },
   timelineEvent: {
+    count: jest.fn(async ({ where }: any = {}) => timelineEvents.filter((e) => matchWhere(e, where)).length),
     findMany: jest.fn(async ({ where }: any = {}) =>
       timelineEvents
         .filter((e) => matchWhere(e, where))
@@ -378,6 +379,7 @@ const mockPrisma: any = {
   },
   escalationLog: {
     findMany: jest.fn(async () => escalationLogs),
+    count: jest.fn(async () => escalationLogs.length),
   },
   callLog: {
     count: jest.fn(async ({ where }: any = {}) => callLogs.filter((c) => matchWhere(c, where)).length),
@@ -387,7 +389,11 @@ const mockPrisma: any = {
   },
   visit: {
     findMany: jest.fn(async () => visits),
+    count: jest.fn(async ({ where }: any = {}) => visits.filter((v) => matchWhere(v, where)).length),
     updateMany: jest.fn(async () => ({ count: 0 })),
+  },
+  solarProposal: {
+    count: jest.fn(async () => 0),
   },
   payment: {
     aggregate: jest.fn(async () => ({ _sum: { amount: 25000 } })),

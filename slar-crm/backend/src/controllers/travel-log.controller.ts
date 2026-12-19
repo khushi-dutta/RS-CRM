@@ -1,10 +1,30 @@
 import { NextFunction, Response } from 'express';
 import { TravelLogStatus } from '@prisma/client';
-import { UserRole } from '@slar-crm/shared';
+import { NotificationType, UserRole } from '@slar-crm/shared';
+import { sendNotification } from '../services/notification.service';
+import { HttpError } from '../utils/access';
 import { prisma } from '../lib/clients';
 import { AuthenticatedRequest } from '../middlewares/auth';
 import { getOfficeLocation } from '../services/settings.service';
 import { indiaDate, indiaDayRange } from '../utils/india-time';
+
+/** A rejection needs a reason, so that the person who claimed knows what was wrong. */
+const readReason = (status: string, reason: unknown) => {
+  const text = String(reason ?? '').trim().slice(0, 300);
+  if (status === 'REJECTED' && !text) throw new HttpError(400, 'REASON_REQUIRED', 'Enter the reason for the rejection');
+  return status === 'REJECTED' ? text : undefined;
+};
+
+const tellClaimant = (log: { id: string; userId: string; date: Date }, what: string, reason: string) =>
+  sendNotification({
+    userId: log.userId,
+    type: NotificationType.SYSTEM_ALERT,
+    title: 'Petrol claim rejected',
+    message: `${what} of ${log.date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' })} was rejected: ${reason}`,
+    entityType: 'TRAVEL_LOG',
+    entityId: log.id,
+    channels: ['IN_APP'],
+  });
 
 const VALID_TRAVEL_STATUSES = new Set<string>(Object.values(TravelLogStatus));
 
@@ -258,10 +278,15 @@ export const updateTravelLogStatus = async (req: AuthenticatedRequest, res: Resp
       return res.status(403).json({ success: false, message: 'You cannot approve or reject your own travel claim' });
     }
 
+    const reason = readReason(status, req.body.reason);
+
+    // TravelLog has no column for the reason: it is kept with the route's first point
+    const [first, ...rest] = Array.isArray(existing.routeDetails) ? (existing.routeDetails as any[]) : [];
     const log = await prisma.travelLog.update({
       where: { id },
-      data: { status }
+      data: { status, ...(first ? { routeDetails: [{ ...first, rejectReason: reason }, ...rest] } : {}) }
     });
+    if (reason) await tellClaimant(log, 'Your claim', reason);
 
     res.json({ success: true, data: log });
   } catch (err) {
@@ -280,6 +305,8 @@ export const bulkUpdateStatus = async (req: AuthenticatedRequest, res: Response,
     if (!status || !VALID_TRAVEL_STATUSES.has(status)) {
       return res.status(400).json({ success: false, message: 'Invalid status' });
     }
+
+    if (status === 'REJECTED') throw new HttpError(400, 'REASON_REQUIRED', 'Reject claims one at a time, with a reason');
 
     const targetLogs = await prisma.travelLog.findMany({
       where: { id: { in: logIds } },
@@ -367,7 +394,8 @@ export const updateSegmentStatus = async (req: AuthenticatedRequest, res: Respon
       return res.status(400).json({ success: false, message: 'Segment not found' });
     }
 
-    routeDetails[idx].status = status;
+    const reason = readReason(status, req.body.reason);
+    routeDetails[idx] = { ...routeDetails[idx], status, rejectReason: reason };
 
     // Check overall status based on segments
     let allResolved = true;
@@ -408,6 +436,8 @@ export const updateSegmentStatus = async (req: AuthenticatedRequest, res: Respon
         petrolAmount,
       }
     });
+
+    if (reason) await tellClaimant(updatedLog, `The stretch to ${routeDetails[idx].name || 'one of your stops'} in your claim`, reason);
 
     res.json({ success: true, data: updatedLog });
   } catch (err) {

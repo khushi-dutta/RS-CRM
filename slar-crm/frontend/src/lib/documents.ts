@@ -3,8 +3,12 @@ import { api } from './api';
 
 /** The server answers with an error text or with { code, message }. */
 export const errorText = (err: any, fallback: string): string => {
-  const error = err?.response?.data?.error;
-  return (typeof error === 'string' ? error : error?.message) || fallback;
+  const data = err?.response?.data;
+  const text = typeof data?.error === 'string' ? data.error : data?.error?.message || data?.message;
+  if (typeof text === 'string' && text) return text;
+  // No answer at all: the network is down or the server cannot be reached
+  if (err?.isAxiosError && !err.response) return `${fallback.replace(/\.$/, '')}. Check your internet connection and try again.`;
+  return fallback;
 };
 
 /** The server accepts these types only, up to 10 files of 10 MB at a time */

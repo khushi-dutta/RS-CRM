@@ -16,6 +16,9 @@ export type { SlideOverDrawerProps, DrawerTab } from './SlideOverDrawer';
 export { DataTable, TableToolbar, SegmentedTabs } from './DataTable';
 export type { DataTableProps, TableToolbarProps, SegmentedTabOption } from './DataTable';
 
+export { LoadError } from './LoadError';
+export type { LoadErrorProps } from './LoadError';
+
 export { EmptyState, TableSkeleton } from './EmptyState';
 export type { EmptyStateProps, TableSkeletonProps } from './EmptyState';
 

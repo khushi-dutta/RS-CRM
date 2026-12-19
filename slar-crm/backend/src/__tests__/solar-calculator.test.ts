@@ -133,7 +133,8 @@ describe('calculateAnnualGeneration', () => {
   test('Annual kWh is sum of monthly breakdown', () => {
     const r = calculateAnnualGeneration({ systemKw: 4 });
     const computed = r.monthlyBreakdown.reduce((s, m) => s + m.kwh, 0);
-    expect(r.annualKwh).toBe(computed);
+    // Each month is rounded on its own, so twelve of them may differ from the rounded year by up to 6
+    expect(Math.abs(r.annualKwh - computed)).toBeLessThanOrEqual(6);
   });
 
   test('3 kW system at PR=0.75 → ~4,800–5,200 kWh/yr for Delhi', () => {
@@ -142,10 +143,11 @@ describe('calculateAnnualGeneration', () => {
     expect(r.annualKwh).toBeLessThan(6000);
   });
 
-  test('Higher PR gives proportionally more generation', () => {
-    const low = calculateAnnualGeneration({ systemKw: 5, performanceRatio: 0.70 } as any);
-    const high = calculateAnnualGeneration({ systemKw: 5, performanceRatio: 0.80 } as any);
+  test('A more efficient inverter gives more generation and a higher performance ratio', () => {
+    const low = calculateAnnualGeneration({ systemKw: 5, inverterSpec: { capacityKw: 5, efficiency: 0.90 } as any });
+    const high = calculateAnnualGeneration({ systemKw: 5, inverterSpec: { capacityKw: 5, efficiency: 0.98 } as any });
     expect(high.annualKwh).toBeGreaterThan(low.annualKwh);
+    expect(high.performanceRatio).toBeGreaterThan(low.performanceRatio);
   });
 
   test('May has highest generation (Delhi June is slightly cooling)', () => {

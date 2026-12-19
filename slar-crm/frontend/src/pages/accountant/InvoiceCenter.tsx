@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { message } from 'antd';
+import { Alert, Popconfirm, message } from 'antd';
 import { ArrowUpRight, Download, Send } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
@@ -28,7 +28,7 @@ const InvoiceCenter: React.FC = () => {
   const [drawerInvoice, setDrawerInvoice] = useState<any>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
-  const { data: invoices = [], isLoading } = useQuery<any[]>({
+  const { data: invoices = [], isLoading, isError, isLoadingError, error } = useQuery<any[]>({
     queryKey: ['finance-invoices'],
     queryFn: () => getAllPages('/invoices'),
     refetchInterval: 30000,
@@ -36,9 +36,8 @@ const InvoiceCenter: React.FC = () => {
 
   const sendMutation = useMutation({
     mutationFn: (id: string) => api.post(`/invoices/${id}/send`),
-    onSuccess: (res: any) => {
-      const msg = res?.data?.message || 'Invoice marked as sent. Email/WhatsApp delivery is coming soon.';
-      message.info(msg);
+    onSuccess: () => {
+      message.success('Invoice marked as sent');
       queryClient.invalidateQueries({ queryKey: ['finance-invoices'] });
     },
     onError: (err) => message.error(errorText(err, 'Could not mark invoice as sent.')),
@@ -147,15 +146,22 @@ const InvoiceCenter: React.FC = () => {
             onClick={() => handleDownloadPdf(r)}
           />
           {!r.sentAt && !['PAID', 'CANCELLED'].includes(statusOf(r)) && (
-            <Button
-              variant="primary"
-              size="compact"
-              loading={sendMutation.isPending && sendMutation.variables === r.id}
-              icon={<Send size={13} strokeWidth={1.5} />}
-              onClick={() => sendMutation.mutate(r.id)}
+            <Popconfirm
+              title="Have you shared this invoice yourself?"
+              description="The CRM does not send it. Download the PDF, share it with the customer, then mark it here."
+              okText="Yes, Mark as Sent"
+              cancelText="Not Yet"
+              onConfirm={() => sendMutation.mutate(r.id)}
             >
-              Mark Sent
-            </Button>
+              <Button
+                variant="primary"
+                size="compact"
+                loading={sendMutation.isPending && sendMutation.variables === r.id}
+                icon={<Send size={13} strokeWidth={1.5} />}
+              >
+                Mark as Sent
+              </Button>
+            </Popconfirm>
           )}
           <Button variant="secondary" size="compact" onClick={() => setDrawerInvoice(r)}>
             View
@@ -176,10 +182,13 @@ const InvoiceCenter: React.FC = () => {
         </p>
       </div>
 
+      {isError && <Alert type="error" showIcon message={errorText(error, 'The invoices could not be loaded')} />}
+
       <DataTable
         columns={columns}
         dataSource={filtered}
         rowKey="id"
+        failed={isLoadingError}
         loading={isLoading}
         onRowClick={(r) => setDrawerInvoice(r)}
         pagination={{ pageSize: 15 }}

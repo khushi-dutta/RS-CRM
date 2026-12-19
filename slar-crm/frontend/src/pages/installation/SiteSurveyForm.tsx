@@ -5,6 +5,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api } from '../../lib/api';
 import { errorText, fileProblem, uploadCustomerFiles } from '../../lib/documents';
+import { clearDraft, readDraft, saveDraft } from '../../lib/draft';
+import { useUnsavedChanges } from '../../hooks/useUnsavedChanges';
+import dayjs from 'dayjs';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Stepper, StickyStepFooter } from '../../components/ui/Stepper';
@@ -118,6 +121,10 @@ const SiteSurveyForm: React.FC = () => {
   const [step, setStep] = useState(0);
   const [form, setForm] = useState<any>(null);
   const [photos, setPhotos] = useState<File[]>([]);
+  const [draftFrom, setDraftFrom] = useState<string | null>(null);
+  const draftName = `survey-${customerId}`;
+  // The answers are kept on this device; photos cannot be
+  useUnsavedChanges(photos.length > 0);
 
   const { data, error, isLoading, refetch } = useQuery({
     queryKey: ['site-survey', customerId],
@@ -138,8 +145,22 @@ const SiteSurveyForm: React.FC = () => {
   );
 
   useEffect(() => {
-    if (data) setForm(initialForm(data));
-  }, [data]);
+    if (!data) return;
+    const draft = readDraft<any>(draftName);
+    if (draft && (data.stage === 'SURVEY' || data.stage === 'MATERIAL')) {
+      setForm({ ...draft.value, items: draft.value.items.map((i: Part) => newPart(i)) });
+      setDraftFrom(draft.savedAt);
+    } else {
+      setForm(initialForm(data));
+    }
+  }, [data, draftName]);
+
+  const startOver = () => {
+    clearDraft(draftName);
+    setDraftFrom(null);
+    setForm(initialForm(data));
+    setStep(0);
+  };
 
   const submit = useMutation({
     mutationFn: async () => {
@@ -156,6 +177,7 @@ const SiteSurveyForm: React.FC = () => {
       });
     },
     onSuccess: () => {
+      clearDraft(draftName);
       message.success('Site survey saved. The warehouse has the parts list.');
       ['installation-my-customers', 'installation-route', 'customer'].forEach((key) =>
         queryClient.invalidateQueries({ queryKey: [key] })
@@ -199,7 +221,11 @@ const SiteSurveyForm: React.FC = () => {
     );
   }
 
-  const set = (changes: any) => setForm({ ...form, ...changes });
+  const set = (changes: any) => {
+    const next = { ...form, ...changes };
+    setForm(next);
+    saveDraft(draftName, next);
+  };
   const setPart = (key: number, changes: Partial<Part>) =>
     set({ items: form.items.map((i: Part) => (i.key === key ? { ...i, ...changes } : i)) });
   const totalArea = (form.length || 0) * (form.width || 0);
@@ -255,6 +281,15 @@ const SiteSurveyForm: React.FC = () => {
           {data.proposal && ` · Sold: ${data.proposal.systemSizeKw} kW, ${data.proposal.panelCount} panels`}
         </p>
       </div>
+
+      {draftFrom && (
+        <Alert
+          type="warning"
+          showIcon
+          message={`These are your unsent answers from ${dayjs(draftFrom).format('D MMM, h:mm A')}. Add your photos again if you had chosen any.`}
+          action={<Button variant="secondary" size="compact" onClick={startOver}>Start Over</Button>}
+        />
+      )}
 
       {data.stage === 'MATERIAL' && (
         <Alert type="info" showIcon message="This survey was already submitted. Edits remain open until the warehouse dispatches parts." />

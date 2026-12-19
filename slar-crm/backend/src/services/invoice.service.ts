@@ -12,7 +12,6 @@
 
 import PDFDocument from 'pdfkit';
 import QRCode from 'qrcode';
-import { PassThrough } from 'stream';
 
 export interface InvoiceLineItem {
   description: string;
@@ -109,7 +108,7 @@ export async function generateInvoicePDF(data: InvoiceData): Promise<Buffer> {
     // ── INVOICE META ─────────────────────────────────────────────────────────
     doc.y = 96;
     doc.fillColor('#1e293b').fontSize(9).font('Helvetica-Bold');
-    const metaCol1 = PX, metaCol2 = PX + W / 2 + 8;
+    const metaCol2 = PX + W / 2 + 8;
 
     // Customer box
     doc.rect(PX, 96, W / 2 - 4, 90).strokeColor('#e2e8f0').stroke();

@@ -1,18 +1,34 @@
+import { useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { Card, Row, Col, Statistic, Tag, Divider, Spin, Alert, Button } from 'antd';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Card, Row, Col, Statistic, Tag, Divider, Spin, Alert, Button, Modal, Typography, message } from 'antd';
 import { 
-  Sun, Zap, DollarSign, TrendingUp, Leaf, Calendar,
-  Award, Shield, Phone, Mail, MapPin 
+  Sun, Zap, IndianRupee, TrendingUp, Leaf, Calendar,
+  Award, CheckCircle2, Download, Shield, Phone, Mail
 } from 'lucide-react';
 import ProposalChatbot from '../../components/proposal/ProposalChatbot';
 import { api } from '../../lib/api';
+import { errorText, saveFile } from '../../lib/documents';
+
+const formatDay = (date: string) =>
+  new Date(date).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' });
+const rupees = (amount?: number | null) => `₹${Math.round(amount || 0).toLocaleString('en-IN')}`;
+
+/** One line of the proposal. Nothing is shown for a value the proposal does not have. */
+const Spec = ({ label, value }: { label: string; value?: React.ReactNode }) =>
+  value ? (
+    <div className="flex justify-between gap-4 border-b pb-2">
+      <Text strong>{label}</Text>
+      <Text className="text-right">{value}</Text>
+    </div>
+  ) : null;
 
 const { Title, Text, Paragraph } = Typography;
-import { Typography } from 'antd';
 
 export default function ProposalViewer() {
   const { token } = useParams<{ token: string }>();
+  const queryClient = useQueryClient();
+  const [downloading, setDownloading] = useState(false);
 
   const { data: proposal, isLoading, error } = useQuery({
     queryKey: ['public-proposal', token],
@@ -20,10 +36,46 @@ export default function ProposalViewer() {
     retry: false,
   });
 
+  const accept = useMutation({
+    mutationFn: () => api.post(`/proposals/public/${token}/accept`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['public-proposal', token] }),
+    onError: (err) => {
+      message.error(errorText(err, 'Your answer was not saved. Please try again.'));
+      queryClient.invalidateQueries({ queryKey: ['public-proposal', token] });
+    },
+  });
+
+  const downloadPdf = async () => {
+    setDownloading(true);
+    try {
+      const res = await api.get(`/proposals/public/${token}/pdf`, { responseType: 'blob' });
+      saveFile(res.data, `Solar-proposal-v${proposal.versionNumber}.pdf`);
+    } catch {
+      message.error('The PDF could not be downloaded. Please try again.');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
   if (isLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
         <Spin size="large" />
+      </div>
+    );
+  }
+
+  // Only the server can say that a link is not valid
+  if (error && (error as any).response?.status !== 404) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50 p-6">
+        <Alert
+          message="Could not load the proposal"
+          description={errorText(error, 'Please try again in a moment.')}
+          type="warning"
+          showIcon
+          action={<Button onClick={() => queryClient.invalidateQueries({ queryKey: ['public-proposal', token] })}>Try Again</Button>}
+        />
       </div>
     );
   }
@@ -43,6 +95,18 @@ export default function ProposalViewer() {
 
   const customer = proposal.customer || proposal.lead;
   const salesperson = proposal.creator;
+  const company = proposal.company || {};
+  const superseded = proposal.status === 'SUPERSEDED';
+  const expired = new Date(proposal.validUntil) < new Date();
+
+  const askAccept = () =>
+    Modal.confirm({
+      title: 'Accept this proposal?',
+      content: `${proposal.systemSizeKw} kW for ${rupees(proposal.netCost)} after subsidy. ${salesperson.name} will contact you about the next steps. Nothing is paid now.`,
+      okText: 'Yes, I Accept',
+      cancelText: 'Not Yet',
+      onOk: () => accept.mutateAsync().catch(() => undefined),
+    });
 
   return (
     <div className="min-h-screen bg-[#F5F5F7]">
@@ -50,8 +114,14 @@ export default function ProposalViewer() {
       <div className="bg-[#1D1D1F] text-white py-10">
         <div className="max-w-6xl mx-auto px-6">
           <div className="flex items-center gap-3 mb-4">
-            <Sun size={40} />
+            {company.logoDataUrl ? (
+              <img src={company.logoDataUrl} alt="" className="h-14 max-w-[140px] object-contain bg-white rounded-lg p-1.5" />
+            ) : (
+              <Sun size={40} />
+            )}
             <div>
+              {company.name && <div className="text-base font-semibold text-white">{company.name}</div>}
+              {proposal.tagline && <div className="text-sm text-blue-100">{proposal.tagline}</div>}
               <Title level={2} className="!text-white !mb-0">
                 Solar Installation Proposal
               </Title>
@@ -72,18 +142,55 @@ export default function ProposalViewer() {
             </Tag>
             <Tag color="blue" className="text-base px-4 py-1">
               <Calendar size={16} className="inline mr-1" />
-              {new Date(proposal.createdAt).toLocaleDateString('en-IN', {
-                day: 'numeric',
-                month: 'long',
-                year: 'numeric',
-              })}
+              {formatDay(proposal.sentAt || proposal.createdAt)}
             </Tag>
+          </div>
+
+          <div className="flex flex-wrap gap-3 mt-6">
+            {proposal.canAccept && (
+              <Button type="primary" size="large" icon={<CheckCircle2 size={18} />} loading={accept.isPending} onClick={askAccept}>
+                Accept Proposal
+              </Button>
+            )}
+            <Button size="large" icon={<Download size={18} />} loading={downloading} onClick={downloadPdf}>
+              Download PDF
+            </Button>
           </div>
         </div>
       </div>
 
       {/* Main Content */}
       <div className="max-w-6xl mx-auto px-6 py-8 space-y-6">
+        {superseded && (
+          <Alert
+            type="warning"
+            showIcon
+            message="This proposal was replaced by a newer version"
+            description={proposal.newerToken ? 'The price and the system below are no longer valid.' : `The price and the system below are no longer valid. Please ask ${salesperson.name} for the new one.`}
+            action={
+              proposal.newerToken ? (
+                <Button type="primary" href={`/proposal/view/${proposal.newerToken}`}>Open the New Version</Button>
+              ) : undefined
+            }
+          />
+        )}
+        {proposal.status === 'ACCEPTED' && (
+          <Alert
+            type="success"
+            showIcon
+            message="This proposal is accepted"
+            description={`Thank you. ${salesperson.name} will contact you about the next steps.`}
+          />
+        )}
+        {proposal.status === 'SENT' && expired && (
+          <Alert
+            type="warning"
+            showIcon
+            message={`The price in this proposal was valid until ${formatDay(proposal.validUntil)}`}
+            description={`Please ask ${salesperson.name} for a new one.`}
+          />
+        )}
+
         {/* Key Metrics */}
         <Row gutter={[16, 16]}>
           <Col xs={24} sm={12} md={6}>
@@ -123,8 +230,8 @@ export default function ProposalViewer() {
             <Card className="text-center shadow-md hover:shadow-lg transition">
               <Statistic
                 title="Yearly Generation"
-                value={proposal.annualGeneration ?? '-'}
-                suffix="kWh"
+                value={proposal.annualGeneration || 'On request'}
+                suffix={proposal.annualGeneration ? 'kWh' : undefined}
                 prefix={<TrendingUp size={24} />}
                 valueStyle={{ color: '#eb2f96' }}
               />
@@ -137,81 +244,53 @@ export default function ProposalViewer() {
           <Row gutter={[24, 16]}>
             <Col xs={24} md={12}>
               <div className="space-y-3">
-                <div className="flex justify-between border-b pb-2">
-                  <Text strong>Solar Panels</Text>
-                  <Text>{proposal.panelBrand} {proposal.panelModel}</Text>
-                </div>
-                <div className="flex justify-between border-b pb-2">
-                  <Text strong>Panel Count</Text>
-                  <Text>{proposal.panelCount} panels × {proposal.panelWattage}W</Text>
-                </div>
-                <div className="flex justify-between border-b pb-2">
-                  <Text strong>Inverter</Text>
-                  <Text>{proposal.inverterBrand} {proposal.inverterModel}</Text>
-                </div>
-                <div className="flex justify-between border-b pb-2">
-                  <Text strong>Inverter Capacity</Text>
-                  <Text>{proposal.inverterCapacity} kW</Text>
-                </div>
+                <Spec label="Solar Panels" value={[proposal.panelBrand, proposal.panelModel].filter(Boolean).join(' ')} />
+                <Spec label="Panel Count" value={`${proposal.panelCount} panels × ${proposal.panelWattage}W`} />
+                <Spec label="Inverter" value={[proposal.inverterBrand, proposal.inverterModel].filter(Boolean).join(' ')} />
+                <Spec label="Inverter Capacity" value={proposal.inverterCapacity ? `${proposal.inverterCapacity} kW` : null} />
               </div>
             </Col>
             <Col xs={24} md={12}>
               <div className="space-y-3">
-                <div className="flex justify-between border-b pb-2">
-                  <Text strong>Structure Type</Text>
-                  <Text>{proposal.structureType || 'Standard'}</Text>
-                </div>
-                <div className="flex justify-between border-b pb-2">
-                  <Text strong>Roof Type</Text>
-                  <Text>{proposal.roofType || 'Not specified'}</Text>
-                </div>
-                <div className="flex justify-between border-b pb-2">
-                  <Text strong>DCR Compliant</Text>
-                  <Text>{proposal.isDCR ? 'Yes' : 'No'}</Text>
-                </div>
-                <div className="flex justify-between border-b pb-2">
-                  <Text strong>Annual Generation</Text>
-                  <Text className="text-green-600 font-semibold">
-                    {proposal.annualGeneration?.toLocaleString('en-IN')} kWh/year
-                  </Text>
-                </div>
+                <Spec label="Structure Type" value={proposal.structureType} />
+                <Spec label="Roof Type" value={proposal.roofType} />
+                <Spec label="DCR Compliant" value={proposal.isDCR ? 'Yes' : 'No'} />
+                <Spec label="Annual Generation" value={proposal.annualGeneration ? `${proposal.annualGeneration.toLocaleString('en-IN')} kWh/year` : null} />
               </div>
             </Col>
           </Row>
         </Card>
 
         {/* Financial Breakdown */}
-        <Card title={<><DollarSign className="inline mr-2" />Financial Details</>} className="shadow-md">
+        <Card title={<><IndianRupee className="inline mr-2" />Financial Details</>} className="shadow-md">
           <div className="space-y-4">
             <div className="flex justify-between text-lg">
               <Text>Total System Cost</Text>
-              <Text strong>₹{proposal.totalCost?.toLocaleString('en-IN')}</Text>
+              <Text strong>{rupees(proposal.totalCost)}</Text>
             </div>
             <div className="flex justify-between text-lg text-green-600">
               <Text className="text-green-600">Subsidy Amount</Text>
-              <Text strong>- ₹{(proposal.subsidyAmount || 0).toLocaleString('en-IN')}</Text>
+              <Text strong>{proposal.subsidyAmount ? `- ${rupees(proposal.subsidyAmount)}` : '₹0'}</Text>
             </div>
             <Divider className="!my-2" />
             <div className="flex justify-between text-xl">
               <Text strong>Net Cost (After Subsidy)</Text>
               <Text strong className="text-blue-600">
-                ₹{proposal.netCost?.toLocaleString('en-IN')}
+                {rupees(proposal.netCost)}
               </Text>
             </div>
 
-            {proposal.loanApplicable && (
+            {proposal.loanApplicable && (proposal.loanAmount || proposal.emi || proposal.loanTenure) && (
               <>
                 <Divider />
                 <div className="bg-blue-50 rounded-lg p-4 space-y-2">
                   <Text strong className="text-blue-800">Loan Details</Text>
-                  <div className="flex justify-between">
-                    <Text>Monthly EMI</Text>
-                    <Text strong>₹{proposal.emi?.toLocaleString('en-IN')}</Text>
-                  </div>
-                  <div className="flex justify-between">
-                    <Text>Loan Tenure</Text>
-                    <Text>{Math.round(proposal.loanTenure / 12)} years</Text>
-                  </div>
+                  <Spec label="Loan Amount" value={proposal.loanAmount ? rupees(proposal.loanAmount) : null} />
+                  <Spec label="Monthly EMI" value={proposal.emi ? rupees(proposal.emi) : null} />
+                  <Spec
+                    label="Loan Tenure"
+                    value={proposal.loanTenure ? (proposal.loanTenure % 12 ? `${proposal.loanTenure} months` : `${proposal.loanTenure / 12} year${proposal.loanTenure === 12 ? '' : 's'}`) : null}
+                  />
                 </div>
               </>
             )}
@@ -219,7 +298,7 @@ export default function ProposalViewer() {
         </Card>
 
         {/* Environmental Impact */}
-        <Card title={<><Leaf className="inline mr-2" />Environmental Impact</>} className="shadow-md bg-green-50">
+        {proposal.co2Savings > 0 && <Card title={<><Leaf className="inline mr-2" />Environmental Impact</>} className="shadow-md bg-green-50">
           <Row gutter={[24, 16]}>
             <Col xs={24} md={12}>
               <div className="text-center p-4">
@@ -244,35 +323,29 @@ export default function ProposalViewer() {
               </div>
             </Col>
           </Row>
-        </Card>
+        </Card>}
 
         {/* Warranty Information */}
-        <Card title={<><Shield className="inline mr-2" />Warranty & Support</>} className="shadow-md">
-          <Row gutter={[24, 16]}>
-            <Col xs={24} md={8}>
-              <div className="text-center p-4 bg-blue-50 rounded-lg">
-                <Award size={32} className="mx-auto text-blue-600 mb-2" />
-                <Text strong className="block">Solar Panels</Text>
-                <Text className="text-sm">25-year performance</Text>
-                <Text className="text-sm block">10-year product</Text>
-              </div>
-            </Col>
-            <Col xs={24} md={8}>
-              <div className="text-center p-4 bg-green-50 rounded-lg">
-                <Award size={32} className="mx-auto text-green-600 mb-2" />
-                <Text strong className="block">Inverter</Text>
-                <Text className="text-sm">5-year warranty</Text>
-              </div>
-            </Col>
-            <Col xs={24} md={8}>
-              <div className="text-center p-4 bg-yellow-50 rounded-lg">
-                <Award size={32} className="mx-auto text-yellow-600 mb-2" />
-                <Text strong className="block">Installation</Text>
-                <Text className="text-sm">1-year workmanship</Text>
-              </div>
-            </Col>
-          </Row>
-        </Card>
+        {proposal.warranty?.length > 0 && (
+          <Card title={<><Shield className="inline mr-2" />Warranty & Support</>} className="shadow-md">
+            <Row gutter={[24, 16]}>
+              {proposal.warranty.map((line: string) => (
+                <Col key={line} xs={24} md={proposal.warranty.length > 2 ? 8 : 12}>
+                  <div className="text-center p-4 bg-blue-50 rounded-lg h-full">
+                    <Award size={32} className="mx-auto text-blue-600 mb-2" />
+                    <Text className="text-sm">{line}</Text>
+                  </div>
+                </Col>
+              ))}
+            </Row>
+          </Card>
+        )}
+
+        {proposal.terms && (
+          <Card title="Terms & Conditions" className="shadow-md">
+            <Paragraph className="whitespace-pre-line !mb-0">{proposal.terms}</Paragraph>
+          </Card>
+        )}
 
         {/* Contact Information */}
         <Card title="Your Solar Consultant" className="shadow-md">
@@ -283,22 +356,16 @@ export default function ProposalViewer() {
             <div className="flex-1">
               <Text strong className="text-lg block">{salesperson.name}</Text>
               <div className="flex flex-wrap gap-4 mt-2">
-                <Button 
-                  type="link" 
-                  icon={<Phone size={16} />}
-                  onClick={() => window.open(`tel:${salesperson.phone}`)}
-                  className="!p-0"
-                >
-                  {salesperson.phone}
-                </Button>
-                <Button 
-                  type="link" 
-                  icon={<Mail size={16} />}
-                  onClick={() => window.open(`mailto:${salesperson.email}`)}
-                  className="!p-0"
-                >
-                  {salesperson.email}
-                </Button>
+                {salesperson.phone && (
+                  <Button type="link" icon={<Phone size={16} />} href={`tel:${salesperson.phone}`} className="!p-0">
+                    {salesperson.phone}
+                  </Button>
+                )}
+                {salesperson.email && (
+                  <Button type="link" icon={<Mail size={16} />} href={`mailto:${salesperson.email}`} className="!p-0">
+                    {salesperson.email}
+                  </Button>
+                )}
               </div>
             </div>
           </div>
@@ -306,9 +373,17 @@ export default function ProposalViewer() {
 
         {/* Footer */}
         <div className="text-center text-gray-500 text-sm py-6">
-          <Text type="secondary">
-            This proposal is valid for 30 days from the date of generation.
-          </Text>
+          {!superseded && proposal.status !== 'ACCEPTED' && (
+            <Text type="secondary" className="block">
+              {expired ? 'This proposal was valid until' : 'This proposal is valid until'} {formatDay(proposal.validUntil)}.
+            </Text>
+          )}
+          {proposal.footerText && <Text type="secondary" className="block mt-1">{proposal.footerText}</Text>}
+          {company.name && (
+            <Text type="secondary" className="block mt-1">
+              {[company.name, company.phone, company.email].filter(Boolean).join(' · ')}
+            </Text>
+          )}
         </div>
       </div>
 

@@ -61,7 +61,7 @@ export const SlideOverDrawer: React.FC<SlideOverDrawerProps> = ({
       onClose={onClose}
       width={width}
       closable={false}
-      destroyOnClose={false}
+      destroyOnHidden={false}
       styles={{
         header: { display: 'none' },
         body: { padding: 0, display: 'flex', flexDirection: 'column', height: '100%' },
@@ -72,7 +72,7 @@ export const SlideOverDrawer: React.FC<SlideOverDrawerProps> = ({
       <div className="shrink-0 bg-white dark:bg-[#1C1C1E] border-b border-[rgba(0,0,0,0.07)] dark:border-white/10 px-4 sm:px-6 pt-4 sm:pt-5 pb-3.5 sm:pb-4">
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
-            <h2 className="text-[17px] font-semibold tracking-[-0.015em] text-[#1D1D1F] dark:text-[#F5F5F7] m-0 truncate">
+            <h2 className="text-[17px] font-semibold tracking-[-0.015em] text-[#1D1D1F] dark:text-[#F5F5F7] m-0 break-words">
               {title}
             </h2>
             {subtitle && (

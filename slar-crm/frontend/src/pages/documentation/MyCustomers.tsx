@@ -27,7 +27,7 @@ const MyCustomers: React.FC = () => {
   const [dates, setDates] = useState<any>(null);
   const [selectedCustomer, setSelectedCustomer] = useState<any>(null);
 
-  const { data: customerData = [], isLoading, isError } = useQuery({
+  const { data: customerData = [], isLoading, isError, isLoadingError } = useQuery({
     queryKey: ['documentation-my-customers'],
     queryFn: async () => {
       const res = await backendApi.get('/documentation/my-customers');
@@ -176,16 +176,18 @@ const MyCustomers: React.FC = () => {
       title: 'Action',
       key: 'action',
       align: 'right' as const,
+      // Stays in view on a narrow screen while the other columns scroll
+      fixed: 'right' as const,
       render: (_: any, record: any) => (
         <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
           <Button
             variant="ghost"
-            size="compact"
-            icon={<Eye size={13} strokeWidth={1.5} />}
+            size="icon"
+            tooltip="Customer record"
+            aria-label={`Open the record of ${record.name}`}
+            icon={<Eye size={14} strokeWidth={1.5} />}
             onClick={() => navigate(`/customer/${record.id}`)}
-          >
-            Record
-          </Button>
+          />
           <Button
             variant="primary"
             size="compact"
@@ -214,6 +216,7 @@ const MyCustomers: React.FC = () => {
         columns={columns}
         dataSource={filteredData}
         rowKey="id"
+        failed={isLoadingError}
         loading={isLoading}
         onRowClick={(record) => setSelectedCustomer(record)}
         pagination={{ pageSize: 12 }}

@@ -15,6 +15,7 @@ import { DataTable } from '../../components/ui/DataTable';
 import { Button } from '../../components/ui/Button';
 import { StatusBadge } from '../../components/ui/Badge';
 import { SlideOverDrawer } from '../../components/ui/SlideOverDrawer';
+import { LoadError } from '../../components/ui/LoadError';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
 const { RangePicker } = DatePicker;
@@ -101,7 +102,7 @@ export default function LeadsBoard() {
   const filterKey = JSON.stringify(filters);
   useEffect(() => setPage(1), [filterKey]);
 
-  const { data, isFetching, isPlaceholderData } = useQuery({
+  const leadsQuery = useQuery({
     queryKey: ['sales-leads', filterKey, page, pageSize],
     queryFn: async () => {
       const res = await backendApi.get('/leads', { params: { ...filters, page, limit: pageSize } });
@@ -109,6 +110,7 @@ export default function LeadsBoard() {
     },
     placeholderData: keepPreviousData,
   });
+  const { data, isFetching, isPlaceholderData } = leadsQuery;
 
   const leads = data?.leads || [];
   const total = data?.total || 0;
@@ -166,7 +168,6 @@ export default function LeadsBoard() {
         <div className="flex flex-col gap-0.5 text-[12.5px]" onClick={(e) => e.stopPropagation()}>
           <a
             href={`tel:${record.phone}`}
-            onClick={() => logInteraction(record)}
             className="inline-flex items-center gap-1.5 text-[#1D1D1F] dark:text-[#F5F5F7] hover:text-[#0071E3] tabular-nums w-fit"
           >
             <Phone size={12} strokeWidth={1.5} className="text-[#86868B]" />
@@ -175,7 +176,6 @@ export default function LeadsBoard() {
           {record.email && (
             <a
               href={`mailto:${record.email}`}
-              onClick={() => logInteraction(record)}
               className="inline-flex items-center gap-1.5 text-[#6E6E73] hover:text-[#0071E3] w-fit"
             >
               <Mail size={12} strokeWidth={1.5} className="text-[#86868B]" />
@@ -263,11 +263,14 @@ export default function LeadsBoard() {
         </p>
       </div>
 
+      <LoadError queries={[leadsQuery]} message="The leads could not be loaded" />
+
       <DataTable
         columns={columns}
         dataSource={leads}
         rowKey="id"
         loading={isFetching && (!data || isPlaceholderData)}
+        failed={leadsQuery.isLoadingError}
         onRowClick={(record) => setDrawerLead(record)}
         pagination={{
           current: page,
@@ -292,12 +295,15 @@ export default function LeadsBoard() {
             { key: 'ALL', label: 'All' },
             { key: 'NEW', label: 'New' },
             { key: 'FOLLOW_UP', label: 'Follow-up' },
+            { key: 'VISIT_SCHEDULED', label: 'Visit Scheduled' },
             { key: 'PROPOSAL_SENT', label: 'Proposal' },
+            { key: 'NEGOTIATION', label: 'Negotiation' },
             { key: 'WON', label: 'Won' },
+            { key: 'LOST', label: 'Lost' },
           ],
           filters: (
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-              <RangePicker onChange={(dates) => setDateRange(dates)} />
+              <RangePicker className="w-full sm:w-auto" onChange={(dates) => setDateRange(dates)} />
               <Select
                 allowClear
                 placeholder="Zone"
@@ -319,7 +325,7 @@ export default function LeadsBoard() {
             </div>
           ),
           rightExtra: (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button variant="secondary" size="compact" icon={<Upload size={13} strokeWidth={1.5} />} onClick={() => setUploadModalVisible(true)}>
                 Import
               </Button>

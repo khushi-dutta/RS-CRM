@@ -869,7 +869,7 @@ describe('Phase 6: E2E Lifecycle, Access Rules, Pagination & Redis Resilience', 
     const instRes = await request(app)
       .post(`/api/installation/${customerId}/complete`)
       .set('Authorization', `Bearer ${instToken}`)
-      .send({ notes: 'Earthing and net metering complete' });
+      .send({ notes: 'Earthing and net metering complete', checks: ['structures', 'panels', 'wiring', 'inverter', 'testing', 'demo'] });
     expect(instRes.status).toBe(200);
     expect(customers.get(customerId).status).toBe('INSTALLATION_DONE');
 

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Form, Input, InputNumber, Modal, Select, message } from 'antd';
-import { ArrowDownToLine, ArrowUpToLine, Download, History, Plus } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpToLine, Download, History, Pencil, Plus } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../lib/api';
@@ -27,16 +27,18 @@ const StockInventory: React.FC = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState('ALL');
+  const [level, setLevel] = useState('ALL');
   const [searchText, setSearchText] = useState('');
   const [selected, setSelected] = useState<any>(null);
   const [drawerItem, setDrawerItem] = useState<any>(null);
   const [addOpen, setAddOpen] = useState(false);
+  const [editing, setEditing] = useState<any>(null);
   const [form] = Form.useForm();
   const [addForm] = Form.useForm();
   const type = Form.useWatch('type', form);
   const quantity = Form.useWatch('quantity', form) || 0;
 
-  const { data: stock = [], isLoading, isError } = useQuery<any[]>({
+  const { data: stock = [], isLoading, isError, isLoadingError } = useQuery<any[]>({
     queryKey: ['warehouse-stock'],
     queryFn: async () => (await api.get('/warehouse/stock')).data.data,
   });
@@ -60,13 +62,14 @@ const StockInventory: React.FC = () => {
   });
 
   const add = useMutation({
-    mutationFn: (values: any) => api.post('/warehouse/stock', values),
+    mutationFn: (values: any) =>
+      editing ? api.put(`/warehouse/stock/${editing.id}`, values) : api.post('/warehouse/stock', values),
     onSuccess: () => {
-      message.success('Item added');
+      message.success(editing ? 'Item updated' : 'Item added');
       setAddOpen(false);
       refresh();
     },
-    onError: (err) => message.error(errorText(err, 'The item was not added. Please try again.')),
+    onError: (err) => message.error(errorText(err, 'The item was not saved. Please try again.')),
   });
 
   const openChange = (item: any, changeType: string) => {
@@ -77,6 +80,15 @@ const StockInventory: React.FC = () => {
 
   const openAdd = () => {
     addForm.resetFields();
+    setEditing(null);
+    setAddOpen(true);
+  };
+
+  const openEdit = (item: any) => {
+    addForm.resetFields();
+    addForm.setFieldsValue(item);
+    setEditing(item);
+    setDrawerItem(null);
     setAddOpen(true);
   };
 
@@ -100,7 +112,10 @@ const StockInventory: React.FC = () => {
 
   const search = searchText.trim().toLowerCase();
   const items = stock.filter(
-    (item) => (activeTab === 'ALL' || item.category === activeTab) && `${item.name} ${item.sku}`.toLowerCase().includes(search)
+    (item) =>
+      (activeTab === 'ALL' || item.category === activeTab) &&
+      (level === 'ALL' || (level === 'NEEDED' ? item.isLowStock || item.isOutOfStock : statusOf(item) === level)) &&
+      `${item.name} ${item.sku}`.toLowerCase().includes(search)
   );
   const newQuantity = (selected?.quantity || 0) + (type === 'OUT' ? -quantity : quantity);
 
@@ -156,6 +171,15 @@ const StockInventory: React.FC = () => {
           <Button
             variant="ghost"
             size="icon"
+            tooltip="Edit details"
+            aria-label={`Edit ${item.sku}`}
+            icon={<Pencil size={14} strokeWidth={1.5} />}
+            onClick={() => openEdit(item)}
+          />
+          <Button
+            variant="ghost"
+            size="icon"
+            tooltip="History"
             aria-label={`History of ${item.sku}`}
             icon={<History size={14} strokeWidth={1.5} />}
             onClick={() => navigate(`/warehouse/history?search=${encodeURIComponent(item.sku)}`)}
@@ -180,6 +204,7 @@ const StockInventory: React.FC = () => {
         columns={columns}
         dataSource={items}
         rowKey="id"
+        failed={isLoadingError}
         loading={isLoading}
         onRowClick={(item) => setDrawerItem(item)}
         pagination={{ pageSize: 12 }}
@@ -194,6 +219,21 @@ const StockInventory: React.FC = () => {
           activeTab,
           onTabChange: setActiveTab,
           tabs: [{ key: 'ALL', label: 'All' }, ...CATEGORIES.map((c) => ({ key: c.value, label: c.label }))],
+          filters: (
+            <Select
+              value={level}
+              onChange={setLevel}
+              className="w-full sm:w-auto min-w-[170px]"
+              aria-label="Stock level"
+              options={[
+                { value: 'ALL', label: 'Any stock level' },
+                { value: 'NEEDED', label: 'Low or out of stock' },
+                { value: 'LOW_STOCK', label: 'Low stock' },
+                { value: 'OUT_OF_STOCK', label: 'Out of stock' },
+                { value: 'IN_STOCK', label: 'In stock' },
+              ]}
+            />
+          ),
           rightExtra: (
             <Button
               variant="secondary"
@@ -239,7 +279,7 @@ const StockInventory: React.FC = () => {
                 <div className="text-[20px] font-semibold mt-1">{drawerItem.lowStockThreshold} {drawerItem.unit}</div>
               </div>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <Button variant="primary" icon={<ArrowDownToLine size={14} />} onClick={() => { openChange(drawerItem, 'IN'); setDrawerItem(null); }}>
                 Stock In
               </Button>
@@ -248,6 +288,9 @@ const StockInventory: React.FC = () => {
               </Button>
               <Button variant="ghost" icon={<History size={14} />} onClick={() => navigate(`/warehouse/history?search=${encodeURIComponent(drawerItem.sku)}`)}>
                 View History
+              </Button>
+              <Button variant="ghost" icon={<Pencil size={14} />} onClick={() => openEdit(drawerItem)}>
+                Edit Details
               </Button>
             </div>
           </div>
@@ -313,7 +356,7 @@ const StockInventory: React.FC = () => {
       </Modal>
 
       <Modal
-        title="Add Stock Item"
+        title={editing ? `Edit ${editing.sku}` : 'Add Stock Item'}
         open={addOpen}
         onCancel={() => setAddOpen(false)}
         footer={null}
@@ -331,10 +374,10 @@ const StockInventory: React.FC = () => {
           <Form.Item
             name="sku"
             label="SKU"
-            extra="Match the installer BOM SKU so parts link automatically at dispatch."
+            extra={editing ? 'Surveys and dispatches use this SKU, so it stays the same.' : 'Match the installer BOM SKU so parts link automatically at dispatch.'}
             rules={[{ required: true, whitespace: true, message: 'Enter the SKU' }]}
           >
-            <Input maxLength={60} className="font-mono" />
+            <Input maxLength={60} className="font-mono" disabled={!!editing} />
           </Form.Item>
           <Form.Item name="name" label="Item Name" rules={[{ required: true, whitespace: true, message: 'Enter the name' }]}>
             <Input maxLength={200} />
@@ -346,8 +389,8 @@ const StockInventory: React.FC = () => {
             <Form.Item name="unit" label="Unit" rules={[{ required: true, whitespace: true, message: 'Enter the unit' }]}>
               <Input maxLength={20} />
             </Form.Item>
-            <Form.Item name="quantity" label="Quantity in Stock" rules={[{ required: true, message: 'Enter quantity' }]}>
-              <InputNumber className="w-full tabular-nums" min={0} />
+            <Form.Item name="quantity" label="Quantity in Stock" extra={editing && 'Change it with In, Out or an adjustment.'} rules={[{ required: true, message: 'Enter quantity' }]}>
+              <InputNumber className="w-full tabular-nums" min={0} disabled={!!editing} />
             </Form.Item>
             <Form.Item name="lowStockThreshold" label="Low Stock Threshold" rules={[{ required: true, message: 'Enter level' }]}>
               <InputNumber className="w-full tabular-nums" min={0} />
@@ -358,7 +401,7 @@ const StockInventory: React.FC = () => {
               Cancel
             </Button>
             <Button variant="primary" type="submit" loading={add.isPending}>
-              Add Item
+              {editing ? 'Save Changes' : 'Add Item'}
             </Button>
           </div>
         </Form>

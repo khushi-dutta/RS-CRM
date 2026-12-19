@@ -7,14 +7,15 @@ import { formatDistanceToNow, format } from 'date-fns';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { StatusBadge } from '../../components/ui/Badge';
+import { LoadError } from '../../components/ui/LoadError';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
 const { Option } = Select;
 
 const NotificationsPage: React.FC = () => {
-  const { notifications, unreadCount, markAsRead, markAllAsRead } = useNotifications();
-  useLoadNotifications(100);
+  const { notifications, unreadCount, open, markAllAsRead, hasMore, loadMore, loadingMore } = useNotifications();
+  const { failed, retry } = useLoadNotifications(100);
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('ALL');
 
@@ -94,7 +95,13 @@ const NotificationsPage: React.FC = () => {
         </div>
       </Card>
 
+      <LoadError
+        queries={[{ isError: !!failed, error: failed, isFetching: false, refetch: retry }]}
+        message="Your notifications could not be loaded"
+      />
+
       {filtered.length === 0 ? (
+        !failed && (
         <Card>
           <EmptyState
             icon={<Bell size={20} strokeWidth={1.5} />}
@@ -102,6 +109,7 @@ const NotificationsPage: React.FC = () => {
             description="Notifications will appear here when updates arrive."
           />
         </Card>
+        )
       ) : (
         sortedDays.map((day) => (
           <div key={day} className="space-y-2.5">
@@ -113,7 +121,7 @@ const NotificationsPage: React.FC = () => {
                 {grouped[day].map((n) => (
                   <div
                     key={n.id}
-                    onClick={() => markAsRead(n.id)}
+                    onClick={() => open(n)}
                     className={`flex items-start justify-between gap-4 px-5 py-3.5 cursor-pointer hover:bg-[#F5F5F7] dark:hover:bg-white/5 transition-colors ${
                       !n.isRead ? 'bg-[rgba(0,113,227,0.04)]' : ''
                     }`}
@@ -137,6 +145,12 @@ const NotificationsPage: React.FC = () => {
             </Card>
           </div>
         ))
+      )}
+
+      {hasMore && (
+        <div className="text-center">
+          <Button variant="secondary" loading={loadingMore} onClick={loadMore}>Show Older</Button>
+        </div>
       )}
     </div>
   );

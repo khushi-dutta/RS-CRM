@@ -37,7 +37,7 @@ const Dashboard: React.FC = () => {
     ),
   });
 
-  const { data: customers = [], isLoading: customersLoading, isError } = useQuery<any[]>({
+  const { data: customers = [], isLoading: customersLoading, isError, isLoadingError } = useQuery<any[]>({
     queryKey: ['documentation-my-customers', 'dashboard'],
     queryFn: async () => (await backendApi.get('/documentation/my-customers')).data.data,
     refetchInterval: 30000,
@@ -75,8 +75,8 @@ const Dashboard: React.FC = () => {
       </div>
 
       <KpiStrip cols={4}>
-        <KpiCard label="Total Customers" value={stats.total} loading={customersLoading} icon={<Users size={16} strokeWidth={1.5} />} />
-        <KpiCard
+        <KpiCard failed={isLoadingError} label="Total Customers" value={stats.total} loading={customersLoading} icon={<Users size={16} strokeWidth={1.5} />} />
+        <KpiCard failed={isLoadingError}
           label="Complete"
           value={stats.complete}
           loading={customersLoading}
@@ -84,8 +84,8 @@ const Dashboard: React.FC = () => {
           trendVariant="success"
           icon={<CheckCircle2 size={16} strokeWidth={1.5} />}
         />
-        <KpiCard label="In Progress" value={stats.inProgress} loading={customersLoading} trend="Active filings" trendVariant="warning" icon={<Clock size={16} strokeWidth={1.5} />} />
-        <KpiCard label="Not Started" value={stats.notStarted} loading={customersLoading} trend={stats.notStarted > 0 ? 'Needs action' : 'Clear'} trendVariant={stats.notStarted > 0 ? 'danger' : 'neutral'} icon={<AlertTriangle size={16} strokeWidth={1.5} />} />
+        <KpiCard failed={isLoadingError} label="In Progress" value={stats.inProgress} loading={customersLoading} trend="Active filings" trendVariant="warning" icon={<Clock size={16} strokeWidth={1.5} />} />
+        <KpiCard failed={isLoadingError} label="Not Started" value={stats.notStarted} loading={customersLoading} trend={stats.notStarted > 0 ? 'Needs action' : 'Clear'} trendVariant={stats.notStarted > 0 ? 'danger' : 'neutral'} icon={<AlertTriangle size={16} strokeWidth={1.5} />} />
       </KpiStrip>
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
@@ -93,6 +93,7 @@ const Dashboard: React.FC = () => {
           title="Scheme Progress Completion"
           subtitle="Approval ratio across applicable programs"
           loading={customersLoading}
+          failed={isLoadingError}
           empty={!schemeProgress.length}
           emptyTitle="No applications yet"
           className="xl:col-span-2"
@@ -104,13 +105,13 @@ const Dashboard: React.FC = () => {
                 <YAxis dataKey="category" type="category" axisLine={false} tickLine={false} width={115} tick={{ fill: '#6E6E73', fontSize: 12 }} />
                 <RechartsTooltip formatter={(value: any, name: any) => [`${value}%`, name === 'completed' ? 'Completed' : 'Remaining']} />
                 <Bar dataKey="completed" stackId="a" fill="#22C55E" radius={[4, 0, 0, 4]} barSize={18} />
-                <Bar dataKey="remaining" stackId="a" fill="#F2F2F7" radius={[0, 4, 4, 0]} barSize={18} />
+                <Bar dataKey="remaining" stackId="a" fill="#C7C7CC" radius={[0, 4, 4, 0]} barSize={18} />
               </BarChart>
             </ResponsiveContainer>
           </div>
           <div className="flex justify-center gap-5 text-[12px] mt-2 text-[#6E6E73]">
             <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 bg-[#22C55E] rounded-sm" /> Completed</span>
-            <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 bg-[#F2F2F7] border border-[rgba(0,0,0,0.1)] rounded-sm" /> Remaining</span>
+            <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 bg-[#C7C7CC] rounded-sm" /> Remaining</span>
           </div>
         </Card>
 
@@ -120,7 +121,11 @@ const Dashboard: React.FC = () => {
           loading={customersLoading}
           noPadding
         >
-          {pending.length === 0 ? (
+          {isError ? (
+            <EmptyState title="Not loaded" description="The checklists could not be loaded, so nothing is known about them yet." />
+          ) : customers.length === 0 ? (
+            <EmptyState title="No customers yet" description="Customers given to you for documentation appear here." />
+          ) : pending.length === 0 ? (
             <EmptyState title="All documents approved" description="Every customer checklist is 100% complete." />
           ) : (
             <div className="divide-y divide-[rgba(0,0,0,0.07)] dark:divide-white/10">

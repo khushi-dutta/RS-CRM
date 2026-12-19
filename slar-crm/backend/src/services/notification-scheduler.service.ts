@@ -1,8 +1,7 @@
 import cron from 'node-cron';
 import { 
   notifyTaskDueSoon, 
-  notifyTaskOverdue, 
-  notifyLowStock,
+  notifyTaskOverdue,
   notifyLeadFollowUpsDue,
 } from './notification-generator.service';
 import { checkAndNotifyLowStock } from './stock-monitor.service';

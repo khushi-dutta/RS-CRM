@@ -1,19 +1,20 @@
 import React, { useState, useEffect } from 'react';
-import { Progress } from 'antd';
+import { Alert, Progress } from 'antd';
 import { Phone, ArrowRight, Megaphone, Clock, Users, CheckCircle2 } from 'lucide-react';
 import dayjs from 'dayjs';
 import { useNavigate } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCampaigns, useRawLeads } from '../../api/queries';
 import { api } from '../../lib/api';
 import { errorText } from '../../lib/documents';
 import { FunnelChart, Funnel, Tooltip, ResponsiveContainer, LabelList, Cell } from 'recharts';
-import { message } from 'antd';
+import { CallLogModal } from '../../components/CallLogModal';
 import { Card, KpiCard, KpiStrip } from '../../components/ui/Card';
 import { DataTable } from '../../components/ui/DataTable';
 import { Button } from '../../components/ui/Button';
 import { StatusBadge } from '../../components/ui/Badge';
 import { EmptyState } from '../../components/ui/EmptyState';
+import { LoadError } from '../../components/ui/LoadError';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
 const COLORS = ['#0071E3', '#388DF2', '#68A9F5', '#22C55E'];
@@ -32,24 +33,41 @@ const Dashboard: React.FC = () => {
     ),
   });
 
-  const { data: campaignData, isLoading: campaignsLoading } = useCampaigns({ limit: 5 });
-  const { data: activeCampaigns } = useCampaigns({ status: 'RUNNING', limit: 1 });
+  const campaignsQuery = useCampaigns({ limit: 5 });
+  const { data: campaignData, isLoading: campaignsLoading } = campaignsQuery;
+  const activeQuery = useCampaigns({ status: 'RUNNING', limit: 1 });
+  const { data: activeCampaigns } = activeQuery;
   const liveCampaigns = campaignData?.campaigns || [];
 
   const todayStart = dayjs().startOf('day').toISOString();
   const todayEnd = dayjs().endOf('day').toISOString();
 
-  const { data: followUpsData, isLoading: followUpsLoading } = useRawLeads({
+  const followUpsQuery = useRawLeads({
     followUpFrom: todayStart,
     followUpTo: todayEnd,
-    limit: 50,
+    openOnly: true,
+    limit: 100,
   });
 
-  const { data: funnelStats, isLoading: funnelLoading } = useQuery({
+  // Refetched as the minutes pass, so a follow-up becomes overdue on its own
+  const [now, setNow] = useState(() => dayjs().startOf('minute').toISOString());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(dayjs().startOf('minute').toISOString()), 60000);
+    return () => clearInterval(timer);
+  }, []);
+  const overdue = useRawLeads({ followUpTo: now, openOnly: true, limit: 100 });
+  const overdueFollowUps = overdue.data?.rawLeads || [];
+
+  const [call, setCall] = useState<{ lead: any; disposition?: string } | null>(null);
+
+  const { data: followUpsData, isLoading: followUpsLoading } = followUpsQuery;
+  const funnelQuery = useQuery({
     queryKey: ['calling-dashboard-stats'],
     queryFn: async () => (await api.get('/raw-leads/dashboard-stats')).data?.data,
     refetchInterval: 30000,
   });
+
+  const { data: funnelStats, isLoading: funnelLoading } = funnelQuery;
 
   const totalLeads = funnelStats?.total || 0;
   const convertedLeads = funnelStats?.converted || 0;
@@ -60,22 +78,6 @@ const Dashboard: React.FC = () => {
     { value: funnelStats?.followUp || 0, name: 'Follow-up' },
     { value: convertedLeads, name: 'Converted' },
   ].filter((d) => d.value > 0);
-
-  const logCallMutation = useMutation({
-    mutationFn: (rawLeadId: string) =>
-      api.post(`/raw-leads/${rawLeadId}/call-log`, {
-        callType: 'OUTBOUND',
-        disposition: 'OTHER',
-        notes: 'Dialed from Calling Overview',
-      }),
-    onSuccess: (_res, rawLeadId) => {
-      message.success('Outbound call logged.');
-      queryClient.invalidateQueries({ queryKey: ['calling-dashboard-stats'] });
-      queryClient.invalidateQueries({ queryKey: ['raw-leads'] });
-      return rawLeadId;
-    },
-    onError: (err) => message.error(errorText(err, 'Could not log call.')),
-  });
 
   const [nextFollowUp, setNextFollowUp] = useState<string>('--:--:--');
   useEffect(() => {
@@ -99,12 +101,9 @@ const Dashboard: React.FC = () => {
     return () => clearInterval(interval);
   }, [followUpsData]);
 
-  const handleStartCall = async (record: any) => {
-    try {
-      await logCallMutation.mutateAsync(record.id);
-    } catch {
-      // handled by mutation onError
-    }
+  const closeCall = () => {
+    setCall(null);
+    queryClient.invalidateQueries({ queryKey: ['calling-dashboard-stats'] });
   };
 
   const followUpColumns = [
@@ -128,7 +127,9 @@ const Dashboard: React.FC = () => {
       title: 'Scheduled',
       key: 'followUpAt',
       render: (_: any, record: any) => (
-        <span className="text-[#6E6E73] tabular-nums">{dayjs(record.followUpAt).format('hh:mm A')}</span>
+        <span className="text-[#6E6E73] tabular-nums">
+          {dayjs(record.followUpAt).format(dayjs(record.followUpAt).isSame(dayjs(), 'day') ? 'hh:mm A' : 'DD MMM, hh:mm A')}
+        </span>
       ),
     },
     {
@@ -141,7 +142,8 @@ const Dashboard: React.FC = () => {
             variant="primary"
             size="compact"
             icon={<Phone size={13} strokeWidth={1.75} />}
-            onClick={() => handleStartCall(record)}
+            href={`tel:${record.phone}`}
+            onClick={() => setCall({ lead: record })}
           >
             Dial
           </Button>
@@ -149,7 +151,7 @@ const Dashboard: React.FC = () => {
             variant="secondary"
             size="compact"
             iconRight={<ArrowRight size={13} strokeWidth={1.5} />}
-            onClick={() => navigate('/calling-staff/raw-leads')}
+            onClick={() => setCall({ lead: record, disposition: 'CONVERT' })}
           >
             Convert
           </Button>
@@ -157,9 +159,6 @@ const Dashboard: React.FC = () => {
       ),
     },
   ];
-
-  const overdueFollowUps =
-    followUpsData?.rawLeads?.filter((l: any) => new Date(l.followUpAt) < new Date()).slice(0, 5) || [];
 
   return (
     <div className="space-y-6">
@@ -172,18 +171,22 @@ const Dashboard: React.FC = () => {
         </p>
       </div>
 
+      <LoadError queries={[followUpsQuery, funnelQuery, campaignsQuery, activeQuery]} message="The calling overview could not be loaded" />
+
       <KpiStrip cols={4}>
         <KpiCard
           label="Today's Follow-ups"
           value={followUpsData?.total || 0}
           loading={followUpsLoading}
+          failed={followUpsQuery.isLoadingError}
           hint={<span className="tabular-nums">Next in {nextFollowUp}</span>}
           icon={<Clock size={16} strokeWidth={1.5} />}
         />
         <KpiCard
           label="Active Campaigns"
           value={activeCampaigns?.total || 0}
-          loading={campaignsLoading}
+          loading={activeQuery.isLoading}
+          failed={activeQuery.isLoadingError}
           trend="Running"
           trendVariant="success"
           icon={<Megaphone size={16} strokeWidth={1.5} />}
@@ -191,12 +194,16 @@ const Dashboard: React.FC = () => {
         <KpiCard
           label="Total Raw Leads"
           value={totalLeads.toLocaleString('en-IN')}
+          loading={funnelLoading}
+          failed={funnelQuery.isLoadingError}
           hint="All pipeline stages"
           icon={<Users size={16} strokeWidth={1.5} />}
         />
         <KpiCard
           label="Converted Leads"
           value={convertedLeads.toLocaleString('en-IN')}
+          loading={funnelLoading}
+          failed={funnelQuery.isLoadingError}
           trend={totalLeads ? `${Math.round((convertedLeads / totalLeads) * 100)}% conversion` : undefined}
           trendVariant="info"
           icon={<CheckCircle2 size={16} strokeWidth={1.5} />}
@@ -205,16 +212,18 @@ const Dashboard: React.FC = () => {
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <div className="lg:col-span-2 space-y-4 min-w-0">
-          <Card title="Overdue Follow-ups" subtitle="Immediate callbacks pending" noPadding>
-            {overdueFollowUps.length === 0 ? (
+          <Card title="Overdue Follow-ups" subtitle={overdue.data?.total ? `${overdue.data.total} callbacks are late` : 'Callbacks that are late, from any day'} noPadding>
+            {overdue.isError ? (
+              <Alert type="error" showIcon className="m-4" message={errorText(overdue.error, 'The overdue follow-ups could not be loaded')} />
+            ) : overdueFollowUps.length === 0 && !overdue.isLoading ? (
               <EmptyState title="No overdue follow-ups" description="All scheduled callbacks are on track." />
             ) : (
               <DataTable
                 columns={followUpColumns}
                 dataSource={overdueFollowUps}
                 rowKey="id"
-                pagination={false}
-                loading={followUpsLoading}
+                pagination={{ pageSize: 5 }}
+                loading={overdue.isLoading}
               />
             )}
           </Card>
@@ -226,6 +235,7 @@ const Dashboard: React.FC = () => {
               rowKey="id"
               pagination={{ pageSize: 5 }}
               loading={followUpsLoading}
+              failed={followUpsQuery.isLoadingError}
               emptyTitle="No follow-ups scheduled today"
               emptyDescription="Log call outcomes from Raw Leads to schedule callbacks."
             />
@@ -233,7 +243,7 @@ const Dashboard: React.FC = () => {
         </div>
 
         <div className="space-y-4 min-w-0">
-          <Card title="Conversion Funnel" loading={funnelLoading}>
+          <Card title="Conversion Funnel" loading={funnelLoading} failed={funnelQuery.isLoadingError}>
             {funnelData.length === 0 ? (
               <EmptyState title="No funnel activity yet" description="Raw lead call statuses will render here once calls are logged." />
             ) : (
@@ -269,6 +279,7 @@ const Dashboard: React.FC = () => {
           <Card
             title="Recent Campaigns"
             loading={campaignsLoading}
+            failed={campaignsQuery.isLoadingError}
             noPadding
             extra={
               <Button variant="ghost" size="compact" onClick={() => navigate('/calling-staff/campaigns')}>
@@ -306,6 +317,10 @@ const Dashboard: React.FC = () => {
           </Card>
         </div>
       </div>
+
+      {call && (
+        <CallLogModal visible onClose={closeCall} rawLead={call.lead} initialDisposition={call.disposition} />
+      )}
     </div>
   );
 };

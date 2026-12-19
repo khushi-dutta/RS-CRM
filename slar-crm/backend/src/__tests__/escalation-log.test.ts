@@ -1,8 +1,11 @@
-import { PrismaClient, EscalationStatus } from '@prisma/client';
+import { PrismaClient } from '@prisma/client';
 
 const prisma = new PrismaClient();
 
-describe('EscalationLog Model - Team Management Extension', () => {
+// Needs a database: set TEST_DATABASE_URL (see jest.setup.js)
+const describeWithDatabase = process.env.TEST_DATABASE_URL ? describe : describe.skip;
+
+describeWithDatabase('EscalationLog Model - Team Management Extension', () => {
   let testUserId1: string;
   let testUserId2: string;
   let testTaskId: string;

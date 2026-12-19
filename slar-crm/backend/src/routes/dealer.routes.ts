@@ -5,18 +5,21 @@ import * as dealerController from '../controllers/dealer.controller';
 
 const router = Router();
 
-// Only DEALER_ADMIN can access these specific dealer administration routes
 router.use(authenticate);
-router.use(authorize(UserRole.DEALER_ADMIN));
 
-router.get('/dashboard', dealerController.getDashboard);
+// General dealer staff open the overview and need the company's name
+router.get('/dashboard', authorize(UserRole.DEALER_ADMIN, UserRole.DEALER_STAFF), dealerController.getDashboard);
+router.get('/settings', authorize(UserRole.DEALER_ADMIN, UserRole.DEALER_STAFF), dealerController.getSettings);
+
+// Only DEALER_ADMIN can access the dealer administration routes
+router.use(authorize(UserRole.DEALER_ADMIN));
 
 router.get('/team', dealerController.getTeam);
 router.post('/team', dealerController.createTeamMember);
 router.put('/team/:id', dealerController.updateTeamMember);
 router.delete('/team/:id', dealerController.deactivateTeamMember);
+router.post('/team/:id/reset-password', dealerController.resetTeamMemberPassword);
 
-router.get('/settings', dealerController.getSettings);
 router.put('/settings', dealerController.updateSettings);
 
 export default router;

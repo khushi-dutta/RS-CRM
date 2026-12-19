@@ -3,8 +3,8 @@ import { prisma } from '../lib/clients';
 import { AuthenticatedRequest } from '../middlewares/auth';
 import {
   createStockItem as addStockItem, dispatchParts, getPipeline as loadPipeline, recordStockChange, stockScope,
+  updateStockItem as changeStockItem,
 } from '../services/fulfilment.service';
-import { HttpError } from '../utils/access';
 
 // ─── Stock ────────────────────────────────────────────────────────────────────
 
@@ -30,20 +30,7 @@ export const createStockItem = async (req: AuthenticatedRequest, res: Response, 
 
 export const updateStockItem = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
-    const item = await prisma.stockItem.findFirst({ where: { id: req.params.id, ...stockScope(req.user!) } });
-    if (!item) throw new HttpError(404, 'NOT_FOUND', 'Stock item not found');
-
-    const { name, category, lowStockThreshold, unit } = req.body;
-    const updated = await prisma.stockItem.update({
-      where: { id: item.id },
-      data: {
-        name,
-        category,
-        lowStockThreshold: lowStockThreshold !== undefined ? Number(lowStockThreshold) : undefined,
-        unit,
-      },
-    });
-    res.json({ success: true, data: updated });
+    res.json({ success: true, data: await changeStockItem(req.user!, req.params.id, req.body) });
   } catch (err) { next(err); }
 };
 

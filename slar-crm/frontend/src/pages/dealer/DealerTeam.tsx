@@ -3,11 +3,13 @@ import { Modal, Form, Input, Select, message, Popconfirm } from 'antd';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { errorText } from '../../lib/documents';
-import { Plus, Trash2, Edit2 } from 'lucide-react';
+import { Plus, Trash2, Edit2, Key } from 'lucide-react';
+import { roleLabel } from '../../lib/roles';
 import TemporaryPasswordModal, { TemporaryPassword } from '../../components/TemporaryPasswordModal';
 import { DataTable } from '../../components/ui/DataTable';
 import { Button } from '../../components/ui/Button';
 import { StatusBadge } from '../../components/ui/Badge';
+import { LoadError } from '../../components/ui/LoadError';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
 const { Option } = Select;
@@ -39,13 +41,15 @@ export const DealerTeam: React.FC = () => {
     []
   );
 
-  const { data: team = [], isLoading } = useQuery({
+  const teamQuery = useQuery({
     queryKey: ['dealerTeam'],
     queryFn: async () => {
       const res = await api.get(`/dealer/team`);
       return res.data.data;
     },
   });
+
+  const { data: team = [], isLoading } = teamQuery;
 
   const saveMutation = useMutation({
     mutationFn: async (values: any) => {
@@ -81,6 +85,15 @@ export const DealerTeam: React.FC = () => {
     onError: (err: any) => message.error(errorText(err, 'The user could not be removed')),
   });
 
+  const resetPassword = async (record: any) => {
+    try {
+      const { data: res } = await api.post(`/dealer/team/${record.id}/reset-password`);
+      setTemporaryPassword({ name: record.name, email: record.email, password: res.temporaryPassword });
+    } catch (err) {
+      message.error(errorText(err, 'The password was not reset'));
+    }
+  };
+
   const filtered = useMemo(() => {
     const q = searchText.trim().toLowerCase();
     if (!q) return team;
@@ -102,7 +115,7 @@ export const DealerTeam: React.FC = () => {
       title: 'Role',
       dataIndex: 'role',
       key: 'role',
-      render: (role: string) => <StatusBadge status="INFO" dot={false} label={role.replace(/_/g, ' ')} />,
+      render: (role: string) => <StatusBadge status="INFO" dot={false} label={roleLabel(role)} />,
     },
     {
       title: 'Actions',
@@ -121,7 +134,27 @@ export const DealerTeam: React.FC = () => {
               setIsModalOpen(true);
             }}
           />
-          <Popconfirm title="Revoke access for this user?" onConfirm={() => deleteMutation.mutate(record.id)}>
+          <Popconfirm
+            title={`Reset password for ${record.name}?`}
+            description="Their existing password will immediately stop working."
+            okText="Reset"
+            disabled={record.role === 'DEALER_ADMIN'}
+            onConfirm={() => resetPassword(record)}
+          >
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Reset password"
+              icon={<Key size={14} strokeWidth={1.5} />}
+              disabled={record.role === 'DEALER_ADMIN'}
+            />
+          </Popconfirm>
+          <Popconfirm
+            title="Revoke access for this user?"
+            description="Their open leads, visits and tasks go to a colleague with the same role."
+            disabled={record.role === 'DEALER_ADMIN'}
+            onConfirm={() => deleteMutation.mutate(record.id)}
+          >
             <Button
               variant="ghost"
               size="icon"
@@ -146,11 +179,14 @@ export const DealerTeam: React.FC = () => {
         </p>
       </div>
 
+      <LoadError queries={[teamQuery]} message="Your team could not be loaded" />
+
       <DataTable
         dataSource={filtered}
         columns={columns}
         rowKey="id"
         loading={isLoading}
+        failed={teamQuery.isLoadingError}
         emptyTitle="No team members"
         emptyDescription="Add staff members to collaborate within your dealer workspace."
         emptyActionLabel="Add Staff"
@@ -174,19 +210,20 @@ export const DealerTeam: React.FC = () => {
           layout="vertical"
           validateTrigger={['onBlur', 'onSubmit']}
           requiredMark={false}
-          onFinish={saveMutation.mutate}
+          onFinish={(values) => saveMutation.mutate(values)}
         >
           <Form.Item name="name" label="Full Name" rules={[{ required: true, message: 'Name is required' }]}>
             <Input />
           </Form.Item>
           <Form.Item name="email" label="Email Address" rules={[{ required: true, type: 'email', message: 'Valid email required' }]}>
-            <Input disabled={!!editingUser} />
+            <Input type="email" />
           </Form.Item>
           <Form.Item name="phone" label="Phone Number" rules={[{ required: true, message: 'Phone is required' }]}>
             <Input className="tabular-nums" />
           </Form.Item>
           <Form.Item name="role" label="Role" rules={[{ required: true, message: 'Role is required' }]}>
-            <Select>
+            <Select disabled={editingUser?.role === 'DEALER_ADMIN'}>
+              {editingUser?.role === 'DEALER_ADMIN' && <Option value="DEALER_ADMIN">Dealer Admin</Option>}
               <Option value="DEALER_STAFF">General Staff</Option>
               <Option value="CALLING_STAFF">Calling / Lead Gen</Option>
               <Option value="SALESPERSON">Field Salesperson</Option>

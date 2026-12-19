@@ -1,7 +1,6 @@
 import React from 'react';
 import dayjs from 'dayjs';
-import { Alert } from 'antd';
-import { ClipboardList, Hammer, CalendarDays, CheckCircle2, Cloud, Sun, CloudRain, Map as MapIcon } from 'lucide-react';
+import { ClipboardList, Hammer, CalendarDays, CheckCircle2, Cloud, CloudFog, CloudLightning, CloudSnow, CloudSun, Sun, CloudRain, Map as MapIcon } from 'lucide-react';
 import { MapContainer, TileLayer, Marker, Popup, Polyline } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
@@ -14,6 +13,7 @@ import { Card, KpiCard, KpiStrip } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { StatusBadge } from '../../components/ui/Badge';
 import { EmptyState } from '../../components/ui/EmptyState';
+import { LoadError } from '../../components/ui/LoadError';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
 
 const DefaultIcon = L.icon({
@@ -22,6 +22,21 @@ const DefaultIcon = L.icon({
   iconAnchor: [12, 41],
 });
 L.Marker.prototype.options.icon = DefaultIcon;
+
+/** The weather codes open-meteo sends, up to and including each number. */
+const WEATHER: [number, string, React.ReactNode][] = [
+  [1, 'Clear', <Sun size={28} strokeWidth={1.5} className="text-[#F59E0B]" />],
+  [2, 'Partly cloudy', <CloudSun size={28} strokeWidth={1.5} className="text-[#F59E0B]" />],
+  [3, 'Cloudy', <Cloud size={28} strokeWidth={1.5} className="text-[#6E6E73]" />],
+  [49, 'Fog', <CloudFog size={28} strokeWidth={1.5} className="text-[#6E6E73]" />],
+  [59, 'Drizzle', <CloudRain size={28} strokeWidth={1.5} className="text-[#0071E3]" />],
+  [69, 'Rain', <CloudRain size={28} strokeWidth={1.5} className="text-[#0071E3]" />],
+  [79, 'Snow', <CloudSnow size={28} strokeWidth={1.5} className="text-[#0071E3]" />],
+  [84, 'Rain showers', <CloudRain size={28} strokeWidth={1.5} className="text-[#0071E3]" />],
+  [94, 'Snow showers', <CloudSnow size={28} strokeWidth={1.5} className="text-[#0071E3]" />],
+  [99, 'Thunderstorm', <CloudLightning size={28} strokeWidth={1.5} className="text-[#B45309]" />],
+];
+const weatherOf = (code: number) => WEATHER.find(([upTo]) => code <= upTo) || WEATHER[2];
 
 const Dashboard: React.FC = () => {
   const navigate = useNavigate();
@@ -41,16 +56,19 @@ const Dashboard: React.FC = () => {
     ),
   });
 
-  const { data: customers = [], isLoading: statsLoading, isError } = useQuery<any[]>({
+  const customersQuery = useQuery<any[]>({
     queryKey: ['installation-my-customers'],
     queryFn: async () => (await backendApi.get('/installation/my-customers')).data.data,
     refetchInterval: 30000,
   });
-  const { data: route = [], isLoading: routeLoading } = useQuery<any[]>({
+  const routeQuery = useQuery<any[]>({
     queryKey: ['installation-route'],
     queryFn: async () => (await backendApi.get('/installation/my-route')).data.data,
     refetchInterval: 60000,
   });
+
+  const { data: customers = [], isLoading: statsLoading, isLoadingError: statsFailed } = customersQuery;
+  const { data: route = [], isLoading: routeLoading, isLoadingError: routeFailed } = routeQuery;
 
   const atStage = (stage: string) => customers.filter((c) => c.stage === stage);
   const upcoming = [...atStage('INSTALLATION'), ...atStage('MATERIAL')];
@@ -66,29 +84,21 @@ const Dashboard: React.FC = () => {
   const openSite = (v: any) =>
     navigate(v.type === 'SITE_SURVEY' ? `/installation/survey/${v.customerId}` : `/installation/complete/${v.customerId}`);
 
+  // The weather at the next site. One decimal (about 10 km) is enough for it, and does not give away the address.
+  const weatherSite = mapped[0] || [...upcoming, ...atStage('SURVEY')].find((c) => c.lat && c.lng);
+  const weatherAt = weatherSite && `latitude=${weatherSite.lat.toFixed(1)}&longitude=${weatherSite.lng.toFixed(1)}`;
   const { data: weatherData, isLoading: weatherLoading } = useQuery({
-    queryKey: ['delhi-weather'],
+    queryKey: ['site-weather', weatherAt],
+    enabled: !!weatherAt,
     queryFn: async () => {
       const res = await fetch(
-        'https://api.open-meteo.com/v1/forecast?latitude=28.6139&longitude=77.2090&current=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=Asia%2FKolkata'
+        `https://api.open-meteo.com/v1/forecast?${weatherAt}&current=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=Asia%2FKolkata`
       );
+      if (!res.ok) throw new Error('No weather');
       return res.json();
     },
     refetchInterval: 600000,
   });
-
-  const getWeatherIcon = (code: number) => {
-    if (code === 0 || code === 1) return <Sun size={28} strokeWidth={1.5} className="text-[#F59E0B]" />;
-    if (code >= 50 && code <= 67) return <CloudRain size={28} strokeWidth={1.5} className="text-[#0071E3]" />;
-    return <Cloud size={28} strokeWidth={1.5} className="text-[#6E6E73]" />;
-  };
-
-  const getWeatherText = (code: number) => {
-    if (code === 0 || code === 1) return 'Clear / Sunny';
-    if (code >= 50 && code <= 67) return 'Rainy';
-    if (code >= 2 && code <= 3) return 'Partly Cloudy';
-    return 'Cloudy';
-  };
 
   return (
     <div className="space-y-6">
@@ -101,13 +111,13 @@ const Dashboard: React.FC = () => {
         </p>
       </div>
 
-      {isError && <Alert type="error" showIcon message="Your customers could not be loaded. Please refresh the page." />}
+      <LoadError queries={[customersQuery, routeQuery]} message="Your sites could not be loaded" />
 
       <KpiStrip cols={4}>
-        <KpiCard label="Pending Surveys" value={stats.pendingSurveys} loading={statsLoading} trend="Ready for visit" trendVariant={stats.pendingSurveys > 0 ? 'warning' : 'neutral'} icon={<ClipboardList size={16} strokeWidth={1.5} />} />
-        <KpiCard label="Pending Installs" value={stats.pendingInstalls} loading={statsLoading} trend="Parts dispatched" trendVariant="info" icon={<Hammer size={16} strokeWidth={1.5} />} />
-        <KpiCard label="Sites Today" value={stats.todaysVisits} loading={routeLoading} hint="Scheduled on route" icon={<CalendarDays size={16} strokeWidth={1.5} />} />
-        <KpiCard label="Completed This Month" value={stats.completedMonth} loading={statsLoading} trend="Commissioned" trendVariant="success" icon={<CheckCircle2 size={16} strokeWidth={1.5} />} />
+        <KpiCard label="Pending Surveys" value={stats.pendingSurveys} loading={statsLoading} failed={statsFailed} trend="Ready for visit" trendVariant={stats.pendingSurveys > 0 ? 'warning' : 'neutral'} icon={<ClipboardList size={16} strokeWidth={1.5} />} />
+        <KpiCard label="Pending Installs" value={stats.pendingInstalls} loading={statsLoading} failed={statsFailed} trend="Parts dispatched" trendVariant="info" icon={<Hammer size={16} strokeWidth={1.5} />} />
+        <KpiCard label="Sites Today" value={stats.todaysVisits} loading={routeLoading} failed={routeFailed} hint="Scheduled on route" icon={<CalendarDays size={16} strokeWidth={1.5} />} />
+        <KpiCard label="Completed This Month" value={stats.completedMonth} loading={statsLoading} failed={statsFailed} trend="Commissioned" trendVariant="success" icon={<CheckCircle2 size={16} strokeWidth={1.5} />} />
       </KpiStrip>
 
       <Card
@@ -145,6 +155,7 @@ const Dashboard: React.FC = () => {
           title="Material Readiness"
           subtitle="Upcoming installation sites"
           loading={statsLoading}
+          failed={statsFailed}
           noPadding
         >
           {upcoming.length === 0 ? (
@@ -173,7 +184,7 @@ const Dashboard: React.FC = () => {
           )}
         </Card>
 
-        <Card title="Site Weather (Delhi)" loading={weatherLoading}>
+        <Card title="Site Weather" subtitle={weatherSite ? `At ${weatherSite.name}'s site` : undefined} loading={weatherLoading}>
           <div className="flex flex-col items-center justify-center py-4 text-center space-y-3">
             {weatherData?.current ? (
               <>
@@ -181,9 +192,9 @@ const Dashboard: React.FC = () => {
                   {weatherData.current.temperature_2m}°C
                 </div>
                 <div className="flex flex-col items-center gap-1.5">
-                  {getWeatherIcon(weatherData.current.weather_code)}
+                  {weatherOf(weatherData.current.weather_code)[2]}
                   <span className="text-[13px] text-[#6E6E73] font-medium">
-                    {getWeatherText(weatherData.current.weather_code)}
+                    {weatherOf(weatherData.current.weather_code)[1]}
                   </span>
                 </div>
                 {weatherData.daily && (
@@ -194,12 +205,12 @@ const Dashboard: React.FC = () => {
                 )}
               </>
             ) : (
-              <div className="text-[13px] text-[#6E6E73]">Weather data unavailable</div>
+              <div className="text-[13px] text-[#6E6E73]">{statsFailed || routeFailed ? 'Your sites are not loaded' : weatherSite ? 'Weather data unavailable' : 'None of your next sites has a map position yet'}</div>
             )}
           </div>
         </Card>
 
-        <Card title="Today's Agenda" loading={routeLoading} noPadding>
+        <Card title="Today's Agenda" loading={routeLoading} failed={routeFailed} noPadding>
           {toDo.length === 0 ? (
             <EmptyState title="Nothing scheduled today" className="py-8" />
           ) : (

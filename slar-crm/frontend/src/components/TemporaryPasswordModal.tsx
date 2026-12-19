@@ -19,7 +19,7 @@ const TemporaryPasswordModal: React.FC<{ account: TemporaryPassword | null; onCl
     onCancel={onClose}
     maskClosable={false}
     keyboard={false}
-    destroyOnClose
+    destroyOnHidden
     width={440}
     footer={null}
   >
