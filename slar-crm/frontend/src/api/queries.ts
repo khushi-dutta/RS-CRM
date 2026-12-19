@@ -92,6 +92,17 @@ export const useSalespeople = (enabled = true) => useQuery({
   enabled,
 });
 
+export const useCreateRawLead = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (data: Record<string, unknown>) => (await api.post('/raw-leads', data)).data.data,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['rawLeads'] });
+      qc.invalidateQueries({ queryKey: ['calling-dashboard-stats'] });
+    },
+  });
+};
+
 export const useUpdateRawLead = () => {
   const qc = useQueryClient();
   return useMutation({

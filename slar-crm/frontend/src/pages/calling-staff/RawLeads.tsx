@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, Spin } from 'antd';
 import { useQuery } from '@tanstack/react-query';
-import { Phone, Mail, UserPlus, Clock, Ban, MessageSquare, CheckCircle2, Users } from 'lucide-react';
+import { Phone, Mail, Plus, UserPlus, Clock, Ban, MessageSquare, CheckCircle2, Users } from 'lucide-react';
 import { useRawLead, useRawLeads } from '../../api/queries';
+import { AddRawLeadModal } from '../../components/AddRawLeadModal';
 import { CallLogModal } from '../../components/CallLogModal';
 import { api } from '../../lib/api';
 import { errorText } from '../../lib/documents';
@@ -54,6 +55,7 @@ const CallHistory: React.FC<{ rawLeadId: string }> = ({ rawLeadId }) => {
 const RawLeads: React.FC = () => {
   const [activeLead, setActiveLead] = useState<any>(null);
   const [initialDisposition, setInitialDisposition] = useState<string>();
+  const [addOpen, setAddOpen] = useState(false);
   const [drawerLead, setDrawerLead] = useState<any>(null);
   const [searchText, setSearchText] = useState('');
   const [search, setSearch] = useState('');
@@ -69,6 +71,11 @@ const RawLeads: React.FC = () => {
   usePageHeader({
     breadcrumbs: ['Calling', 'Raw Leads'],
     title: 'Raw Leads',
+    primaryAction: (
+      <Button variant="primary" size="compact" icon={<Plus size={14} strokeWidth={1.5} />} onClick={() => setAddOpen(true)}>
+        Add Raw Lead
+      </Button>
+    ),
   });
 
   // Searches once typing stops
@@ -84,7 +91,7 @@ const RawLeads: React.FC = () => {
     ...(statusFilter !== 'ALL' && { status: statusFilter }),
     ...(search && { search }),
   });
-  const { data: stats, isLoadingError: statsFailed } = useQuery({
+  const { data: stats, isLoading: statsLoading, isLoadingError: statsFailed } = useQuery({
     queryKey: ['calling-dashboard-stats'],
     queryFn: async () => (await api.get('/raw-leads/dashboard-stats')).data?.data,
   });
@@ -180,10 +187,10 @@ const RawLeads: React.FC = () => {
       </div>
 
       <KpiStrip cols={4}>
-        <KpiCard failed={statsFailed} label="Total Leads" value={count(stats?.total)} icon={<Users size={16} strokeWidth={1.5} />} />
-        <KpiCard failed={statsFailed} label="New" value={count(stats?.new)} trendVariant="info" trend="Uncontacted" icon={<MessageSquare size={16} strokeWidth={1.5} />} />
-        <KpiCard failed={statsFailed} label="Contacted" value={count(stats?.contacted)} trendVariant="warning" trend={`${count(stats?.followUp)} to follow up`} icon={<Clock size={16} strokeWidth={1.5} />} />
-        <KpiCard failed={statsFailed} label="Converted" value={count(stats?.converted)} trendVariant="success" trend="Passed to sales" icon={<CheckCircle2 size={16} strokeWidth={1.5} />} />
+        <KpiCard failed={statsFailed} loading={statsLoading} label="Total Leads" value={count(stats?.total)} icon={<Users size={16} strokeWidth={1.5} />} />
+        <KpiCard failed={statsFailed} loading={statsLoading} label="New" value={count(stats?.new)} trendVariant="info" trend="Uncontacted" icon={<MessageSquare size={16} strokeWidth={1.5} />} />
+        <KpiCard failed={statsFailed} loading={statsLoading} label="Contacted" value={count(stats?.contacted)} trendVariant="warning" trend={`${count(stats?.followUp)} to follow up`} icon={<Clock size={16} strokeWidth={1.5} />} />
+        <KpiCard failed={statsFailed} loading={statsLoading} label="Converted" value={count(stats?.converted)} trendVariant="success" trend="Passed to sales" icon={<CheckCircle2 size={16} strokeWidth={1.5} />} />
       </KpiStrip>
 
       {isError && <Alert type="error" showIcon message={errorText(error, 'The raw leads could not be loaded')} />}
@@ -196,7 +203,7 @@ const RawLeads: React.FC = () => {
         loading={isLoading}
         onRowClick={(record) => setDrawerLead(record)}
         emptyTitle="No raw leads match your filters"
-        emptyDescription="Clear filters or upload a new campaign spreadsheet."
+        emptyDescription="Clear the filters, add a raw lead, or upload a spreadsheet from Campaigns."
         pagination={{
           current: page,
           pageSize,
@@ -291,6 +298,17 @@ const RawLeads: React.FC = () => {
               ]
             : undefined
         }
+      />
+
+      <AddRawLeadModal
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        onAdded={() => {
+          // Back to the start of the full list, where the new one is
+          setSearchText('');
+          setStatusFilter('ALL');
+          setPage(1);
+        }}
       />
 
       {activeLead && (
