@@ -1,0 +1,9 @@
+# Proposed authorization and delivery controls
+
+Keep JWT authentication, role definitions and session invalidation unchanged. Add server-side capabilities for view, draft, audience export, approve, schedule, publish and settings. Default deny, including existing admins until grants are defined. Propose dealer admins manage only their own grants within a fixed ceiling, calling staff draft only when delegated, independent reviewers approve, service identities execute approved versions only. Require explicit company scope. Never infer global access from a missing dealer.
+
+Resolve scope from verified identity on lists, aggregates, nested IDs, downloads, writes, job execution and socket events. Reject foreign references before persistence. Test two dealers plus company, revoked roles, forged body/query IDs, direct URLs, exports and cache changes on logout. Separate author and approver. Invalidate approval on edits.
+
+Record purpose, channel, source, time and withdrawal. Exclude unknown or suppressed recipients during selection and immediately before execution. Deduplicate normalized contacts within scope. Support signed unsubscribe links and immediate suppression. Audit actor, decision, version and outcome with redaction and limited retention. Require retention and consent policy review before launch.
+
+Use server-only scoped credentials, rotation, restricted outbound destinations, private S3 prefixes with authorized short-lived reads, file limits and scanning. Sanitize HTML and escape variables. No customer data to AI by default. Verify provider-specific signatures against raw bytes with official fixtures, timestamp windows where available and durable replay keys. Rate limit per tenant. Never trust callback-supplied tenant IDs. Test invalid, repeated and out-of-order receipts with fake providers.
