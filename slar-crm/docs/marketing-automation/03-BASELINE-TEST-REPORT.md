@@ -29,3 +29,24 @@ No frontend test script. auth, campaigns and escalation-log suites use their own
 ```
 node -e "const {app}=require('./dist/index');const s=app.listen(4000,'127.0.0.1',async()=>{const r=await fetch('http://127.0.0.1:4000/health');console.log(r.status,(await r.json()).status);s.close();process.exit()})"
 ```
+
+## Phase 1B repeatability check
+
+Same checkout, Node 20.20.2 and installed lockfile dependencies. Executed from slar-crm with temporary process-only settings, Redis disabled, random signing secrets and an unreachable loopback database placeholder for the initial build checks. No environment file changes.
+
+Command | Outcome
+---|---
+`npm.cmd run build --workspace=shared` | Pass
+`node_modules\.bin\prisma.cmd validate --schema=backend/prisma/schema.prisma` | Pass
+`node_modules\.bin\tsc.cmd -p backend/tsconfig.json --noEmit` | Pass
+`node_modules\.bin\tsc.cmd -p frontend/tsconfig.json --noEmit` | Pass
+`npm.cmd test --workspace=backend -- --runInBand --forceExit` | Initial run without TEST_DATABASE_URL reproduced 10 suites and 127 tests passed, 3 suites and 37 tests guarded
+`npm.cmd run lint --workspace=backend` | Pass, 16 warnings
+`npm.cmd run lint --workspace=frontend` | Fail, 21 errors and 106 warnings
+`npm.cmd run build --workspaces --if-present` | Pass for backend, frontend and shared, including Vite production bundling
+
+See 10 for infrastructure and final test disposition. The comparison in 11 uses the retained Phase 1A lint logs. No new diagnostic was found. Existing frontend failures are accepted as baseline for this phase only.
+
+## Final Phase 1B database results
+
+The Phase 1A exclusions above are historical. With TEST_DATABASE_URL and DATABASE_URL scoped to rs_crm_marketing_test, repeated `npm.cmd test --workspace=backend -- --runInBand --forceExit` twice on host Node 22.14.0. Both runs passed 13/13 suites and 164/164 tests with zero failures or skips (51.888 s and 46.244 s). The prior 37 skipped cases in auth.test.ts, campaigns.test.ts and escalation-log.test.ts ran unchanged. The results are repeat runs of the same suite. Jest still uses forceExit. No frontend test script exists. See 10–12 for evidence, exclusions and safe reuse.

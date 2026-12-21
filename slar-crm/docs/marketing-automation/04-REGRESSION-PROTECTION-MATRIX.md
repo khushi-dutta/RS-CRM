@@ -42,3 +42,20 @@ AI voice configuration | AIVoiceComingSoon | ai-voice-campaign, index.ts | AIVoi
 Notifications and Socket.IO | NotificationsPage, App | notification, index.ts | Notification, User | notifications, socket rooms | 1,4 | High • compare read state and room isolation
 Scheduled jobs | NotificationsPage, TasksPage | services/notification-scheduler.service.ts | Task, Lead, Invoice, StockItem | internal cron, notifications | 4 related | High • fake clock, count six registrations and deduplicate
 Maps, S3, WhatsApp and SendGrid | VisitMap, CustomerPage, Campaigns | google-maps, document, webhook | Document, Visit, Campaign | google-maps, documents, webhooks | 1,4 partial | Critical • mock all network calls, compare signature rejection and no dispatch
+
+## Phase 1B executed coverage
+
+This evidence supersedes pending and DB-deferred labels above for the listed scenarios only. Unlisted checks remain static or pending. All tests ran with the original code and synthetic inputs. No future marketing-on comparison was possible.
+
+Area | Method | Result
+---|---|---
+Authentication and roles | Browser logins, sign-out, route redirect, API invalid credentials, foreign role and refresh rejection | PASS, all ten roles, see 10
+Campaign and template | PostgreSQL integration tests and live create, edit, draft and blocked status requests | PASS, both disabled actions 503 and zero sent
+Dealer scope | Company campaign requested by dealer admin, dealer dashboard count | PASS for sampled scope, 404 and zero customers
+Calling and sales | API creation, duplicate, call log, conversion, coordinates, visit, check-in, outcome, proposal and close | PASS including duplicate and missing profile guards
+Documentation and survey | API assignment, premature survey, approval, survey and BOM retrieval | PASS including 409 before approval
+Warehouse and installation | API invalid stock, opening stock, dispatch, delivery and completion | PASS, 20 units reduced to 10
+Finance and completion | API payment and Prisma readback | PASS, 200000 due settled, invoice PAID and customer COMPLETED
+Solar, money and workforce | Existing calculator, money, hierarchy, workflow and escalation suites, authenticated task and escalation lists | PASS for tested cases only
+Scheduler and realtime | Normal server logs, Socket.IO polling handshake and security tests | PASS for initialization and sampled behavior
+External integration and queues | No provider calls or active Redis | BLOCKED for live integration, disabled paths retained
