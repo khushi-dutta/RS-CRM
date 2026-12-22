@@ -1,0 +1,46 @@
+import { z } from 'zod';
+import { Context, requireScope } from './access';
+import { auditQuery, uuid } from '../validation/common';
+import { failure } from '../utils/errors';
+
+// Add an explicit action and a matching safe projection with each future operation.
+export function auditMetadata(input: unknown) {
+  const result = z.object({ ownership: z.enum(['COMPANY', 'DEALER']) }).safeParse(input);
+  return result.success ? result.data : {};
+}
+
+export async function provisionScope(ctx: Context) {
+  if (!ctx.permissions.includes('MARKETING_MANAGE')) throw failure('PERMISSION_DENIED');
+  const scope = await ctx.tx.marketingScope.create({
+    data: { id: ctx.scopeId, dealerId: ctx.dealerId }, select: { id: true },
+  });
+  await recordProvision(ctx);
+  return scope;
+}
+
+async function recordProvision(ctx: Context) {
+  return ctx.tx.marketingAuditLog.create({
+    data: {
+      actorId: ctx.actorId, scopeId: ctx.scopeId, action: 'SCOPE_PROVISIONED',
+      entityType: 'MarketingScope', entityId: ctx.scopeId,
+      changes: auditMetadata({ ownership: ctx.dealerId ? 'DEALER' : 'COMPANY' }),
+    },
+  });
+}
+
+export async function listAudit(ctx: Context, query: z.output<typeof auditQuery>) {
+  if (!ctx.permissions.includes('MARKETING_VIEW_AUDIT')) throw failure('PERMISSION_DENIED');
+  const scopeId = await requireScope(ctx, query.scopeId);
+  const { page, limit, from, to } = query;
+  const rows = await ctx.tx.marketingAuditLog.findMany({
+    where: {
+      scopeId, entityType: 'MarketingScope', entityId: scopeId, action: 'SCOPE_PROVISIONED',
+      createdAt: { gte: from ? new Date(from) : undefined, lte: to ? new Date(to) : undefined },
+    },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: (page - 1) * limit, take: limit,
+    select: { id: true, actorId: true, action: true, entityType: true, entityId: true, createdAt: true, changes: true },
+  });
+  return { page, limit, items: rows.map(row => ({
+    ...row, id: uuid.parse(row.id), actorId: uuid.nullable().parse(row.actorId), changes: auditMetadata(row.changes),
+  })) };
+}

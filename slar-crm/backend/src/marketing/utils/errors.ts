@@ -1,0 +1,31 @@
+import { HttpError } from '../../utils/access';
+
+const errors = {
+  MARKETING_DISABLED: [503, 'Marketing is disabled'],
+  PERMISSION_DENIED: [403, 'Marketing access denied'],
+  SCOPE_DENIED: [403, 'Scope access denied'],
+  INVALID_REQUEST: [400, 'Invalid marketing request'],
+  NOT_FOUND: [404, 'Marketing record not found'],
+  DUPLICATE: [409, 'Marketing record already exists'],
+  INVALID_TRANSITION: [409, 'Invalid marketing transition'],
+  CONSENT_REQUIRED: [403, 'Consent is required'],
+  SUPPRESSED: [403, 'Recipient is suppressed'],
+  APPROVAL_REQUIRED: [409, 'Current approval required'],
+  STALE_REVISION: [409, 'Revision is stale'],
+  PROMOTION_EXPIRED: [409, 'Promotion is outside its validity period'],
+  DATABASE_CONFLICT: [409, 'Conflicting operation'],
+} as const;
+
+export function failure(code: keyof typeof errors) {
+  const [status, message] = errors[code];
+  return new HttpError(status, code, message);
+}
+
+export function safeError(error: unknown) {
+  if (error instanceof HttpError) return error;
+  const code = (error as { code?: string } | null)?.code;
+  if (code === 'P2002') return failure('DUPLICATE');
+  if (code === 'P2025') return failure('NOT_FOUND');
+  if (code === 'P2034' || code === 'P2003') return failure('DATABASE_CONFLICT');
+  return new HttpError(500, 'INTERNAL_ERROR', 'Marketing request failed');
+}

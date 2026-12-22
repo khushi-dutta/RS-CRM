@@ -1,0 +1,33 @@
+import { z } from 'zod';
+import { MarketingChannel } from '@prisma/client';
+import { failure } from '../utils/errors';
+
+export const uuid = z.string().uuid();
+export const scopeKey = z.union([z.literal('company'), z.string().refine(v =>
+  v.startsWith('dealer:') && uuid.safeParse(v.slice(7)).success)]);
+export const email = z.string().trim().toLowerCase().max(254).email();
+export const channel = z.nativeEnum(MarketingChannel);
+export const text = (max: number) => z.string().trim().min(1).max(max).regex(/^[^\p{Cc}]+$/u);
+export const search = text(80);
+export const currency = z.string().regex(/^[A-Z]{3}$/);
+export const decimal = z.string().regex(/^(0|[1-9]\d{0,15})(\.\d{1,2})?$/);
+export const date = z.string().date();
+export const timestamp = z.string().datetime({ offset: true }).refine(v =>
+  Number.isFinite(Date.parse(v)) && !/[+-](?:2[4-9]|[3-9]\d):?\d\d$/.test(v) && !/[+-]\d\d:?[6-9]\d$/.test(v));
+export const timezone = z.string().max(64).refine(v => {
+  if (v !== 'UTC' && !v.includes('/')) return false;
+  try { new Intl.DateTimeFormat('en', { timeZone: v }); return true; } catch { return false; }
+});
+export const empty = z.object({}).strict();
+const positive = (max: number) => z.string().regex(/^[1-9]\d{0,4}$/).transform(Number).pipe(z.number().max(max));
+export const auditQuery = z.object({
+  scopeId: scopeKey, page: positive(10000).default('1'), limit: positive(100).default('20'),
+  action: z.literal('SCOPE_PROVISIONED').optional(),
+  from: timestamp.optional(), to: timestamp.optional(),
+}).strict().refine(q => !q.from || !q.to || Date.parse(q.from) <= Date.parse(q.to));
+
+export function validate<T extends z.ZodTypeAny>(schema: T, input: unknown): z.output<T> {
+  const result = schema.safeParse(input);
+  if (!result.success) throw failure('INVALID_REQUEST');
+  return result.data;
+}

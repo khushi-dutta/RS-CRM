@@ -51,6 +51,7 @@ import attendanceRoutes from './routes/attendance.routes';
 import holidayRoutes from './routes/holiday.routes';
 import payrollRoutes from './routes/payroll.routes';
 import solarProjectRoutes from './routes/solar-project.routes';
+import marketingRoutes, { marketingInputError } from './marketing/routes';
 
 const logger = winston.createLogger({
   level: 'info',
@@ -164,6 +165,7 @@ app.use('/api/attendance', attendanceRoutes);
 app.use('/api/holidays', holidayRoutes);
 app.use('/api/payroll', payrollRoutes);
 app.use('/api/solar-projects', solarProjectRoutes);
+app.use('/api/marketing', marketingInputError, marketingRoutes);
 
 app.use(errorHandler);
 

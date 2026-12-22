@@ -1,12 +1,12 @@
 # Marketing Automation • implementation gates
 
-Only phase 1 is authorized. Each later phase requires the preceding gate and explicit scope approval. Paths below are relative to slar-crm. B and F mean backend/src and frontend/src. New file names are proposals under the marketing directories in 05. All releases require the disabled regression matrix, tenant denial tests and the rollback sequence in 08.
+Phases 1–3 passed with baselined issues. Phase 3 passed 253 tests, ten dashboards and 17 lifecycle checks. See [report 25](25-PHASE-3-COMPLETION-REPORT.md) and the external storage warning in 24. Phase 4 is awaiting authorization. Each later phase requires the preceding gate and explicit scope approval. Paths below are relative to slar-crm. B and F mean backend/src and frontend/src. New file names are proposals under the marketing directories in 05. All releases require the disabled regression matrix, tenant denial tests and the rollback sequence in 08.
 
 Phase and objective | Existing touchpoints | New files | Dependencies | Required behavior and security | Acceptance and regression check | Rollback
 ---|---|---|---|---|---|---
 1 Audit and isolate | Read only | Documents 00–09 | Verified main | Record evidence without live data | Verify docs-only diff and classify checks | Return to main
 2 Database foundation | backend/prisma/schema.prisma | migration.sql, schema tests | Disposable PostgreSQL | Add scoped tables and unique delivery keys | Compare legacy rows, constraints and queries on restored copy | Keep unused tables
-3 Backend and security | B/index.ts, backend/.env.example | marketing.routes.ts, policy.ts | Generated client | Default off, authorize each object | Off returns unavailable, foreign IDs denied, existing auth unchanged | Unmount router
+3 Backend and security | B/index.ts, backend/.env.example | B/marketing/routes/index.ts, services/access.ts and supporting files in 18 | Generated client | Default off, authorize each object | Off returns unavailable, foreign IDs denied, existing auth unchanged | Unmount router
 4 Dashboard and navigation | F/App.tsx, layouts/AppShell.tsx | Dashboard.tsx, useSummary.ts | Authorized summary API | Lazy page with scoped counts | Check role menus, deep links and existing home redirects | Hide and unregister page
 5 Festival calendar and events | Marketing router, Dashboard.tsx | Calendar.tsx, events.service.ts | Tenant timezone | Edit dated events with ownership checks | Test rollover and ensure Holiday unchanged | Disable calendar writes
 6 Discount and approval management | Marketing router, Calendar.tsx | approvals.service.ts, Offers.tsx | Event versions | Separate proposer and reviewer, expire offers | Reject stale approvals and compare proposal totals | Freeze offers
