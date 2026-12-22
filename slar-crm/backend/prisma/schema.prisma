@@ -305,6 +305,17 @@ model User {
   @@index([role])
   @@index([dealerId])
   @@index([isActive])
+  marketingEventCreatedBy MarketingEvent[] @relation("MarketingEventCreatedBy")
+  marketingPromotionCreatedBy MarketingPromotion[] @relation("MarketingPromotionCreatedBy")
+  marketingCampaignCreatedBy MarketingCampaign[] @relation("MarketingCampaignCreatedBy")
+  marketingContentCreatedBy MarketingContent[] @relation("MarketingContentCreatedBy")
+  marketingTemplateCreatedBy MarketingTemplate[] @relation("MarketingTemplateCreatedBy")
+  marketingAudienceCreatedBy MarketingAudience[] @relation("MarketingAudienceCreatedBy")
+  marketingSocialAccountConnectedBy MarketingSocialAccount[] @relation("MarketingSocialAccountConnectedBy")
+  marketingMediaCreatedBy MarketingMedia[] @relation("MarketingMediaCreatedBy")
+  marketingApprovalSubmittedBy MarketingApproval[] @relation("MarketingApprovalSubmittedBy")
+  marketingReviewer MarketingApproval[] @relation("MarketingReviewer")
+  marketingActor MarketingAuditLog[] @relation("MarketingActor")
 }
 
 // 2. Dealer
@@ -330,6 +341,7 @@ model Dealer {
   aiVoiceCampaigns AIVoiceCampaign[]
 
   @@index([isActive])
+  marketingScope MarketingScope?
 }
 
 // 3. Zone
@@ -419,6 +431,7 @@ model RawLead {
   @@index([assignedTo])
   @@index([dealerId])
   @@index([phone])
+  marketingRecipients MarketingRecipient[]
 }
 
 // 7. Lead
@@ -465,6 +478,7 @@ model Lead {
   @@index([dealerId])
   @@index([customerId])
   @@index([phone])
+  marketingRecipients MarketingRecipient[]
 }
 
 // 8. CallLog
@@ -633,6 +647,7 @@ model Customer {
   @@index([dealerId])
   @@index([assignedSalesperson])
   @@index([phone])
+  marketingRecipients MarketingRecipient[]
 }
 
 // 12. Document
@@ -1137,4 +1152,467 @@ model SolarProject {
   updatedAt   DateTime @updatedAt
 
   @@index([createdById])
+}
+
+
+enum MarketingEventCategory {
+  FESTIVAL
+  NATIONAL_HOLIDAY
+  COMPANY
+  PROMOTION
+  OTHER
+}
+
+enum MarketingEventStatus {
+  DRAFT
+  VERIFIED
+  ARCHIVED
+}
+
+enum MarketingDiscountType {
+  FIXED
+  PERCENTAGE
+}
+
+enum MarketingPromotionStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  ACTIVE
+  EXPIRED
+  ARCHIVED
+}
+
+enum MarketingCampaignStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  SCHEDULED
+  RUNNING
+  COMPLETED
+  PARTIALLY_FAILED
+  FAILED
+  CANCELLED
+}
+
+enum MarketingChannel {
+  EMAIL
+  FACEBOOK
+  INSTAGRAM
+}
+
+enum MarketingContentStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  ARCHIVED
+}
+
+enum MarketingTemplateStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+enum MarketingSource {
+  RAW_LEAD
+  LEAD
+  CUSTOMER
+}
+
+enum MarketingEligibility {
+  PENDING
+  ELIGIBLE
+  EXCLUDED
+}
+
+enum MarketingConsentStatus {
+  UNKNOWN
+  GRANTED
+  WITHDRAWN
+  UNSUBSCRIBED
+  SUPPRESSED
+}
+
+enum MarketingConnectionStatus {
+  DISCONNECTED
+  CONNECTED
+  EXPIRED
+  REVOKED
+}
+
+enum MarketingDeliveryStatus {
+  PENDING
+  QUEUED
+  PROCESSING
+  PROVIDER_ACCEPTED
+  DELIVERED
+  PUBLISHED
+  FAILED
+  CANCELLED
+  UNCERTAIN
+}
+
+enum MarketingExecutionMode {
+  DRY_RUN
+  LIVE
+}
+
+enum MarketingApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+model MarketingScope {
+  id String @id
+  dealerId String? @unique
+  dealer Dealer? @relation(fields: [dealerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  eventRecords MarketingEvent[]
+  promotionRecords MarketingPromotion[]
+  campaignRecords MarketingCampaign[]
+  contentRecords MarketingContent[]
+  templateRecords MarketingTemplate[]
+  audienceRecords MarketingAudience[]
+  recipientRecords MarketingRecipient[]
+  consentRecords MarketingConsent[]
+  socialAccountRecords MarketingSocialAccount[]
+  mediaRecords MarketingMedia[]
+  deliveryRecords MarketingDelivery[]
+  approvalRecords MarketingApproval[]
+  auditLogRecords MarketingAuditLog[]
+}
+
+model MarketingEvent {
+  id String @id @default(uuid())
+  scopeId String
+  scope MarketingScope @relation(fields: [scopeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  name String
+  description String?
+  category MarketingEventCategory
+  eventDate DateTime @db.Date
+  startDate DateTime? @db.Date
+  endDate DateTime? @db.Date
+  year Int
+  region String?
+  timezone String @default("Asia/Kolkata")
+  fixedAnnual Boolean @default(false)
+  dateSource String?
+  verifiedAt DateTime? @db.Timestamptz(3)
+  verifiedBy String?
+  status MarketingEventStatus @default(DRAFT)
+  createdBy String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  createdByUser User @relation("MarketingEventCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  promotionRecords MarketingPromotion[]
+  campaignRecords MarketingCampaign[]
+  @@unique([scopeId, id])
+  @@index([scopeId, status, eventDate])
+}
+
+model MarketingPromotion {
+  id String @id @default(uuid())
+  scopeId String
+  scope MarketingScope @relation(fields: [scopeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  name String
+  code String?
+  description String?
+  discountType MarketingDiscountType
+  discountValue Decimal @db.Decimal(18, 2)
+  currency String @default("INR") @db.VarChar(3)
+  maxDiscount Decimal? @db.Decimal(18, 2)
+  minOrder Decimal? @db.Decimal(18, 2)
+  minCapacityKw Decimal? @db.Decimal(12, 3)
+  maxCapacityKw Decimal? @db.Decimal(12, 3)
+  projectCategories String[] @default([])
+  locations String[] @default([])
+  startsAt DateTime @db.Timestamptz(3)
+  expiresAt DateTime @db.Timestamptz(3)
+  terms String?
+  status MarketingPromotionStatus @default(DRAFT)
+  revision Int @default(1)
+  createdBy String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  createdByUser User @relation("MarketingPromotionCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  eventId String?
+  event MarketingEvent? @relation(fields: [scopeId, eventId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict)
+  campaignRecords MarketingCampaign[]
+  approvalRecords MarketingApproval[]
+  @@unique([scopeId, code])
+  @@unique([scopeId, id])
+  @@unique([scopeId, id, revision])
+  @@index([scopeId, status, expiresAt])
+}
+
+model MarketingCampaign {
+  id String @id @default(uuid())
+  scopeId String
+  scope MarketingScope @relation(fields: [scopeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  name String
+  description String?
+  status MarketingCampaignStatus @default(DRAFT)
+  scheduledAt DateTime? @db.Timestamptz(3)
+  timezone String @default("Asia/Kolkata")
+  revision Int @default(1)
+  cancelledAt DateTime? @db.Timestamptz(3)
+  cancelledBy String?
+  cancellationReason String?
+  createdBy String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  createdByUser User @relation("MarketingCampaignCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  eventId String?
+  event MarketingEvent? @relation(fields: [scopeId, eventId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict)
+  promotionId String?
+  promotion MarketingPromotion? @relation(fields: [scopeId, promotionId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict)
+  audienceId String?
+  audience MarketingAudience? @relation(fields: [scopeId, audienceId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict)
+  contentRecords MarketingContent[]
+  recipientRecords MarketingRecipient[]
+  deliveryRecords MarketingDelivery[]
+  approvalRecords MarketingApproval[]
+  @@unique([scopeId, id])
+  @@unique([scopeId, id, revision])
+  @@index([scopeId, status, scheduledAt])
+}
+
+model MarketingContent {
+  id String @id @default(uuid())
+  scopeId String
+  scope MarketingScope @relation(fields: [scopeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  channel MarketingChannel
+  subject String?
+  htmlBody String?
+  textBody String?
+  caption String?
+  hashtags String[] @default([])
+  callToAction String?
+  language String @default("en")
+  revision Int @default(1)
+  status MarketingContentStatus @default(DRAFT)
+  createdBy String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  createdByUser User @relation("MarketingContentCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  campaignId String
+  campaign MarketingCampaign @relation(fields: [scopeId, campaignId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict)
+  mediaId String?
+  media MarketingMedia? @relation(fields: [scopeId, mediaId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict)
+  deliveryRecords MarketingDelivery[]
+  approvalRecords MarketingApproval[]
+  @@unique([scopeId, id, revision])
+  @@unique([scopeId, id, campaignId, channel])
+  @@unique([campaignId, channel, language, revision])
+}
+
+model MarketingTemplate {
+  id String @id @default(uuid())
+  scopeId String
+  scope MarketingScope @relation(fields: [scopeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  name String
+  channel MarketingChannel
+  category String
+  language String @default("en")
+  subject String?
+  body String
+  variables String[] @default([])
+  branding Json?
+  version Int @default(1)
+  status MarketingTemplateStatus @default(ACTIVE)
+  createdBy String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  createdByUser User @relation("MarketingTemplateCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([scopeId, name, channel, language, version])
+  @@index([scopeId, status])
+}
+
+model MarketingAudience {
+  id String @id @default(uuid())
+  scopeId String
+  scope MarketingScope @relation(fields: [scopeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  name String
+  description String?
+  sources MarketingSource[] @default([])
+  locations String[] @default([])
+  leadStatuses String[] @default([])
+  customerStatuses String[] @default([])
+  createdBy String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  createdByUser User @relation("MarketingAudienceCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  campaignRecords MarketingCampaign[]
+  @@unique([scopeId, id])
+  @@index([scopeId, name])
+}
+
+model MarketingRecipient {
+  id String @id @default(uuid())
+  scopeId String
+  scope MarketingScope @relation(fields: [scopeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  email String
+  displayName String?
+  eligibility MarketingEligibility @default(PENDING)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  campaignId String
+  campaign MarketingCampaign @relation(fields: [scopeId, campaignId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict)
+  consentChannel MarketingChannel @default(EMAIL)
+  consentId String?
+  consent MarketingConsent? @relation(fields: [scopeId, consentId, email, consentChannel], references: [scopeId, id, email, channel], onDelete: Restrict, onUpdate: Restrict)
+  rawLeadId String?
+  rawLead RawLead? @relation(fields: [rawLeadId], references: [id], onDelete: SetNull, onUpdate: Restrict)
+  leadId String?
+  lead Lead? @relation(fields: [leadId], references: [id], onDelete: SetNull, onUpdate: Restrict)
+  customerId String?
+  customer Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull, onUpdate: Restrict)
+  deliveryRecords MarketingDelivery[]
+  @@unique([campaignId, email])
+  @@unique([scopeId, id, campaignId])
+  @@index([scopeId, email])
+  @@index([rawLeadId])
+  @@index([leadId])
+  @@index([customerId])
+}
+
+model MarketingConsent {
+  id String @id @default(uuid())
+  scopeId String
+  scope MarketingScope @relation(fields: [scopeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  email String
+  channel MarketingChannel @default(EMAIL)
+  status MarketingConsentStatus @default(UNKNOWN)
+  source String
+  grantedAt DateTime? @db.Timestamptz(3)
+  withdrawnAt DateTime? @db.Timestamptz(3)
+  suppressionReason String?
+  auditMetadata Json?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  recipientRecords MarketingRecipient[]
+  @@unique([scopeId, email, channel])
+  @@unique([scopeId, id, email, channel])
+  @@index([scopeId, status])
+}
+
+model MarketingSocialAccount {
+  id String @id @default(uuid())
+  scopeId String
+  scope MarketingScope @relation(fields: [scopeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  platform MarketingChannel
+  providerAccountId String
+  displayName String
+  status MarketingConnectionStatus @default(DISCONNECTED)
+  tokenExpiresAt DateTime? @db.Timestamptz(3)
+  permissions String[] @default([])
+  credentialRef String?
+  connectedBy String
+  connectedAt DateTime? @db.Timestamptz(3)
+  disconnectedAt DateTime? @db.Timestamptz(3)
+  disconnectReason String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  connectedByUser User @relation("MarketingSocialAccountConnectedBy", fields: [connectedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  deliveryRecords MarketingDelivery[]
+  @@unique([scopeId, platform, providerAccountId])
+  @@unique([scopeId, id, platform])
+}
+
+model MarketingMedia {
+  id String @id @default(uuid())
+  scopeId String
+  scope MarketingScope @relation(fields: [scopeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  objectKey String
+  originalFilename String
+  mimeType String
+  sizeBytes BigInt
+  width Int?
+  height Int?
+  altText String?
+  createdBy String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  createdByUser User @relation("MarketingMediaCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  contentRecords MarketingContent[]
+  @@unique([scopeId, objectKey])
+  @@unique([scopeId, id])
+}
+
+model MarketingDelivery {
+  id String @id @default(uuid())
+  scopeId String
+  scope MarketingScope @relation(fields: [scopeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  channel MarketingChannel
+  executionKey String
+  mode MarketingExecutionMode @default(DRY_RUN)
+  status MarketingDeliveryStatus @default(PENDING)
+  scheduledAt DateTime? @db.Timestamptz(3)
+  attemptCount Int @default(0)
+  lastAttemptAt DateTime? @db.Timestamptz(3)
+  nextRetryAt DateTime? @db.Timestamptz(3)
+  providerId String?
+  errorCode String?
+  failureReason String?
+  completedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  campaignId String
+  campaign MarketingCampaign @relation(fields: [scopeId, campaignId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict)
+  contentId String
+  content MarketingContent @relation(fields: [scopeId, contentId, campaignId, channel], references: [scopeId, id, campaignId, channel], onDelete: Restrict, onUpdate: Restrict)
+  recipientId String?
+  recipient MarketingRecipient? @relation(fields: [scopeId, recipientId, campaignId], references: [scopeId, id, campaignId], onDelete: Restrict, onUpdate: Restrict)
+  socialAccountId String?
+  socialAccount MarketingSocialAccount? @relation(fields: [scopeId, socialAccountId, channel], references: [scopeId, id, platform], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([scopeId, mode, executionKey])
+  @@unique([contentId, recipientId, mode])
+  @@unique([contentId, socialAccountId, mode])
+  @@index([scopeId, status, scheduledAt])
+  @@index([status, nextRetryAt])
+  @@index([scopeId, channel, providerId])
+}
+
+model MarketingApproval {
+  id String @id @default(uuid())
+  scopeId String
+  scope MarketingScope @relation(fields: [scopeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  revision Int
+  submittedBy String
+  reviewerId String?
+  status MarketingApprovalStatus @default(PENDING)
+  comments String?
+  submittedAt DateTime @default(now()) @db.Timestamptz(3)
+  reviewedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  submittedByUser User @relation("MarketingApprovalSubmittedBy", fields: [submittedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  campaignId String?
+  campaign MarketingCampaign? @relation(fields: [scopeId, campaignId, revision], references: [scopeId, id, revision], onDelete: Restrict, onUpdate: Restrict)
+  promotionId String?
+  promotion MarketingPromotion? @relation(fields: [scopeId, promotionId, revision], references: [scopeId, id, revision], onDelete: Restrict, onUpdate: Restrict)
+  contentId String?
+  content MarketingContent? @relation(fields: [scopeId, contentId, revision], references: [scopeId, id, revision], onDelete: Restrict, onUpdate: Restrict)
+  reviewer User? @relation("MarketingReviewer", fields: [reviewerId], references: [id], onDelete: SetNull, onUpdate: Restrict)
+  @@index([scopeId, status, submittedAt])
+  @@index([campaignId, revision])
+  @@index([promotionId, revision])
+  @@index([contentId, revision])
+}
+
+model MarketingAuditLog {
+  id String @id @default(uuid())
+  scopeId String
+  scope MarketingScope @relation(fields: [scopeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actorId String?
+  action String
+  entityType String
+  entityId String
+  changes Json?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  actor User? @relation("MarketingActor", fields: [actorId], references: [id], onDelete: SetNull, onUpdate: Restrict)
+  @@index([scopeId, entityType, entityId, createdAt])
+  @@index([scopeId, createdAt])
 }
