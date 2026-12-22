@@ -338,7 +338,8 @@ export default function VisitMap() {
   });
 
   const endVisit = (visit: any) => {
-    if (visit.leadId) setOutcomeVisit(visit);
+    // After the deal is closed there is no outcome to record: the visit page ends it
+    if (visit.leadId && !visit.lead?.customerId) setOutcomeVisit(visit);
     else navigate(`/salesperson/visits/${visit.id}`);
   };
 

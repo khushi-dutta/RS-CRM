@@ -2,7 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../lib/clients';
 import { haversineDistance, getAddressCoordinates } from '../utils/geo';
 import { optimizeRoute } from '../services/route.service';
-import { getIO } from '../lib/socket';
+import { cancelBookedLeadVisits, notifyCancelledVisits, notifyVisitor, visitTime } from '../services/visit.service';
 import { getOfficeLocation } from '../services/settings.service';
 import { uploadBufferToS3, uploadBase64ToS3 } from '../utils/s3';
 import { indiaDate, indiaDayRange, startOfIndiaDay } from '../utils/india-time';
@@ -46,7 +46,8 @@ export const listVisits = async (req: Request, res: Response, next: NextFunction
 
     if (type) where.visitType = type;
     if (status) where.status = status;
-    if (assignedTo && user.role !== 'SALESPERSON') where.assignedTo = assignedTo;
+    // Someone who sees only their own visits cannot ask for another person's
+    if (assignedTo && !where.assignedTo) where.assignedTo = assignedTo;
     if (customerId) where.customerId = customerId;
     if (leadId) where.leadId = leadId;
     
@@ -166,23 +167,17 @@ export const scheduleVisit = async (req: Request, res: Response, next: NextFunct
           leadId: lead?.id,
           customerId: customer?.id,
           eventType: 'VISIT_SCHEDULED',
-          description: `${visitType === 'SALES_VISIT' ? 'Sales visit' : 'Site survey'} scheduled for ${startsAt.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' })}`,
+          description: `${visitType === 'SALES_VISIT' ? 'Sales visit' : 'Site survey'} scheduled for ${visitTime(startsAt)}`,
           performedBy: user.id,
         },
       });
       return created;
     });
 
-    // Notify the assignee via WebSocket
-    if (assigneeId !== user.id) {
-      try {
-        getIO().to(`user_${assigneeId}`).emit('notification', {
-          title: 'New Visit Assigned',
-          message: `You have a new ${visitType} scheduled for ${startsAt.toDateString()}`,
-          visitId: visit.id,
-        });
-      } catch (e) {} // skip if socket.io unavailable locally
-    }
+    await notifyVisitor(
+      visit, user.id, 'New Visit Assigned',
+      `${visitType === 'SALES_VISIT' ? 'Sales visit' : 'Site survey'} to ${target.name} on ${visitTime(startsAt)}`,
+    );
 
     res.status(201).json({ success: true, data: visit });
   } catch(err) { next(err); }
@@ -200,20 +195,36 @@ export const getVisit = async (req: Request, res: Response, next: NextFunction) 
       }
     });
     if (!visit) throw new HttpError(404, 'NOT_FOUND', 'Visit not found');
+    if (visit.customer) {
+      const { aadhaarNumber: _aadhaar, ...customer } = visit.customer;
+      return res.json({ success: true, data: { ...visit, customer } });
+    }
     res.json({ success: true, data: visit });
   } catch(err) { next(err); }
 };
 
+/** The name of the lead or customer a visit is to. */
+const visitName = async ({ leadId, customerId }: { leadId: string | null; customerId: string | null }) => {
+  const contact = customerId
+    ? await prisma.customer.findUnique({ where: { id: customerId }, select: { name: true } })
+    : await prisma.lead.findFirst({ where: { id: leadId! }, select: { name: true } });
+  return contact?.name ?? 'the customer';
+};
+
 export const rescheduleVisit = async (req: Request, res: Response, next: NextFunction) => {
   try {
+    const user = (req as any).user;
     const startsAt = parseBookingTime(req.body.scheduledAt, 'Visit time');
-    const visit = await findVisitForUser((req as any).user, req.params.id);
+    const visit = await findVisitForUser(user, req.params.id);
     assertActiveVisit(visit);
 
     const updated = await prisma.visit.update({
       where: { id: visit.id },
       data: { scheduledAt: startsAt, scheduledEndAt: new Date(startsAt.getTime() + ONE_HOUR) }
     });
+    if (visit.assignedTo !== user.id) {
+      await notifyVisitor(visit, user.id, 'Visit moved', `The visit to ${await visitName(visit)} is now on ${visitTime(startsAt)}`);
+    }
 
     res.json({ success: true, data: updated });
   } catch(err) { next(err); }
@@ -237,6 +248,9 @@ export const cancelVisit = async (req: Request, res: Response, next: NextFunctio
       });
       return cancelled;
     });
+    if (visit.assignedTo !== user.id) {
+      await notifyVisitor(visit, user.id, 'Visit cancelled', `The visit to ${await visitName(visit)} on ${visitTime(visit.scheduledAt)} was cancelled`);
+    }
     res.json({ success: true, data: updated });
   } catch(err) { next(err); }
 };
@@ -253,7 +267,7 @@ export const getMyRoute = async (req: Request, res: Response, next: NextFunction
     const visits = await prisma.visit.findMany({
       where: { ...who, status: { notIn: ['CANCELLED', 'COMPLETED'] } },
       include: {
-        lead: { select: { name: true, address: true, phone: true, email: true } },
+        lead: { select: { name: true, address: true, phone: true, email: true, customerId: true } },
         customer: { select: { name: true, address: true, phone: true, email: true } },
       }
     });
@@ -372,7 +386,11 @@ export const completeVisit = async (req: Request, res: Response, next: NextFunct
     const user = (req as any).user;
     const existing = await findVisitForUser(user, req.params.id);
     assertActiveVisit(existing);
-    if (existing.leadId) {
+    // Once the deal is closed there is no sales outcome left to record, so the visit just ends
+    const soldLead = existing.leadId
+      ? await prisma.lead.findFirst({ where: { id: existing.leadId, customerId: { not: null } }, select: { customerId: true } })
+      : null;
+    if (existing.leadId && !soldLead) {
       throw new HttpError(400, 'OUTCOME_REQUIRED', 'Record the outcome of this sales visit to complete it');
     }
 
@@ -383,7 +401,8 @@ export const completeVisit = async (req: Request, res: Response, next: NextFunct
 
     await prisma.timelineEvent.create({
       data: {
-        customerId: visit.customerId,
+        leadId: visit.leadId,
+        customerId: visit.customerId ?? soldLead?.customerId,
         eventType: 'VISIT_COMPLETED',
         description: 'Visit completed',
         performedBy: user.id
@@ -413,6 +432,7 @@ export const recordVisitOutcome = async (req: Request, res: Response, next: Next
       throw new HttpError(400, 'LOST_REASON_REQUIRED', 'Please give the reason this lead was lost');
     }
 
+    let cancelled: Awaited<ReturnType<typeof cancelBookedLeadVisits>> = [];
     const lead = await prisma.$transaction(async (tx) => {
       const ended = await tx.visit.updateMany({
         where: { id: visit.id, status: { in: ['SCHEDULED', 'CHECKED_IN'] } },
@@ -431,8 +451,10 @@ export const recordVisitOutcome = async (req: Request, res: Response, next: Next
         await tx.timelineEvent.create({ data: { ...event, leadId, performedBy: user.id } });
       }
 
+      if (result.status === 'LOST') cancelled = await cancelBookedLeadVisits(tx, leadId, user.id, 'the lead was lost');
       return tx.lead.update({ where: { id: leadId }, data: { status: result.status, lostReason: reason } });
     });
+    await notifyCancelledVisits(cancelled, user.id, lead.name, 'the lead was lost');
 
     res.json({ success: true, data: { visitId: visit.id, lead } });
   } catch(err) { next(err); }

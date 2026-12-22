@@ -39,9 +39,28 @@ const DEFAULT_RULES: EscalationRule[] = [
   },
 ];
 
-export class EscalationEngineService {
-  private rules: EscalationRule[] = DEFAULT_RULES;
+const RULES_KEY = 'ESCALATION_RULES';
 
+/** Checks rules before they are used: a broken one would stop or flood every escalation. */
+function parseRules(input: unknown): EscalationRule[] {
+  const fail = (message: string): never => { throw new HttpError(400, 'VALIDATION_ERROR', message); };
+  if (!Array.isArray(input) || !input.length) return fail('Give at least one escalation rule');
+  const rules = input.map((r: any): EscalationRule => {
+    const { daysOverdueThreshold, escalationLevel, notifyChannels, deduplicationWindowHours } = r ?? {};
+    if (!Number.isInteger(daysOverdueThreshold) || daysOverdueThreshold < 1 || daysOverdueThreshold > 365) fail('daysOverdueThreshold must be 1 to 365 days');
+    // Level 1 and 2 belong to the two switches in Settings
+    if (escalationLevel !== 1 && escalationLevel !== 2) fail('escalationLevel must be 1 or 2');
+    if (!Number.isInteger(deduplicationWindowHours) || deduplicationWindowHours < 1 || deduplicationWindowHours > 720) fail('deduplicationWindowHours must be 1 to 720 hours');
+    if (!Array.isArray(notifyChannels) || !notifyChannels.length || notifyChannels.some((c) => !['IN_APP', 'EMAIL', 'WHATSAPP'].includes(c))) {
+      fail('notifyChannels must be IN_APP, EMAIL or WHATSAPP');
+    }
+    return { daysOverdueThreshold, escalationLevel, notifyChannels, deduplicationWindowHours };
+  });
+  if (new Set(rules.map((r) => r.escalationLevel)).size !== rules.length) fail('Give one rule for each level');
+  return rules;
+}
+
+export class EscalationEngineService {
   /**
    * Main entry point: check all overdue tasks and escalate as needed
    */
@@ -56,6 +75,8 @@ export class EscalationEngineService {
       ...(sla.escalation4DayEnabled ? [2] : []),
     ]);
     if (!enabledLevels.size) return escalations;
+
+    const rules = await this.getRules();
 
     // Find all overdue tasks (past due date, not completed/cancelled), scoped to actor's dealer if applicable
     const overdueTasks = await prisma.task.findMany({
@@ -80,13 +101,14 @@ export class EscalationEngineService {
       );
 
       // Find applicable rule
-      const applicableRule = this.getApplicableRule(daysPastDue, enabledLevels);
+      const applicableRule = this.getApplicableRule(rules, daysPastDue, enabledLevels);
       if (!applicableRule) continue;
 
       // Check deduplication: skip if already escalated within window
       const hasRecentEscalation = await this.hasRecentEscalation(
         task.id,
-        applicableRule.deduplicationWindowHours
+        task.dueDate!,
+        applicableRule
       );
       if (hasRecentEscalation) continue;
 
@@ -122,9 +144,9 @@ export class EscalationEngineService {
   /**
    * Get the applicable escalation rule for a given days-past-due value
    */
-  private getApplicableRule(daysPastDue: number, enabledLevels: Set<number>): EscalationRule | null {
+  private getApplicableRule(rules: EscalationRule[], daysPastDue: number, enabledLevels: Set<number>): EscalationRule | null {
     // Find the highest-level rule that applies and is switched on
-    const applicable = this.rules
+    const applicable = rules
       .filter(r => daysPastDue >= r.daysOverdueThreshold && enabledLevels.has(r.escalationLevel))
       .sort((a, b) => b.escalationLevel - a.escalationLevel);
 
@@ -132,17 +154,21 @@ export class EscalationEngineService {
   }
 
   /**
-   * Check if a task has been escalated recently (within deduplication window)
+   * Check if a task has been escalated recently (within deduplication window), or if somebody already
+   * resolved an escalation of this level. A resolved one comes back only at a higher level, or when
+   * the task gets a new due date and misses that one too.
    */
-  private async hasRecentEscalation(taskId: string, windowHours: number): Promise<boolean> {
+  private async hasRecentEscalation(taskId: string, dueDate: Date, rule: EscalationRule): Promise<boolean> {
     const windowStart = new Date();
-    windowStart.setHours(windowStart.getHours() - windowHours);
+    windowStart.setHours(windowStart.getHours() - rule.deduplicationWindowHours);
 
     const recent = await prisma.escalationLog.findFirst({
       where: {
         taskId,
-        triggeredAt: { gte: windowStart },
-        status: { not: EscalationStatus.RESOLVED },
+        OR: [
+          { status: { not: EscalationStatus.RESOLVED }, triggeredAt: { gte: windowStart } },
+          { status: EscalationStatus.RESOLVED, triggeredAt: { gte: dueDate }, escalationLevel: { gte: rule.escalationLevel } },
+        ],
       },
     });
 
@@ -364,17 +390,30 @@ export class EscalationEngineService {
   }
 
   /**
-   * Update escalation rules
+   * Save the escalation rules, so they still apply after a restart
    */
-  updateRules(rules: EscalationRule[]): void {
-    this.rules = rules;
+  async updateRules(input: unknown, updatedBy?: string): Promise<EscalationRule[]> {
+    const rules = parseRules(input);
+    const value = JSON.stringify(rules);
+    await prisma.systemSetting.upsert({
+      where: { key: RULES_KEY },
+      update: { value, updatedBy },
+      create: { key: RULES_KEY, value, updatedBy },
+    });
+    return rules;
   }
 
   /**
    * Get current escalation rules
    */
-  getRules(): EscalationRule[] {
-    return this.rules;
+  async getRules(): Promise<EscalationRule[]> {
+    const saved = await prisma.systemSetting.findUnique({ where: { key: RULES_KEY } });
+    if (!saved) return DEFAULT_RULES;
+    try {
+      return parseRules(JSON.parse(saved.value));
+    } catch {
+      return DEFAULT_RULES;
+    }
   }
 }
 

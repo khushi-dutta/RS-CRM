@@ -105,7 +105,7 @@ export class EscalationController {
    */
   async getEscalationRules(req: AuthenticatedRequest, res: Response) {
     try {
-      const rules = escalationEngineService.getRules();
+      const rules = await escalationEngineService.getRules();
       res.json({ success: true, data: rules });
     } catch (error) {
       console.error('Error in getEscalationRules:', error);
@@ -119,16 +119,11 @@ export class EscalationController {
    */
   async updateEscalationRules(req: AuthenticatedRequest, res: Response) {
     try {
-      const { rules } = req.body;
-
-      if (!Array.isArray(rules)) {
-        return res.status(400).json({ success: false, error: 'rules must be an array' });
-      }
-
-      escalationEngineService.updateRules(rules);
+      const rules = await escalationEngineService.updateRules(req.body?.rules, req.user!.id);
 
       res.json({ success: true, message: 'Escalation rules updated', data: rules });
     } catch (error) {
+      if (error instanceof HttpError) return res.status(error.statusCode).json({ success: false, error: error.message });
       console.error('Error in updateEscalationRules:', error);
       res.status(500).json({ success: false, error: 'Internal server error' });
     }

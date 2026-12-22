@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../lib/clients';
-import { syncCompletion } from '../services/fulfilment.service';
+import { recordRefund as saveRefund, syncCompletion } from '../services/fulfilment.service';
 import { HttpError, assertNotCancelled, findCustomerForUser, requireCustomerPermission } from '../utils/access';
 
 // ─── List payments for customer ───────────────────────────────────────────────
@@ -98,6 +98,14 @@ export const recordPayment = async (req: Request, res: Response, next: NextFunct
   } catch (err) { next(err); }
 };
 
+// ─── Pay money back to a cancelled customer ───────────────────────────────────
+
+export const recordRefund = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.status(201).json({ success: true, data: await saveRefund((req as any).user, req.body) });
+  } catch (err) { next(err); }
+};
+
 // ─── Edit a payment (admin / accountant only) ─────────────────────────────────
 
 export const updatePayment = async (req: Request, res: Response, next: NextFunction) => {
@@ -111,6 +119,7 @@ export const updatePayment = async (req: Request, res: Response, next: NextFunct
     await findCustomerForUser(user, found.customerId);
     const amount = req.body.amount === undefined ? undefined : Math.round(Number(req.body.amount) * 100) / 100;
     if (amount !== undefined && !(amount > 0)) throw new HttpError(400, 'VALIDATION_ERROR', 'Amount must be greater than 0');
+    if (amount !== undefined && found.amount < 0) throw new HttpError(409, 'IS_REFUND', 'The amount of a refund cannot be changed');
 
     const updated = await prisma.$transaction(async (tx) => {
       // The invoice is locked first, then the payment is read again, so two corrections at once add up

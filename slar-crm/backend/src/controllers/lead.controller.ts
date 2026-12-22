@@ -5,6 +5,8 @@ import { Request, Response, NextFunction } from 'express';
 import { NotificationType } from '@slar-crm/shared';
 import { prisma } from '../lib/clients';
 import { sendNotification } from '../services/notification.service';
+import { notifyLeadAssigned } from '../services/lead-notification.service';
+import { cancelBookedLeadVisits, notifyCancelledVisits } from '../services/visit.service';
 import { HttpError, assertNotCustomer, findLeadForUser, findSalesperson, leadScope, parseBookingDay, parsePageParams } from '../utils/access';
 import { followUpEvent, joinAddress, splitAddress } from '../utils/lead';
 
@@ -50,6 +52,23 @@ const phoneVariantsFor = (raw: any): string[] => {
   const digits = n.replace(/^\+?91/, '');
   return [...new Set([String(raw).trim(), n, digits, `+91${digits}`, `91${digits}`])];
 };
+
+/** A changed phone number has to be a real one that no other lead, raw lead or customer already uses. */
+async function checkNewPhone(lead: { id: string; rawLeadId: string | null; dealerId: string | null }, raw: any) {
+  const phone = normalizePhone(raw);
+  if (!/^\+?\d{10,15}$/.test(phone)) {
+    throw new HttpError(400, 'VALIDATION_ERROR', 'A valid phone number (at least 10 digits) is required');
+  }
+  const where = { phone: { in: phoneVariantsFor(phone) }, dealerId: lead.dealerId };
+  const select = { id: true };
+  const others = await Promise.all([
+    prisma.lead.findFirst({ where: { ...where, id: { not: lead.id } }, select }),
+    prisma.customer.findFirst({ where: { ...where, OR: [{ leadId: null }, { leadId: { not: lead.id } }] }, select }),
+    prisma.rawLead.findFirst({ where: { ...where, ...(lead.rawLeadId ? { id: { not: lead.rawLeadId } } : {}) }, select }),
+  ]);
+  if (others.some(Boolean)) throw new HttpError(400, 'DUPLICATE', `Phone number ${phone} already exists in CRM`);
+  return phone;
+}
 
 /** The leads this user may see that match the board's filters and search box. The list and the export share it. */
 function leadFilters(user: any, query: Request['query']) {
@@ -152,6 +171,9 @@ export const updateLead = async (req: Request, res: Response, next: NextFunction
     if (name !== undefined && !String(name ?? '').trim()) throw new HttpError(400, 'VALIDATION_ERROR', 'Name cannot be empty');
     if (phone !== undefined && !String(phone ?? '').trim()) throw new HttpError(400, 'VALIDATION_ERROR', 'Phone cannot be empty');
 
+    // An old number that is only sent along with other changes stays as it is
+    const newPhone = phone !== undefined && String(phone).trim() !== existing.phone ? await checkNewPhone(existing, phone) : null;
+
     let followUpAt: Date | null = null;
     if (followUpDate) {
       followUpAt = parseBookingDay(followUpDate, 'Follow-up date');
@@ -189,7 +211,7 @@ export const updateLead = async (req: Request, res: Response, next: NextFunction
     const data: any = {};
     if (owner) data.assignedSalesperson = owner.id;
     if (name !== undefined) data.name = String(name).trim();
-    if (phone !== undefined) data.phone = String(phone).trim();
+    if (newPhone) data.phone = newPhone;
     if (email !== undefined) data.email = email || null;
     if (city !== undefined) data.city = city || null;
     if (pincode !== undefined) data.pincode = pincode || null;
@@ -218,6 +240,7 @@ export const updateLead = async (req: Request, res: Response, next: NextFunction
     if (followUpAt) events.push(followUpEvent(followUpAt));
     if (notes?.trim()) events.push({ eventType: 'NOTE_ADDED', description: notes.trim() });
 
+    let cancelled: Awaited<ReturnType<typeof cancelBookedLeadVisits>> = [];
     const updated = await prisma.$transaction(async (tx) => {
       for (const event of events) {
         await tx.timelineEvent.create({ data: { ...event, leadId: existing.id, performedBy: user.id } });
@@ -229,8 +252,10 @@ export const updateLead = async (req: Request, res: Response, next: NextFunction
           data: { assignedTo: owner.id },
         });
       }
+      if (data.status === 'LOST') cancelled = await cancelBookedLeadVisits(tx, existing.id, user.id, 'the lead was lost');
       return tx.lead.update({ where: { id: existing.id }, data });
     });
+    await notifyCancelledVisits(cancelled, user.id, updated.name, 'the lead was lost');
 
     if (owner && owner.id !== user.id) {
       await sendNotification({
@@ -269,16 +294,29 @@ export const addCallLog = async (req: Request, res: Response, next: NextFunction
   } catch (err) { next(err); }
 };
 
+/** The active salesperson with the fewest open leads, so that new leads are shared out. */
+async function leastBusySalesperson(dealerId: string | null) {
+  const team = await prisma.user.findMany({
+    where: { role: 'SALESPERSON', isActive: true, dealerId },
+    orderBy: { createdAt: 'asc' },
+  });
+  if (team.length < 2) return team[0] ?? null;
+  const counts = await prisma.lead.groupBy({
+    by: ['assignedSalesperson'],
+    where: { assignedSalesperson: { in: team.map((u) => u.id) }, status: { notIn: ['WON', 'LOST'] } },
+    _count: { _all: true },
+  });
+  const open = new Map(counts.map((c) => [c.assignedSalesperson, c._count._all]));
+  return team.reduce((best, u) => ((open.get(u.id) ?? 0) < (open.get(best.id) ?? 0) ? u : best));
+}
+
 /** Picks the salesperson and zone for a lead that is created directly, without a raw lead. */
 async function resolveAssignment(user: any, requested: { assignedSalesperson?: string; zoneId?: string }) {
   const dealerId = user.dealerId ?? null;
   const requestedId = user.role === 'SALESPERSON' ? user.id : requested.assignedSalesperson;
   const salesperson = requestedId
     ? await findSalesperson(String(requestedId), dealerId)
-    : await prisma.user.findFirst({
-        where: { role: 'SALESPERSON', isActive: true, dealerId },
-        orderBy: { createdAt: 'asc' },
-      });
+    : await leastBusySalesperson(dealerId);
   if (!salesperson) {
     throw new HttpError(400, 'NO_SALESPERSON', 'Add an active salesperson before creating leads');
   }
@@ -355,6 +393,7 @@ export const createLead = async (req: Request, res: Response, next: NextFunction
     const { name, phone } = req.body;
     if (!name || !phone) throw new HttpError(400, 'VALIDATION_ERROR', 'name and phone are required');
     const lead = await createDirectLead((req as any).user, req.body, `LD-${Date.now()}`, 'MANUAL');
+    await notifyLeadAssigned(lead.assignedSalesperson, (req as any).user.id, [lead]);
     res.status(201).json({ success: true, data: { ...lead, ...splitAddress(lead.address) } });
   } catch (err) { next(err); }
 };
@@ -366,6 +405,7 @@ export const bulkUploadLeads = async (req: Request, res: Response, next: NextFun
     if (rows.length === 0) throw new HttpError(400, 'EMPTY', 'Empty file');
 
     let inserted = 0;
+    const added = new Map<string, Awaited<ReturnType<typeof createDirectLead>>[]>();
     const errors: { row: number; reason: string }[] = [];
     const batch = Date.now();
     for (let idx = 0; idx < rows.length; idx++) {
@@ -374,12 +414,14 @@ export const bulkUploadLeads = async (req: Request, res: Response, next: NextFun
         errors.push({ row: idx + 2, reason: "Missing required: name, phone" }); continue;
       }
       try {
-        await createDirectLead((req as any).user, record, `LD-${batch}-${idx}`, 'EXCEL_UPLOAD');
+        const lead = await createDirectLead((req as any).user, record, `LD-${batch}-${idx}`, 'EXCEL_UPLOAD');
         inserted++;
+        added.set(lead.assignedSalesperson, [...(added.get(lead.assignedSalesperson) ?? []), lead]);
       } catch (err) {
         errors.push({ row: idx + 2, reason: err instanceof HttpError ? err.message : "Failed to save record" });
       }
     }
+    for (const [salespersonId, leads] of added) await notifyLeadAssigned(salespersonId, (req as any).user.id, leads);
     res.json({ success: true, data: { inserted, errors } });
   } catch (err) { next(err); }
 };

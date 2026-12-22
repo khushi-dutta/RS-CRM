@@ -4,10 +4,12 @@
  */
 
 import { useState, useEffect, useRef } from 'react';
-import { useQuery, useMutation } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Modal, Select, Alert, Spin, message } from 'antd';
 import { CheckCircle2, Copy, ArrowRight, Trophy, Download } from 'lucide-react';
 import { api } from '../../lib/api';
+import { fileTravelLogWhenDone } from '../../lib/travel';
+import { useAuthStore } from '../../store/authStore';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '../ui/Button';
 import { StatusBadge } from '../ui/Badge';
@@ -420,6 +422,8 @@ export default function DealClosingModal({ open, leadId, leadName, onClose, onSu
   const [step, setStep] = useState(0);
   const [selectedProposal, setSelectedProposal] = useState<any>(null);
   const [result, setResult] = useState<any>(null);
+  const user = useAuthStore((s) => s.user);
+  const queryClient = useQueryClient();
 
   const closeDealMutation = useMutation({
     mutationFn: () => api.post('/invoices/close-deal', { leadId, proposalId: selectedProposal.id }),
@@ -427,6 +431,14 @@ export default function DealClosingModal({ open, leadId, leadName, onClose, onSu
       setResult(res.data.data);
       setStep(2);
       onSuccess?.(res.data.data.customer.id);
+      // Closing the deal ends or cancels the lead's open visits
+      ['my-route', 'visit', 'sales-dashboard-stats'].forEach((key) => queryClient.invalidateQueries({ queryKey: [key] }));
+      if (res.data.data.completedVisits > 0 && user?.role === 'SALESPERSON') {
+        fileTravelLogWhenDone(user.id).then(
+          (done) => done && message[done.filed ? 'success' : 'info'](done.text),
+          () => message.warning('The daily travel log could not be submitted')
+        );
+      }
     },
   });
 

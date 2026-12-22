@@ -3,10 +3,10 @@
  * documents approved -> site survey with parts list -> parts dispatched -> installed -> fully paid.
  * Each step checks the one before it, so this file is the only place that decides the order.
  */
-import { AppStatus, BOMCategory, LoanStatus, Prisma, TxType } from '@prisma/client';
+import { AppStatus, BOMCategory, LoanStatus, PaymentMode, Prisma, TxType } from '@prisma/client';
 import { JwtPayload, UserRole } from '@slar-crm/shared';
 import { prisma } from '../lib/clients';
-import { HttpError, assertNotCancelled, cancelledCustomerIds, customerScope, findCustomerForUser } from '../utils/access';
+import { HttpError, assertNotCancelled, cancelledCustomerIds, customerScope, findCustomerForUser, requireCustomerPermission } from '../utils/access';
 
 type Tx = Prisma.TransactionClient;
 type CustomerRef = { id: string; name: string; customerCode: string; dealerId: string | null };
@@ -550,6 +550,9 @@ export async function dispatchParts(user: JwtPayload, customerId: string) {
 
 // ─── Installation and completion ──────────────────────────────────────────────
 
+/** Starts the notes of a dispatch whose shortage was only described, so no part went back to the warehouse's list. */
+const OPEN_SHORTAGE = '[SHORTAGE OPEN]';
+
 /** What the installer confirms at the site. InstallationComplete.tsx shows these with the same keys. */
 const INSTALLATION_CHECKS: Record<string, string> = {
   structures: 'mounting structures',
@@ -572,6 +575,11 @@ export async function completeInstallation(user: JwtPayload, customerId: string,
     if (!items.length) throw new HttpError(409, 'SURVEY_PENDING', 'Do the site survey first');
     if (items.some((i) => i.status !== 'DISPATCHED')) {
       throw new HttpError(409, 'MATERIAL_PENDING', 'Some parts have not reached the site yet. The warehouse has to send them first');
+    }
+    // Only the latest dispatch can be confirmed, and older shortages were settled by sending parts again
+    const latest = await tx.dispatch.findFirst({ where: { customerId }, orderBy: { dispatchedAt: 'desc' } });
+    if (latest && latest.status !== 'DELIVERED' && latest.notes?.startsWith(OPEN_SHORTAGE)) {
+      throw new HttpError(409, 'SHORTAGE_OPEN', 'A delivery problem is still open. Confirm the delivery once the missing or damaged parts have arrived');
     }
     if (openChecks.length) {
       throw new HttpError(400, 'CHECKS_OPEN', `Not checked yet: ${openChecks.map((key) => INSTALLATION_CHECKS[key]).join(', ')}`);
@@ -684,9 +692,10 @@ export async function confirmDispatchDelivery(
     .map((it) => it.sku))];
 
   return prisma.$transaction(async (tx) => {
+    // Once the system is installed, nothing is left to wait for or to send again
+    if (hasShortage) await lockActiveCustomer(tx, dispatch.customer.id);
     // Missing parts go back on the warehouse's list to be sent again, and the installation waits for them
     if (missingSkus.length) {
-      await assertNotCancelled(dispatch.customer.id, tx);
       await tx.bOMItem.updateMany({
         where: { customerId: dispatch.customer.id, sku: { in: missingSkus }, status: 'DISPATCHED' },
         data: { status: 'PENDING' },
@@ -694,7 +703,7 @@ export async function confirmDispatchDelivery(
     }
 
     const nextNotes = hasShortage
-      ? `[SHORTAGE REPORTED] ${missingItems.length ? `Missing: ${missingItems.join(', ')}. ` : ''}${noteText || ''}`.trim()
+      ? `${missingSkus.length ? '[SHORTAGE REPORTED]' : OPEN_SHORTAGE} ${missingItems.length ? `Missing: ${missingItems.join(', ')}. ` : ''}${noteText || ''}`.trim()
       : noteText || dispatch.notes;
 
     const updated = await tx.dispatch.update({
@@ -706,7 +715,7 @@ export async function confirmDispatchDelivery(
     });
 
     const summary = hasShortage
-      ? `Installer reported missing parts on dispatch: ${missingItems.join(', ') || noteText}${missingSkus.length ? '. They are back on the warehouse list to be sent again' : ''}`
+      ? `Installer reported missing parts on dispatch: ${missingItems.join(', ') || noteText}${missingSkus.length ? '. They are back on the warehouse list to be sent again' : '. The installation waits until the delivery is confirmed'}`
       : `All dispatched parts confirmed delivered at site${noteText ? `. ${noteText}` : ''}`;
 
     await tx.timelineEvent.create({
@@ -842,7 +851,81 @@ export async function cancelCustomer(
       `${nameOf(customer)} was cancelled (${reason}).`
     );
 
+    if (refundAmount > 0) {
+      await notify(tx, customer, await staffIds(tx, ['ADMIN', 'ACCOUNTANT'], customer.dealerId), 'REFUND_DUE', 'Refund to Pay',
+        `Pay ${rupees(refundAmount)} back to ${nameOf(customer)}, then record it on the customer's page.`);
+    }
+
     return cancellationInfo;
+  });
+}
+
+const rupees = (n: number) => `₹${n.toLocaleString('en-IN')}`;
+const cents = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * Records money paid back to a cancelled customer, up to the refund that was approved with the cancellation.
+ * A refund is a payment with a negative amount, so every total of money received goes down with it.
+ */
+export async function recordRefund(user: JwtPayload, body: any) {
+  requireCustomerPermission(user, 'recordPayment');
+  const customer = await findCustomerForUser(user, String(body.customerId));
+  const amount = cents(numberFrom(Number(body.amount), 'Refund amount', 0.01));
+  const mode = oneOf(PaymentMode, body.mode, 'payment mode');
+  const transactionRef = text(body.transactionRef, 'Transaction reference', 100);
+  const notes = text(body.notes, 'Notes', 500);
+  const paymentDate = body.paymentDate ? new Date(body.paymentDate) : new Date();
+  if (isNaN(paymentDate.getTime())) throw invalid('The refund date is not valid');
+  if (paymentDate > new Date()) throw new HttpError(400, 'FUTURE_DATE', 'The refund date cannot be in the future');
+
+  return prisma.$transaction(async (tx) => {
+    // This locks the customer, so two refunds at once cannot both use the same approved amount
+    await tx.customer.update({ where: { id: customer.id }, data: { updatedAt: new Date() } });
+    const setting = await tx.systemSetting.findUnique({ where: { key: `CANCELLED_CUSTOMER_${customer.id}` } });
+    if (!setting) throw new HttpError(409, 'NOT_CANCELLED', 'Only a cancelled customer can get a refund');
+
+    let approved = 0;
+    try { approved = Number(JSON.parse(setting.value).refundAmount) || 0; } catch { /* an unreadable record approves nothing */ }
+    const refunded = -((await tx.payment.aggregate({ where: { customerId: customer.id, amount: { lt: 0 } }, _sum: { amount: true } }))._sum.amount ?? 0);
+    const left = cents(approved - refunded);
+    if (amount > left) {
+      throw new HttpError(409, 'EXCEEDS_REFUND', left > 0
+        ? `Only ${rupees(left)} of the approved refund is still to be paid`
+        : 'No approved refund is left to pay to this customer');
+    }
+
+    // The money comes off the invoices it was paid on
+    const invoices = await tx.invoice.findMany({
+      where: { customerId: customer.id, paidAmount: { gt: 0 } }, orderBy: { createdAt: 'desc' }, select: { id: true, paidAmount: true },
+    });
+    const parts: { invoiceId: string | null; amount: number }[] = [];
+    let rest = amount;
+    for (const invoice of invoices) {
+      const part = cents(Math.min(rest, invoice.paidAmount));
+      if (part <= 0) continue;
+      await tx.invoice.update({ where: { id: invoice.id }, data: { paidAmount: { decrement: part } } });
+      parts.push({ invoiceId: invoice.id, amount: part });
+      rest = cents(rest - part);
+    }
+    if (rest > 0) parts.push({ invoiceId: null, amount: rest });
+
+    for (const part of parts) {
+      await tx.payment.create({
+        data: {
+          customerId: customer.id, invoiceId: part.invoiceId, amount: -part.amount, paymentDate, mode, milestone: 'OTHER',
+          transactionRef, recordedBy: user.id, notes: notes || 'Refund',
+        },
+      });
+    }
+    await tx.timelineEvent.create({
+      data: {
+        customerId: customer.id,
+        eventType: 'REFUND_PAID',
+        description: `Refund of ${rupees(amount)} paid via ${mode}${transactionRef ? `, ref ${transactionRef}` : ''}`,
+        performedBy: user.id,
+      },
+    });
+    return { customerId: customer.id, refunded: cents(refunded + amount), left: cents(left - amount) };
   });
 }
 
