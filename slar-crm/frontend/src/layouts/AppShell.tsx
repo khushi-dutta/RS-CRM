@@ -52,6 +52,7 @@ import { useIsPhone } from '../hooks/useIsPhone';
 import { Badge } from '../components/ui/Badge';
 import { signOut } from '../lib/api';
 import backendApi from '../lib/axios';
+import { useMarketingNav } from '../marketing/navigation';
 
 export interface NavItem {
   key: string;
@@ -408,7 +409,8 @@ export const AppShell: React.FC<{ roleBadgeOverride?: string }> = ({ roleBadgeOv
     setMobileNavOpen(false);
   }, [location.pathname]);
 
-  const navGroups = useMemo(() => getGroupedNav(user?.role, unreadCount), [user?.role, unreadCount]);
+  const marketing = useMarketingNav();
+  const navGroups = useMemo(() => [...getGroupedNav(user?.role, unreadCount), ...marketing], [user?.role, unreadCount, marketing]);
   const flatNavItems = useMemo(() => navGroups.flatMap((g) => g.items), [navGroups]);
 
   const filteredQuickResults = useMemo(() => {

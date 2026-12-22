@@ -15,6 +15,7 @@ import SalespersonLayout from './pages/salesperson/SalespersonLayout';
 import { errorText } from './lib/documents';
 
 const NotificationsPage = lazy(() => import('./pages/notifications/NotificationsPage'));
+const Marketing = lazy(() => import('./marketing/Marketing'));
 const DealerDashboard = lazy(() => import('./pages/dealer/DealerDashboard'));
 const DealerTeam = lazy(() => import('./pages/dealer/DealerTeam'));
 const DealerSettings = lazy(() => import('./pages/dealer/DealerSettings'));
@@ -331,6 +332,7 @@ export default function App() {
           >
             <Route index element={<Navigate to="dashboard" replace />} />
             <Route path="dashboard" element={<AdminDashboard />} />
+            <Route path="marketing/*" element={<Marketing />} />
             <Route path="team" element={<TeamArchitecture />} />
             <Route path="dealers" element={<DealerManagement />} />
             <Route path="users" element={<UserManagement />} />
@@ -481,6 +483,7 @@ export default function App() {
           >
             <Route index element={<Navigate to="dashboard" replace />} />
             <Route path="dashboard" element={<DealerDashboard />} />
+            <Route path="marketing/*" element={<Marketing />} />
             <Route path="my-customers" element={<CustomerBoard />} />
             <Route path="team" element={<DealerTeam />} />
             <Route path="attendance" element={<AdminAttendance />} />
