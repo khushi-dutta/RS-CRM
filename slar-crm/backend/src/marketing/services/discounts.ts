@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { Context, requireScope } from './access';
 import { findEvent } from './events';
 import { occurrences, today } from './calendar';
-import { calculate, customerFields, offerFields, Offer } from './discount-calculator';
+import { calculate, customerFields, offerFields, validateOffer, Offer } from './discount-calculator';
 import { scopeKey, search, uuid, validate, timestamp } from '../validation/common';
 import { failure } from '../utils/errors';
 import { recordDiscount } from './audit';
@@ -69,7 +69,7 @@ async function association(ctx: Context, offer: Offer) {
 }
 
 export async function createDiscount(ctx: Context, input: unknown) {
-  const offer = validate(offerFields, input);
+  const offer = validateOffer(offerFields, input);
   await association(ctx, offer);
   const row = await ctx.tx.marketingPromotion.create({ data: {
     ...offer, scopeId: ctx.scopeId, createdBy: ctx.actorId,
@@ -80,7 +80,7 @@ export async function createDiscount(ctx: Context, input: unknown) {
 }
 
 export async function editDiscount(ctx: Context, id: string, input: unknown, replace: boolean) {
-  const { offer, ...versionInput } = validate(version.extend({ offer: offerFields }).strict(), input);
+  const { offer, ...versionInput } = validateOffer(version.extend({ offer: offerFields }).strict(), input);
   // Establish event lock before promotion lock, consistent with event mutations.
   await association(ctx, offer);
   const row = await discount(ctx, id, true);
@@ -151,7 +151,7 @@ export async function listDiscounts(ctx: Context, q: z.output<typeof listQuery>)
 
 export async function preview(ctx: Context, input: unknown, id?: string) {
   if (!id) {
-    const { offer, customer } = validate(previewInput, input);
+    const { offer, customer } = validateOffer(previewInput, input);
     return calculate(offer, customer, new Date(), false);
   }
   const row = await discount(ctx, id);

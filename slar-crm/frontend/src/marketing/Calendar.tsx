@@ -8,6 +8,7 @@ import { businessDay, categories, field, monday, month, shift, statuses, useDeta
   type Occurrence, type Workspace } from './events';
 
 const link = 'text-left font-medium text-blue-700 dark:text-blue-300 hover:underline break-words focus-visible:outline';
+const plain = 'bg-transparent border-0 p-0 cursor-pointer';
 const display = (date: string, language: string, options: Intl.DateTimeFormatOptions = { dateStyle: 'medium' }) =>
   new Date(date).toLocaleDateString(language, { ...options, timeZone: 'UTC' });
 
@@ -22,7 +23,7 @@ export function Upcoming(props: Workspace) {
       !query.data.items.length ? <p>{t('noUpcoming')}</p> : query.data.items.map(row => {
         const count = Math.max(0, (Date.parse(row.start) - Date.parse(query.data.today)) / 86400000);
         return <div key={row.id + row.on} className="space-y-1">
-          <button className={link + ' max-w-full'} onClick={() => navigate(path + '?event=' + row.id + '&on=' + row.on)}>
+          <button className={link + ' ' + plain + ' max-w-full'} onClick={() => navigate(path + '?event=' + row.id + '&on=' + row.on)}>
             {row.name}</button>
           <div>{display(row.on, i18n.language)} · {t(row.category)} · {t(row.status)} · {count ? t('remaining',{ count }) : t('today')}</div>
         </div>;
@@ -112,7 +113,7 @@ export function Calendar(props: Workspace & { promotions: boolean }) {
           {view === 'year' ? <DataTable<Occurrence> rowKey={row => row.id + row.on} dataSource={rows} pagination={false}
             emptyTitle={t('noEvents')} columns={[
               { title: t('date'), key: 'dates', render: (_,row) => display(row.start,language) + (row.start === row.end ? '' : ' – ' + display(row.end,language)) },
-              { title: t('name'), key: 'event', render: (_,row) => <button className={link + ' max-w-xs'} onClick={() => open(row)}>{row.name}</button> },
+              { title: t('name'), key: 'event', render: (_,row) => <button className={link + ' ' + plain + ' max-w-xs'} onClick={() => open(row)}>{row.name}</button> },
               { title: t('category'), key: 'category', render: (_,row) => t(row.category) },
               { title: t('region'), key: 'region', render: (_,row) => row.region || '—' },
               { title: t('status'), key: 'status', render: (_,row) => tag(row) },

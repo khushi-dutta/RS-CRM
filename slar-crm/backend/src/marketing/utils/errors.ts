@@ -16,9 +16,9 @@ const errors = {
   DATABASE_CONFLICT: [409, 'Conflicting operation'],
 } as const;
 
-export function failure(code: keyof typeof errors) {
+export function failure(code: keyof typeof errors, detail?: string) {
   const [status, message] = errors[code];
-  return new HttpError(status, code, message);
+  return new HttpError(status, code, detail ?? message);
 }
 
 export function safeError(error: unknown) {

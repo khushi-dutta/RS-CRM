@@ -29,9 +29,9 @@ Run on 23 December 2026 against implementation commit e44b4679597f8f7e0bcb9eb59b
 
 Existing menu counts matched report 40: 9, 6, 6, 5, 3, 5, 4, 8, 11 and 3.
 
-### Defects found, not corrected
+### Defects found in Phase 6B
 
-Each needs approval before application source is changed.
+All four were approved and corrected in Phase 6C, see the end of this report. The descriptions below record the behaviour before correction.
 
 1. **Non-numeric amounts return HTTP 500.** Create a discount, leave Discount value empty or enter 10,000 with a comma, then select Calculate or Save offer. The page says "Could not verify marketing data" in place of "Check all offer fields, dates and amounts." A non-numeric Maximum discount does the same, as does an invalid capacity when both capacity limits are filled. Nothing is saved. In backend/src/marketing/services/discount-calculator.ts:18 the cross-field check still runs after a field has failed, and Prisma.Decimal throws. Proposed correction: skip that check when an amount is not a valid decimal, so the normal 400 is returned. Calculation is unaffected.
 2. **Missing translation key.** Open an event and select Related discounts. The clear button reads marketing.clearFilters in both languages. frontend/src/marketing/Discounts.tsx:172 uses a key that is in neither file. Proposed correction: use the existing key reset, which reads Clear filters.
@@ -54,4 +54,55 @@ The scripts are in phase6b-browser. Start the isolated API and Vite as in report
     node docs/marketing-automation/phase6b-browser/roles.cjs admin,warehouse
     node docs/marketing-automation/phase6b-browser/display.cjs mobile-hi dealer_admin
 
-Use a new suffix for each run (A and B are taken). roles.cjs takes off as a second argument when the API runs with marketing disabled. display.cjs takes desktop, tablet or mobile with en or hi, then an account. Low contrast and untranslated text are printed for review and do not fail the run. Do not run two processes on one account at once. Representative images are in phase6b-browser/screenshots.
+    $env:PHASE6_RUN_SUFFIX="62"; node docs/marketing-automation/phase6b-browser/corrections.cjs en admin
+
+Use a new suffix for each run (A to F, INV and LIFE are taken, and 01 and 61 for corrections.cjs). corrections.cjs takes en or hi, then admin or reviewer. roles.cjs takes off as a second argument when the API runs with marketing disabled. display.cjs takes desktop, tablet or mobile with en or hi, then an account. Low contrast and untranslated text are printed for review and do not fail the run. Do not run two processes on one account at once. Representative images are in phase6b-browser/screenshots.
+
+## Phase 6C corrections
+
+Run on 23 December 2026 on the same isolated environment, starting from fd04538ccc6cb03f6c10dc849860928592a93338. Paths are under slar-crm.
+
+| Defect | Root cause | Correction | Files |
+|---|---|---|---|
+| 1. Invalid amounts returned 500 | The cross-field check ran after a field pattern had failed, and Prisma.Decimal threw | Only well-formed numbers are converted. Offer validation returns the existing 400 INVALID_REQUEST with a message naming the first invalid field, and the page shows that field's label. Accepted values, precision and rounding are unchanged | backend/src/marketing/services/discount-calculator.ts, services/discounts.ts, utils/errors.ts; frontend/src/marketing/Discounts.tsx, discounts-api.ts |
+| 2. Raw key marketing.clearFilters | The key was in neither language file | Uses the existing key reset. No translation file changed | frontend/src/marketing/Discounts.tsx |
+| 3. Event links unreadable in dark mode | The buttons kept the browser's light grey background | Transparent background, no border or padding, on the Overview and event table links only. Calendar day entries are unchanged | frontend/src/marketing/Calendar.tsx |
+| 4. Approval dates in UTC | Raw stored instants were printed, and timestamps used the browser's timezone | Decided per field, see below | frontend/src/marketing/Approvals.tsx, discounts-api.ts |
+
+### Date handling
+
+Stored values, validity calculations and revisions are unchanged.
+
+| Field | Meaning | Display |
+|---|---|---|
+| startsAt, expiresAt | Whole India days, stored as midnight +05:30 | Calendar date in Asia/Kolkata, using the function the discount details already used |
+| submittedAt, reviewedAt | Exact time | Date and time in Asia/Kolkata, in the selected language. The decision time was not shown before and now follows the reviewer's name |
+| Campaign scheduledAt | Exact time with its own timezone field | Date and time in that campaign's timezone |
+
+The checks ran with the browser set to America/New_York. An offer starting 1 January 2027, stored as 2026-12-31T18:30:00Z, showed 2027-01-01 in the discount and the approval details. One millisecond before India midnight stayed on the previous day, and leap day 2028 was correct.
+
+### Results
+
+| Check | Result |
+|---|---|
+| corrections.cjs, English and Hindi | 32 of 32 each |
+| Empty value, 10,000 with a comma, and a text maximum, on Calculate and Save | 400 each time, with the field named. 500 no longer occurs |
+| Clear filters | Clear filters and फ़िल्टर हटाएं. The action removes the event filter |
+| Event link contrast, dark | 9.44:1, rgb(147,197,253) on rgb(28,28,30). It was 1.58:1 |
+| Event link contrast, light | 6.7:1, rgb(29,78,216) on white |
+| Hover, keyboard focus, navigation | Underline, visible outline, and the event opens. Same contrast at 1440 and 390 pixels |
+| discounts.cjs | 29 of 29, including the three calculations |
+| approvals.cjs | 27 of 27 |
+| calendar.cjs | 24 of 24 |
+| Ten roles | 70 of 70 |
+| Layouts | Desktop English and Hindi, tablet English, mobile Hindi, light and dark: passed, nothing below the 3:1 review threshold |
+
+Contrast is calculated from the rendered text colour and the nearest opaque background.
+
+### Script changes and repeated runs
+
+- lib.cjs now waits to stay under the limit of 100 requests a minute. The first runs reached it (429) and were repeated.
+- discounts.cjs expects the invalid field to be named and has two more invalid cases. Its stored-offers check, and the upcoming-events check in calendar.cjs, looked for one fixed record, which later test data had pushed off the page. Both now compare the page with the database order.
+- One event archive returned 409 while other scripts were writing to the same database. Marketing writes use serializable transactions, which refuse conflicting work and save nothing. The same event was archived on retry, and later runs had one writer at a time.
+
+The minor event selector observation above was outside the approved scope and remains. An offer created through the API with a time other than midnight shows only its India date, as in the discount details. Marketing-disabled mode was not repeated in the browser; Phase 6B and the automated tests cover it.

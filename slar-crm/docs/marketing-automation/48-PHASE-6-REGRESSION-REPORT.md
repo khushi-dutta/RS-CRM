@@ -40,3 +40,26 @@ Application source, tests, schema, dependencies and configuration are unchanged 
 Proposal and invoice amounts were identical before and after the first full browser pass, and marketing delivery rows stayed at zero.
 
 Isolation: the API ran with guard5.cjs and the local storage mock. Neither log gained an entry, so the API attempted no provider or storage request. Chrome could resolve only 127.0.0.1. Existing map pages attempted to load Google Maps and OpenStreetMap resources. The local content policy blocked those attempts and none reached a provider. This is application-level isolation, not packet capture.
+
+## Phase 6C
+
+Run after the four corrections in [47](47-PHASE-6-FRONTEND-VERIFICATION.md).
+
+| Check | Result |
+|---|---|
+| Existing tests | 310 passed, no assertion changed |
+| New tests, discount-validation.test.ts | 43 passed |
+| Combined | 353 passed in 19 suites, 55.876 seconds, zero failures or skips, no open handles reported, natural exit |
+| Shared, backend and frontend builds, both TypeScript checks | Passed |
+| Prisma validation | Passed |
+| Lint | 21 frontend errors, 106 frontend warnings, 16 backend warnings. All 143 match the baseline by file, line, column, severity and message. None new |
+
+The new tests cover malformed, missing and out-of-range amounts, the named field, the three required calculations, unexpected errors not being reported as invalid input, and create, edit and preview over HTTP leaving stored offers and audit rows unchanged.
+
+**Test discovery.** The usual command first found only 6 of the 19 suites and still exited successfully. The repository is in OneDrive, which had marked the 13 files in backend/src/__tests__ as reparse points. Node lists those as links and Jest's file search skips links. The complete run named all 19 files with --runTestsByPath. Test files and configuration were not changed. Always confirm that 19 suites ran; keeping the repository outside OneDrive would avoid this.
+
+**CRM regression.** The 17-step lifecycle passed: 5.5 kW, ₹278,000, subsidy ₹78,000, invoice ₹200,000 PAID, customer COMPLETED, stock 10. The stock code PHASE6-PANEL already exists in this database, so a temporary copy of the script used PHASE6-PANEL-63 with no other change. Legacy RUNNING and SCHEDULED returned 503 COMING_SOON and the draft stayed at sent=0. verify-phase6-marketing.cjs passed.
+
+**Financial snapshot.** Every proposal and invoice was identical before and after the discount, approval, calendar and marketing API runs that followed the lifecycle. Marketing deliveries stayed at zero.
+
+**Isolation.** All external flags were off and dry run was on. The API guard log gained no entry. The lifecycle added two entries to the loopback storage mock, as in Phase 6. Chrome could resolve only 127.0.0.1, and the requests existing map pages made to Google Maps and OpenStreetMap were blocked. This is application-level isolation, not packet capture.

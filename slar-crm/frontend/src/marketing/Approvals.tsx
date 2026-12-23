@@ -2,13 +2,13 @@ import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Button, Card, ConfirmModal, SlideOverDrawer, Badge } from '../components/ui';
-import { approval, useApprovals, phase6Error, type Approval } from './discounts-api';
+import { approval, useApprovals, phase6Error, localDay, localTime, type Approval } from './discounts-api';
 import { request } from './api';
 import { field, type Workspace } from './events';
 import { Language6 } from './Discounts';
 
 function Review({ owner, access, row, close }: Workspace & { row: Approval; close: () => void }) {
-  const { t } = useTranslation(undefined, { keyPrefix: 'marketing' });
+  const { t, i18n } = useTranslation(undefined, { keyPrefix: 'marketing' });
   const client = useQueryClient();
   const [action,setAction] = useState<'approve'|'reject'>();
   const [comments,setComments] = useState('');
@@ -24,8 +24,12 @@ function Review({ owner, access, row, close }: Workspace & { row: Approval; clos
       <Badge>{t(row.status)}</Badge>
       <dl className="grid gap-3 sm:grid-cols-2">
         {Object.entries({ target: row.target, submittedBy: row.submitterName,
-          submittedAt: new Date(row.submittedAt).toLocaleString(), reviewer: row.reviewerName, comments: row.comments,
-          ...row.object }).map(([key,value]) => <div key={key}>
+          submittedAt: localTime(row.submittedAt, i18n.language),
+          reviewer: row.reviewerName && row.reviewedAt ? row.reviewerName + ' · ' + localTime(row.reviewedAt, i18n.language) : row.reviewerName,
+          comments: row.comments, ...row.object,
+          ...(row.object.startsAt && { startsAt: localDay(row.object.startsAt) }),
+          ...(row.object.expiresAt && { expiresAt: localDay(row.object.expiresAt) }),
+          ...(row.object.scheduledAt && { scheduledAt: localTime(row.object.scheduledAt, i18n.language, row.object.timezone) }) }).map(([key,value]) => <div key={key}>
           <dt className="font-semibold">{t(key === 'name' ? 'objectName' : key)}</dt><dd className="whitespace-pre-wrap">{value == null ? '—' :
             Array.isArray(value) ? value.join(', ') || '—' : t(String(value), { defaultValue: String(value) })}</dd>
         </div>)}
@@ -46,7 +50,7 @@ function Review({ owner, access, row, close }: Workspace & { row: Approval; clos
   </SlideOverDrawer>;
 }
 export function Approvals({ owner, access }: Workspace) {
-  const { t } = useTranslation(undefined, { keyPrefix: 'marketing' });
+  const { t, i18n } = useTranslation(undefined, { keyPrefix: 'marketing' });
   const [status,setStatus] = useState('PENDING');
   const [page,setPage] = useState(1);
   const [row,setRow] = useState<Approval>();
@@ -66,7 +70,7 @@ export function Approvals({ owner, access }: Workspace) {
               <td className="p-3">{t(item.target)}</td><td className="p-3"><Button variant="secondary" onClick={() => setRow(item)}>
                 {item.object.name ?? item.object.subject ?? item.object.caption ?? item.object.id}</Button></td>
               <td className="p-3">{item.revision}</td><td className="p-3">{item.submitterName}</td>
-              <td className="p-3">{new Date(item.submittedAt).toLocaleString()}</td><td className="p-3"><Badge>{t(item.status)}</Badge></td>
+              <td className="p-3">{localTime(item.submittedAt, i18n.language)}</td><td className="p-3"><Badge>{t(item.status)}</Badge></td>
             </tr>)}</tbody></table></div>}
       <div className="flex justify-end gap-3"><Button disabled={page === 1} onClick={() => setPage(page-1)}>{t('prev')}</Button>
         <span>{t('page')} {page}</span><Button disabled={!query.data || page*20 >= query.data.total} onClick={() => setPage(page+1)}>{t('next')}</Button></div>

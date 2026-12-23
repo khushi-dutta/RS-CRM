@@ -40,24 +40,26 @@ window.__field=(t)=>{const r=__root();const a=[...r.querySelectorAll('input,sele
  const l=[...r.querySelectorAll('label')].filter(vis).find(l=>{const c=l.cloneNode(true);c.querySelectorAll('select,input,textarea').forEach(x=>x.remove());const s=norm(c.textContent);return s===t||s===t+' (IST)'});return l&&(l.querySelector('input,select,textarea')||(l.htmlFor&&document.getElementById(l.htmlFor)))};
 })()`;
 class Page{
- constructor(name,s){this.name=name;this.s=s;this.console=[];this.bad=[];this.urls=new Map()}
+ constructor(name,s){this.name=name;this.s=s;this.console=[];this.bad=[];this.urls=new Map();this.api=[]}
+ // Stay under the API limit of 100 requests a minute per user
+ async pace(){while(this.api.filter(t=>t>Date.now()-61000).length>65)await sleep(1000)}
  on(m,p){
   if(m==='Runtime.exceptionThrown')this.console.push('EXCEPTION '+(p.exceptionDetails.exception?.description||p.exceptionDetails.text).slice(0,300));
   if(m==='Runtime.consoleAPICalled'&&p.type==='error')this.console.push('error '+p.args.map(a=>a.value??a.description??'').join(' ').slice(0,300));
   if(m==='Log.entryAdded'&&p.entry.level==='error')this.console.push('log '+p.entry.text.slice(0,250)+' '+(p.entry.url||''));
-  if(m==='Network.requestWillBeSent'){const u=p.request.url;this.urls.set(p.requestId,p.request.method+' '+u);if(/^(https?|wss?):/.test(u)&&new URL(u).hostname!=='127.0.0.1'){external.push(this.name+' '+new URL(u).origin);this.console.push('EXTERNAL-ATTEMPT '+new URL(u).origin)}}
+  if(m==='Network.requestWillBeSent'){const u=p.request.url;this.urls.set(p.requestId,p.request.method+' '+u);if(u.includes(':4001/api/'))this.api.push(Date.now());if(/^(https?|wss?):/.test(u)&&new URL(u).hostname!=='127.0.0.1'){external.push(this.name+' '+new URL(u).origin);this.console.push('EXTERNAL-ATTEMPT '+new URL(u).origin)}}
   if(m==='Network.responseReceived'&&p.response.status>=400)this.bad.push(p.response.status+' '+(this.urls.get(p.requestId)||'').replace(base,'').replace('http://127.0.0.1:4001','').replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g,'ID'));
  }
  async ev(expr){const r=await this.s('Runtime.evaluate',{expression:expr,awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(this.name+' eval '+(r.exceptionDetails.exception?.description||r.exceptionDetails.text)+' in '+expr.slice(0,120));return r.result.value}
  async until(expr,label=expr,ms=12000){const end=Date.now()+ms;let last;while(Date.now()<end){try{last=await this.ev(expr);if(last)return last}catch(e){last=e.message}await sleep(120)}await this.shot('timeout-'+Date.now()).catch(()=>{});throw Error(this.name+' timeout: '+label)}
  async view(w,h,mobile=false){await this.s('Emulation.setDeviceMetricsOverride',{width:w,height:h,deviceScaleFactor:1,mobile});await this.s('Emulation.setTouchEmulationEnabled',{enabled:mobile});this.w=w}
- async go(p){await this.s('Page.navigate',{url:base+p});await sleep(300);await this.until("document.readyState==='complete'");await this.idle()}
- async reload(){await this.s('Page.reload');await sleep(500);await this.until("document.readyState==='complete'");await this.idle()}
+ async go(p){await this.pace();await this.s('Page.navigate',{url:base+p});await sleep(300);await this.until("document.readyState==='complete'");await this.idle()}
+ async reload(){await this.pace();await this.s('Page.reload');await sleep(500);await this.until("document.readyState==='complete'");await this.idle()}
  async idle(){const q="!document.querySelector('.ant-spin-spinning,[aria-busy=true]')&&document.querySelector('#root')?.innerText.trim().length>0&&!/Loading marketing data|"+HI.loading.replace(/…/,'')+"/.test(document.body.innerText)";for(let i=0,k=0;i<100&&k<4;i++){k=await this.ev(q).catch(()=>false)?k+1:0;await sleep(150)}}
  text(){return this.ev("__n(document.body.innerText)")}
  rootText(){return this.ev("__n(__root().innerText||document.body.innerText)")}
  has(t,ms){return this.until('__n(document.body.innerText).includes('+JSON.stringify(t)+')','text '+t,ms).then(()=>true)}
- async clickEl(expr,label){
+ async clickEl(expr,label){await this.pace();
   await this.until('!!('+expr+')',label);
   await this.ev('('+expr+").scrollIntoView({block:'center',inline:'center'})");await sleep(250);
   const r=await this.ev('(()=>{const e='+expr+';const b=e.getBoundingClientRect(),x=b.x+b.width/2,y=b.y+b.height/2;const h=document.elementFromPoint(x,y);return{x,y,ok:!!h&&(e===h||e.contains(h)||h.contains(e)),dis:!!e.disabled,hit:h&&h.outerHTML.slice(0,100)}})()');
@@ -77,7 +79,7 @@ class Page{
    const got=await this.ev(f+'.value');if(got!==value)throw Error('fill '+label+' = '+got)}
   await sleep(150);
  }
- async key(key,code){for(const type of ['keyDown','keyUp'])await this.s('Input.dispatchKeyEvent',{type,key,windowsVirtualKeyCode:code})}
+ async key(key,code){for(const type of ['rawKeyDown','keyUp'])await this.s('Input.dispatchKeyEvent',{type,key,code:key,windowsVirtualKeyCode:code})}
  async confirm(d=EN,label){await this.until("[...document.querySelectorAll('.ant-modal-content')].some(__v)",'confirm dialog');await sleep(300);await this.click(label||d.confirmAction);await this.until("![...document.querySelectorAll('.ant-modal-content')].some(__v)",'dialog closed');await sleep(300)}
  async drawerClosed(){await this.until("![...document.querySelectorAll('.ant-drawer-open .ant-drawer-content')].some(__v)",'drawer closed');await this.idle()}
  async shot(n){const {data}=await this.s('Page.captureScreenshot',{format:'jpeg',quality:70});fs.writeFileSync(path.join(shots,n+'.jpg'),Buffer.from(data,'base64'))}

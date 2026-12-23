@@ -28,5 +28,9 @@ const btn=(p,t)=>p.ev('!!__btn('+JSON.stringify(t)+')');const has=async(p,t)=>(a
  check('Dealer sees no company offers',!(await has(p,'Fixture'))&&!(await has(p,'Solar winter')));
  await p.click('6B dealer linked '+T);await sleep(400);await p.click(E.submitApproval);await p.confirm();await p.drawerClosed();
  await p.go(B+'/approvals');check('Dealer approvals show only dealer requests',await has(p,'6B dealer linked '+T)&&!(await has(p,'Solar winter')));
- await p.go(B);t=await p.text();check('Overview lists upcoming events',t.includes(n)&&t.includes(q));await p.click(n);await p.idle();check('Upcoming event opens its details',(await p.ev('location.pathname'))===B+'/calendar'&&(await p.rootText()).includes(n));
+ await p.go(B);
+ // The panel holds four events, so compare it with the four earliest stored ones
+ const {PrismaClient}=require('@prisma/client'),db=new PrismaClient();const rows=await db.marketingEvent.findMany({where:{scopeId:{startsWith:'dealer:'},status:{not:'ARCHIVED'},eventDate:{gte:new Date(day(0))}},orderBy:[{eventDate:'asc'},{id:'asc'}],take:4});await db.$disconnect();
+ const want=rows.map(r=>r.name),all=JSON.stringify(want);await p.until("[...document.querySelectorAll('main button')].some(e=>"+all+".includes(__n(e.innerText)))",'upcoming');const got=await p.ev("[...document.querySelectorAll('main button')].map(e=>__n(e.innerText)).filter(x=>/^6B /.test(x))");
+ check('Overview lists the four earliest upcoming events',want.length>0&&JSON.stringify(got)===all,got);await p.click(want[0]);await p.idle();check('Upcoming event opens its details',(await p.ev('location.pathname'))===B+'/calendar'&&(await p.rootText()).includes(want[0]));
 }catch(e){check('run',false,e.stack+(await p.rootText()).slice(0,300))}finally{await b.close();console.log(results.filter(x=>x.ok).length+'/'+results.length,external,[...new Set(p.console.filter(x=>!/vite.svg/.test(x)))],[...new Set(p.bad)])}})();

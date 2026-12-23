@@ -75,6 +75,17 @@ export function phase6Error(error: unknown) {
   const status = isAxiosError(error) ? error.response?.status : 0;
   return status === 409 ? 'conflict' : status === 400 ? 'offerInvalid' : 'error';
 }
+// The API names the first invalid offer field before a colon.
+export function invalidField(error: unknown) {
+  const message: unknown = isAxiosError(error) && error.response?.status === 400 ? error.response.data?.error?.message : '';
+  const field = typeof message === 'string' ? message.split(':')[0] : '';
+  return field in offer.shape ? field : '';
+}
+// Offer validity is entered as whole India days and stored as instants.
+export const localDay = (instant: string) =>
+  new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kolkata' }).format(new Date(instant));
+export const localTime = (instant: string, language: string, timeZone = 'Asia/Kolkata') =>
+  new Date(instant).toLocaleString(language, { timeZone, dateStyle: 'medium', timeStyle: 'short' });
 export function version(row: Discount) {
   return { revision: row.revision, updatedAt: row.updatedAt };
 }

@@ -5,7 +5,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Button, Card, ConfirmModal, SlideOverDrawer, Badge } from '../components/ui';
 import { businessDay, shift, field, useEvents, type Workspace } from './events';
 import { request } from './api';
-import { discount, moneyFormat, mutationResponse, offer, previewSchema, useDiscountList, version, phase6Error, type Discount, type Offer } from './discounts-api';
+import { discount, moneyFormat, mutationResponse, offer, previewSchema, useDiscountList, version, phase6Error, invalidField, localDay, type Discount, type Offer } from './discounts-api';
 
 const states = ['DRAFT','PENDING_APPROVAL','APPROVED','ACTIVE','REJECTED','EXPIRED','ARCHIVED'];
 const initial = (): Offer => ({
@@ -14,11 +14,17 @@ const initial = (): Offer => ({
   projectCategories: [], locations: [], startsAt: businessDay() + 'T00:00:00+05:30',
   expiresAt: shift(businessDay(), 7) + 'T00:00:00+05:30', terms: null, eventId: null,
 });
-const localDay = (instant: string) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kolkata' }).format(new Date(instant));
 const labelKey = (key: string) => key === 'name' ? 'offerName' : key === 'future' ? 'futureValidity' : key;
 function useRefresh(access: Workspace['access']) {
   const client = useQueryClient();
   return () => client.invalidateQueries({ queryKey: ['marketing', access.me.userId] });
+}
+function useErrorText() {
+  const { t } = useTranslation(undefined, { keyPrefix: 'marketing' });
+  return (error: unknown) => {
+    const name = invalidField(error);
+    return (name ? t(labelKey(name)) + ': ' : '') + t(phase6Error(error));
+  };
 }
 export function Language6() {
   const { t, i18n } = useTranslation(undefined, { keyPrefix: 'marketing' });
@@ -28,6 +34,7 @@ export function Language6() {
 }
 function Calculator({ owner, draft, row }: { owner: string; draft: Offer; row?: Discount }) {
   const { t, i18n } = useTranslation(undefined, { keyPrefix: 'marketing' });
+  const errorText = useErrorText();
   const [price,setPrice] = useState('300000');
   const [capacity,setCapacity] = useState('');
   const [category,setCategory] = useState('');
@@ -49,7 +56,7 @@ function Calculator({ owner, draft, row }: { owner: string; draft: Offer; row?: 
         <option value="RESIDENTIAL">{t('RESIDENTIAL')}</option><option value="COMMERCIAL">{t('COMMERCIAL')}</option></select></label>
     </div>
     <div className="mt-3"><Button loading={preview.isPending} onClick={() => preview.mutate()}>{t('calculate')}</Button></div>
-    {preview.isError && <p role="alert">{t(phase6Error(preview.error))}</p>}
+    {preview.isError && <p role="alert">{errorText(preview.error)}</p>}
     {preview.data && <div role="status" className="mt-3 space-y-2 border-t border-current/10 pt-3">
       <div className="grid grid-cols-3 gap-2 text-sm">{(['original','discount','final'] as const).map(key =>
         <div key={key}><p>{t(key)}</p><strong>{moneyFormat(preview.data[key], preview.data.currency, i18n.language)}</strong></div>)}</div>
@@ -68,7 +75,8 @@ function DiscountDrawer({ access, owner, row, close }: Workspace & { row?: Disco
   const [draft,setDraft] = useState<Offer>(row ? offer.parse(row) : initial());
   const [confirmed,setConfirmed] = useState<'save'|'submit'|'archive'>();
   const [eventPage,setEventPage] = useState(1);
-  const [error,setError] = useState('');
+  const errorText = useErrorText();
+  const [error,setError] = useState<unknown>();
   const eventList = useEvents({ owner, access }, 'events/upcoming', { limit: 50, page: eventPage });
   const replace = !!row?.approval;
   const mutation = useMutation({ mutationFn: (action: 'save'|'submit'|'archive') => {
@@ -82,7 +90,7 @@ function DiscountDrawer({ access, owner, row, close }: Workspace & { row?: Disco
     return request('discounts/' + row.id + '/' + action, action === 'submit' ? mutationResponse : discount,
       undefined, { scopeId: owner }, 'post', version(row));
   }, retry: false, onSuccess: async () => { await refresh(); close(); },
-    onError: e => { setError(phase6Error(e)); setConfirmed(undefined); } });
+    onError: e => { setError(e); setConfirmed(undefined); } });
   const input = (key: 'name'|'description'|'code'|'discountValue'|'currency'|'maxDiscount'|'minOrder'|'minCapacityKw'|'maxCapacityKw'|'terms') =>
     <label key={key} className="grid gap-1">{t(labelKey(key))}<input className={field} value={draft[key] ?? ''}
       onChange={e => setDraft({ ...draft, [key]: ['name','discountValue','currency'].includes(key) ? e.target.value : e.target.value || null })} /></label>;
@@ -138,7 +146,7 @@ function DiscountDrawer({ access, owner, row, close }: Workspace & { row?: Disco
         </div>
         <p>{t('validityHelp')}</p><Button variant="primary" onClick={() => setConfirmed('save')}>{t('saveOffer')}</Button>
       </>}
-      {error && <p role="alert">{t(error)}</p>}
+      {!!error && <p role="alert">{errorText(error)}</p>}
       <Calculator key={JSON.stringify(draft) + editing} owner={owner} draft={draft} row={editing ? undefined : row} />
       <ConfirmModal open={!!confirmed} title={t(confirmed === 'submit' ? 'submitApproval' : confirmed === 'archive' ? 'archive' : 'saveOffer')}
         description={t('confirmOffer')} confirmLabel={t('confirmAction')} cancelLabel={t('cancel')}
@@ -169,7 +177,7 @@ export function Discounts({ owner, access }: Workspace) {
           <select aria-label={t(key)} key={key} className={field} value={value} onChange={e => { setter(e.target.value); setPage(1); }}>
             <option value="">{t('allOptions')} · {t(key)}</option>{options.map(v => <option value={v} key={v}>{t(v === 'DRAFT' ? 'offerDraft' : labelKey(v))}</option>)}</select>)}
         <input aria-label={t('location')} placeholder={t('location')} className={field} value={location} onChange={e => { setLocation(e.target.value); setPage(1); }} />
-        {params.has('event') && <Button onClick={() => { setParams({}); setPage(1); }}>{t('clearFilters')}</Button>}
+        {params.has('event') && <Button onClick={() => { setParams({}); setPage(1); }}>{t('reset')}</Button>}
       </div>
       {query.isPending ? <p role="status">{t('loading')}</p> : query.isError ? <p role="alert">{t('error')} <Button onClick={() => void query.refetch()}>{t('retry')}</Button></p> :
         !query.data.items.length ? <p role="status">{t('noOffers')}</p> :

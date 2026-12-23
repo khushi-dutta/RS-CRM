@@ -7,7 +7,9 @@ async function create(p,o){await p.click(E.newDiscount);await sleep(500);for(con
 async function save(p){await p.click(E.saveOffer);await p.confirm();}
 (async()=>{const b=await launch();const p=await b.page('admin');try{
  await p.login('admin');await p.go('/admin/marketing/discounts');
- check('Discounts page loads with stored offers',(await p.text()).includes('Fixture revised offer'));
+ // The page shows the 20 offers changed last, so compare it with the stored order
+ const {PrismaClient}=require('@prisma/client'),db=new PrismaClient();const want=(await db.marketingPromotion.findMany({where:{scopeId:'company'},orderBy:[{updatedAt:'desc'},{id:'asc'}],take:20,select:{name:true}})).map(r=>r.name);await db.$disconnect();
+ const got=await p.ev("[...document.querySelectorAll('main tbody tr')].map(r=>__n(r.querySelector('button').innerText))");check('Discounts page loads with stored offers',want.length>0&&JSON.stringify(got)===JSON.stringify(want),got.length+' offers');
  // fixed
  await create(p,{offerName:'6B fixed '+tag,discountValue:'10000',code:'FIX6B'+tag});await calc(p,['₹3,00,000.00','₹10,000.00','₹2,90,000.00',E.previewOnly],'Fixed ₹10,000 on ₹300,000 gives ₹290,000');
  await p.shot('discount-fixed-form');await save(p);await p.drawerClosed();check('Fixed offer saved as draft',/Draft/.test(await row(p,'6B fixed '+tag)),await row(p,'6B fixed '+tag));
@@ -26,10 +28,10 @@ async function save(p){await p.click(E.saveOffer);await p.confirm();}
  // refresh persistence
  await p.go('/admin/marketing/discounts');await p.reload();t=await p.text();check('Offers persist after refresh',['6B fixed ','6B percent ','6B edited '].every(n=>t.includes(n+tag)));
  // invalid
- for(const [n,o] of [['missing name',{discountValue:'10'}],['zero value',{offerName:'bad',discountValue:'0'}],['percentage over 100',{offerName:'bad',discountType:'PERCENTAGE',discountValue:'101'}],['text amount',{offerName:'bad',discountValue:'abc'}],['expiry before start',{offerName:'bad',discountValue:'5',startsAt:day(5),expiresAt:day(2)}],['duplicate code',{offerName:'bad',discountValue:'5',code:'FIX6B'+tag}]]){
+ for(const [n,o,k] of [['missing name',{discountValue:'10'},'offerName'],['empty value',{offerName:'bad'},'discountValue'],['value with comma',{offerName:'bad',discountValue:'10,000'},'discountValue'],['zero value',{offerName:'bad',discountValue:'0'},'discountValue'],['percentage over 100',{offerName:'bad',discountType:'PERCENTAGE',discountValue:'101'},'discountValue'],['text amount',{offerName:'bad',discountValue:'abc'},'discountValue'],['text maximum',{offerName:'bad',discountValue:'5',maxDiscount:'abc'},'maxDiscount'],['expiry before start',{offerName:'bad',discountValue:'5',startsAt:day(5),expiresAt:day(2)},'expiresAt'],['duplicate code',{offerName:'bad',discountValue:'5',code:'FIX6B'+tag}]]){
   const f={...o};const dates={};if(f.startsAt){dates.s=f.startsAt;dates.e=f.expiresAt;delete f.startsAt;delete f.expiresAt}
   await create(p,f);if(dates.s){await p.fill(E.startsAt,dates.s);await p.fill(E.expiresAt,dates.e)}
-  await p.click(E.saveOffer);await p.confirm();await p.until("!!__root().querySelector('[role=alert]')",'alert');const a=await p.ev("__n(__root().querySelector('[role=alert]').innerText)");check('Invalid input rejected: '+n,[E.offerInvalid,E.conflict].includes(a),a);
+  await p.click(E.saveOffer);await p.confirm();await p.until("!!__root().querySelector('[role=alert]')",'alert');const a=await p.ev("__n(__root().querySelector('[role=alert]').innerText)");check('Invalid input rejected: '+n,a===(k?E[k]+': '+E.offerInvalid:E.conflict),a);
   await p.click('Close drawer');await p.drawerClosed();}
  // expired
  await create(p,{offerName:'6B expired '+tag,discountValue:'5000'});await p.fill(E.startsAt,day(-10));await p.fill(E.expiresAt,day(-2));
