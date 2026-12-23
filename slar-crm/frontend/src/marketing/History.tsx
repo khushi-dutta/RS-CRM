@@ -64,7 +64,7 @@ export function History({ owner, userId, recent = false }: { owner: string; user
           { title: t('time'), key: 'time', render: (_, row) => time(row) },
           { title: t('actor'), dataIndex: 'actorId', render: value => <span className="break-all">{value ?? '—'}</span> },
           { title: t('action'), key: 'action', render: (_, row) => label(row.action) },
-          { title: t('entity'), key: 'entity', render: (_, row) => <span className="break-all">{t(row.entityType === 'MarketingScope' ? 'scope' : 'event')} · {row.entityId}</span> },
+          { title: t('entity'), key: 'entity', render: (_, row) => <span className="break-all">{t(row.entityType)} · {row.entityId}</span> },
           { title: t('owner'), key: 'owner', render: (_, row) => row.changes.ownership ? t(row.changes.ownership.toLowerCase()) : '—' },
         ]} />}
     {!recent && !invalid && <div className="flex flex-wrap justify-end items-center gap-3">

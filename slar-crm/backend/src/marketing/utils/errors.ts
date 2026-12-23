@@ -27,5 +27,7 @@ export function safeError(error: unknown) {
   if (code === 'P2002') return failure('DUPLICATE');
   if (code === 'P2025') return failure('NOT_FOUND');
   if (code === 'P2034' || code === 'P2003') return failure('DATABASE_CONFLICT');
+  if (code === 'P2010' && (error as { meta?: { code?: string } }).meta?.code === '40001')
+    return failure('DATABASE_CONFLICT');
   return new HttpError(500, 'INTERNAL_ERROR', 'Marketing request failed');
 }

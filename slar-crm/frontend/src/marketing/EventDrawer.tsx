@@ -73,6 +73,7 @@ export function EventDrawer({ access, owner, entry, date, promotions, close }: P
               <div key={key} className="grid grid-cols-2 gap-2"><dt className="font-medium">{key}</dt><dd>{value || '—'}</dd></div>)}
         </dl>
         <div className="flex flex-wrap gap-2">
+          <Button onClick={() => navigate(access.base + '/discounts?event=' + entry.id)}>{t('relatedDiscounts')}</Button>
           {promotions && <Button onClick={() => navigate(access.base + '/calendar?event=' + entry.id)}>{t('openCalendar')}</Button>}
           {manage && <>
             {entry.status !== 'ARCHIVED' && <Button variant="primary" onClick={() => setMode('edit')}>{t('edit')}</Button>}

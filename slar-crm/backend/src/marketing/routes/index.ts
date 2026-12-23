@@ -6,6 +6,7 @@ import { marketingFlags } from '../config/feature-flags';
 import { authorized, resolveAccess } from '../services/access';
 import { listAudit, provisionScope } from '../services/audit';
 import { eventRoutes } from './events';
+import { discountRoutes } from './discounts';
 import { auditAction, auditQuery, empty, scopeKey, uuid, validate } from '../validation/common';
 import { failure, safeError } from '../utils/errors';
 
@@ -28,7 +29,7 @@ const auditPage = z.object({
   page: z.number().int().positive(), limit: z.number().int().positive().max(100),
   items: z.array(z.object({
     id: uuid, actorId: uuid.nullable(), action: auditAction,
-    entityType: z.enum(['MarketingScope', 'MarketingEvent']), entityId: z.union([scopeKey, uuid]), createdAt: z.date(),
+    entityType: z.enum(['MarketingScope', 'MarketingEvent','MarketingPromotion','MarketingApproval']), entityId: z.union([scopeKey, uuid]), createdAt: z.date(),
     changes: z.object({ ownership: z.enum(['COMPANY', 'DEALER']).optional() }).strict(),
   }).strict()).max(100),
 }).strict();
@@ -61,7 +62,7 @@ router.get('/capabilities', endpoint(empty, capabilities, async identity => {
   return { ...flags, authorized: !!access, operations: access ? ['me', 'scopes', 'provisionScope', 'auditLogs'] : [] };
 }));
 router.get('/me', endpoint(empty, profile, identity => authorized(identity, 'MARKETING_VIEW',
-  async ctx => ({ userId: ctx.actorId, scopeId: ctx.scopeId, permissions: ctx.permissions }))));
+  async ctx => ({ userId: ctx.actorId, scopeId: ctx.scopeId, permissions: ctx.permissions.filter(p => p !== 'MARKETING_APPROVE') }))));
 router.get('/scopes', endpoint(empty, z.array(scope).max(1), identity => authorized(identity, 'MARKETING_VIEW',
   ctx => ctx.tx.marketingScope.findMany({
     where: { id: ctx.scopeId, dealerId: ctx.dealerId }, select: { id: true },
@@ -71,6 +72,7 @@ router.get('/audit-logs', endpoint(auditQuery, auditPage, (identity, query) => a
   ctx => listAudit(ctx, query))));
 
 router.use(eventRoutes);
+router.use(discountRoutes);
 export default router;
 
 // Express parses JSON before routing. Never echo parser diagnostics or request fragments.

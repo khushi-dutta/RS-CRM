@@ -8,7 +8,7 @@ import { scopeKey, uuid, validate } from '../validation/common';
 export type Permission = 'MARKETING_VIEW' | 'MARKETING_MANAGE' | 'MARKETING_VIEW_AUDIT' |
   'MARKETING_APPROVE' | 'MARKETING_MANAGE_AUDIENCE' | 'MARKETING_MANAGE_SETTINGS' |
   'MARKETING_MANAGE_ACCOUNTS' | 'MARKETING_SCHEDULE' | 'MARKETING_PUBLISH';
-const grants: readonly Permission[] = ['MARKETING_VIEW', 'MARKETING_MANAGE', 'MARKETING_VIEW_AUDIT'];
+const grants: readonly Permission[] = ['MARKETING_VIEW', 'MARKETING_MANAGE', 'MARKETING_VIEW_AUDIT', 'MARKETING_APPROVE'];
 
 export type Context = {
   tx: Prisma.TransactionClient;

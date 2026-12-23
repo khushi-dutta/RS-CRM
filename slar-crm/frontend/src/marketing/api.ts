@@ -16,10 +16,12 @@ const profile = z.object({
   permissions: z.array(z.enum(['MARKETING_VIEW', 'MARKETING_MANAGE', 'MARKETING_VIEW_AUDIT'])),
 }).strict();
 export const actions = ['SCOPE_PROVISIONED', 'EVENT_CREATED', 'EVENT_UPDATED', 'EVENT_ARCHIVED', 'EVENT_RESTORED',
-  'EVENT_VERIFICATION_CHANGED', 'EVENT_RECURRENCE_CHANGED'] as const;
+  'EVENT_VERIFICATION_CHANGED', 'EVENT_RECURRENCE_CHANGED','DISCOUNT_CREATED','DISCOUNT_EDITED','DISCOUNT_SUBMITTED',
+  'DISCOUNT_APPROVED','DISCOUNT_REJECTED','DISCOUNT_ARCHIVED','DISCOUNT_EVENT_CHANGED','DISCOUNT_REVISION_CHANGED',
+  'APPROVAL_SUBMITTED','APPROVAL_APPROVED','APPROVAL_REJECTED'] as const;
 const audit = z.object({
   id: uuid, actorId: uuid.nullable(), action: z.enum(actions),
-  entityType: z.enum(['MarketingScope','MarketingEvent']), entityId: z.string(), createdAt: z.string().datetime(),
+  entityType: z.enum(['MarketingScope','MarketingEvent','MarketingPromotion','MarketingApproval']), entityId: z.string(), createdAt: z.string().datetime(),
   changes: z.object({ ownership: z.enum(['COMPANY', 'DEALER']).optional() }).strict(),
 }).strict();
 export type Audit = z.infer<typeof audit>;
@@ -77,7 +79,7 @@ export async function provision(expected: string) {
 export async function historyPage(scopeId: string, filters: Filters, signal: AbortSignal) {
   const result = await request('audit-logs', z.object({
     page: z.literal(filters.page), limit: z.literal(filters.limit), items: z.array(audit).max(filters.limit),
-  }).strict(), signal, { scopeId, includeEvents: true, ...filters });
+  }).strict(), signal, { scopeId, includeEvents: true, includeDiscounts: true, ...filters });
   if (result.items.some(row => row.entityType === 'MarketingScope' ? row.entityId !== scopeId : !uuid.safeParse(row.entityId).success)) throw new Error('Unexpected owner');
   return result.items;
 }

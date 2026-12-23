@@ -3,6 +3,9 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Calendar, Upcoming } from './Calendar';
+import { Discounts } from './Discounts';
+import { Approvals } from './Approvals';
+import { useMetrics } from './discounts-api';
 import { CheckCheck, Clock, Mail, Megaphone, Percent, Share2, Settings } from 'lucide-react';
 import { isAxiosError } from 'axios';
 import { Badge, Button, Card, ConfirmModal, EmptyState, KpiCard, PageHeaderRow, usePageHeader } from '../components/ui';
@@ -47,6 +50,7 @@ function Workspace({ access, slug }: { access: Access; slug: string }) {
     if (selected && !scopes.some(s => s.id === selected)) setSelected('');
   }, [selected, scopes]);
   const owner = scopes.find(s => s.id === selected)?.id ?? scopes[0]?.id;
+  const promotionMetrics = useMetrics({ owner: owner ?? '', access });
   const label = t(access.company ? 'company' : 'dealer');
   const create = useMutation({
     mutationFn: () => provision(me.scopeId), retry: false,
@@ -92,7 +96,8 @@ function Workspace({ access, slug }: { access: Access; slug: string }) {
     </div>
     {slug === 'calendar' || slug === 'promotions' ? owner ?
       <Calendar key={owner} access={access} owner={owner} promotions={slug === 'promotions'} /> :
-      <Card>{missing}</Card> : phase ? <Card>
+      <Card>{missing}</Card> : slug === 'discounts' ? owner ? <Discounts owner={owner} access={access} /> : <Card>{missing}</Card>
+      : slug === 'approvals' ? owner ? <Approvals owner={owner} access={access} /> : <Card>{missing}</Card> : phase ? <Card>
       <EmptyState icon={<Icon size={22} />} title={t('phase', { phase })} description={t(slug + 'Info')}
         actionLabel={t('back')} onAction={() => navigate(base)} />
     </Card> : slug === 'settings' ? <>
@@ -119,9 +124,12 @@ function Workspace({ access, slug }: { access: Access; slug: string }) {
     </> : slug === 'audit-logs' ? <Card>{history(false)}</Card> : <>
       {!owner && <Card>{missing}</Card>}
       <div className="grid grid-cols-2 md:grid-cols-3 2xl:grid-cols-6 gap-3">
-        {metrics.map(([key, Symbol]) => <KpiCard key={key} label={t(key)} value="—"
-          icon={<Symbol size={17} />} hint={t('unavailable')} />)}
+        {metrics.map(([key, Symbol]) => <KpiCard key={key} label={t(key)}
+          value={key === 'active' ? promotionMetrics.data?.active ?? '—' : key === 'pending' ? promotionMetrics.data?.pending ?? '—' : '—'}
+          icon={<Symbol size={17} />} hint={['active','pending'].includes(key) && promotionMetrics.data ? undefined : t('unavailable')} />)}
       </div>
+      {owner && <div className="flex gap-2"><Button onClick={() => navigate(base + '/discounts')}>{t('discounts')}</Button>
+        <Button onClick={() => navigate(base + '/approvals')}>{t('approvals')}</Button></div>}
       <div className="grid gap-4 lg:grid-cols-2">
         <Capabilities access={access} />
         <Card title={t('events')}>

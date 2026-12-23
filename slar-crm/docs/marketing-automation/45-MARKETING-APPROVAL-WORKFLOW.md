@@ -1,0 +1,9 @@
+# Marketing approval workflow
+
+Submit an unsubmitted DRAFT using the current revision and updatedAt. Submission changes the target to PENDING_APPROVAL and creates one immutable revision approval. A same-scope independent authorized administrator approves or rejects using the submitted revision. A rejection requires text feedback. APPROVED and REJECTED are approval record states. Rejected promotions return to DRAFT with a derived REJECTED display state since the promotion enum has no REJECTED value. Approved current offers display ACTIVE and elapsed validity displays EXPIRED. Expired offers cannot be submitted or approved.
+
+An unsubmitted discount may be edited with a revision increment or archived. Submitted payloads cannot be edited in place. After decision, replace with a new UUID, new or empty code and higher revision. The transaction archives the former row and creates an unapproved offer, keeping historical approvals. Direct restoration is unavailable because an old approval could become eligible again. Pending requests must be decided before replacement or archive.
+
+Existing company and active allowlisted dealer admins receive MARKETING_APPROVE for the new workflow. The legacy /me response preserves its three permission values for existing callers. The approval queue's canReview field reflects the actor's current authorization and submitter identity. A business needs two active admins of the relevant owner role and scope. No new CRM role exists.
+
+The campaign and content submission endpoints support synthetic or future authoring records. The content workflow checks its campaign and rejects newer revisions in the same channel and language. Campaign/content replacements are future authoring work. No approval triggers scheduling, email, publishing, AI or financial updates.

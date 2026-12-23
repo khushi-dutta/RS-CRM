@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { Context, requireScope } from './access';
-import { auditQuery, eventActions, uuid } from '../validation/common';
+import { auditQuery, eventActions, discountActions, approvalActions, uuid } from '../validation/common';
 import { failure } from '../utils/errors';
 
 // Add an explicit action and a matching safe projection with each future operation.
@@ -35,6 +35,15 @@ export async function recordEvent(ctx: Context, entityId: string, action: typeof
   } });
 }
 
+export async function recordDiscount(ctx: Context, entityId: string, action: typeof discountActions[number]) {
+  await ctx.tx.marketingAuditLog.create({ data: { actorId: ctx.actorId, scopeId: ctx.scopeId,
+    action, entityType: 'MarketingPromotion', entityId, changes: auditMetadata({ ownership: ctx.dealerId ? 'DEALER' : 'COMPANY' }) } });
+}
+export async function recordApproval(ctx: Context, entityId: string, action: typeof approvalActions[number]) {
+  await ctx.tx.marketingAuditLog.create({ data: { actorId: ctx.actorId, scopeId: ctx.scopeId,
+    action, entityType: 'MarketingApproval', entityId, changes: auditMetadata({ ownership: ctx.dealerId ? 'DEALER' : 'COMPANY' }) } });
+}
+
 export async function listAudit(ctx: Context, query: z.output<typeof auditQuery>) {
   if (!ctx.permissions.includes('MARKETING_VIEW_AUDIT')) throw failure('PERMISSION_DENIED');
   const scopeId = await requireScope(ctx, query.scopeId);
@@ -46,6 +55,10 @@ export async function listAudit(ctx: Context, query: z.output<typeof auditQuery>
         { entityType: 'MarketingScope', entityId: scopeId, action: 'SCOPE_PROVISIONED' },
         ...(query.includeEvents || query.action?.startsWith('EVENT_') ? [
           { entityType: 'MarketingEvent', action: { in: [...eventActions] } },
+        ] : []),
+        ...(query.includeDiscounts || query.action?.startsWith('DISCOUNT_') || query.action?.startsWith('APPROVAL_') ? [
+          { entityType: 'MarketingPromotion', action: { in: [...discountActions] } },
+          { entityType: 'MarketingApproval', action: { in: [...approvalActions] } },
         ] : []),
       ],
       createdAt: { gte: from ? new Date(from) : undefined, lte: to ? new Date(to) : undefined },
