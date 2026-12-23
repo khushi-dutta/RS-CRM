@@ -2,7 +2,8 @@ import { MarketingPromotion, Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { Context, requireScope } from './access';
 import { findEvent } from './events';
-import { occurrences, today } from './calendar';
+import { iso, occurrences, today } from './calendar';
+import { requireOccurrence } from './occurrences';
 import { calculate, customerFields, offerFields, validateOffer, Offer } from './discount-calculator';
 import { scopeKey, search, uuid, validate, timestamp } from '../validation/common';
 import { failure } from '../utils/errors';
@@ -26,7 +27,7 @@ export function fields(row: MarketingPromotion): Offer {
     minOrder: row.minOrder?.toString() ?? null, minCapacityKw: row.minCapacityKw?.toString() ?? null,
     maxCapacityKw: row.maxCapacityKw?.toString() ?? null, projectCategories: row.projectCategories as Offer['projectCategories'],
     locations: row.locations, startsAt: row.startsAt.toISOString(), expiresAt: row.expiresAt.toISOString(),
-    terms: row.terms, eventId: row.eventId,
+    terms: row.terms, eventId: row.eventId, eventOccurrenceOn: row.eventOccurrenceOn && iso(row.eventOccurrenceOn),
   };
 }
 
@@ -59,20 +60,23 @@ export function checkVersion(row: { revision: number; updatedAt: Date }, input: 
 }
 export const nextTime = (row: { updatedAt: Date }) => new Date(Math.max(Date.now(), row.updatedAt.getTime() + 1));
 
+// Returns the stored form of the chosen event date.
 async function association(ctx: Context, offer: Offer) {
-  if (!offer.eventId) return;
+  const eventOccurrenceOn = await requireOccurrence(ctx, offer);
+  if (!offer.eventId) return { eventOccurrenceOn };
   const event = await findEvent(ctx, ctx.scopeId, offer.eventId, true);
   const from = today(event.timezone, new Date(offer.startsAt));
   const to = today(event.timezone, new Date(Date.parse(offer.expiresAt) - 1));
   if (event.status === 'ARCHIVED' || Date.parse(to) - Date.parse(from) > 365 * 86400000 ||
-      !occurrences(event, from, to).length) throw failure('INVALID_TRANSITION');
+      !occurrences(event, from, to).some(o => !offer.eventOccurrenceOn || o.on === offer.eventOccurrenceOn)) throw failure('INVALID_TRANSITION');
+  return { eventOccurrenceOn };
 }
 
 export async function createDiscount(ctx: Context, input: unknown) {
   const offer = validateOffer(offerFields, input);
-  await association(ctx, offer);
+  const chosen = await association(ctx, offer);
   const row = await ctx.tx.marketingPromotion.create({ data: {
-    ...offer, scopeId: ctx.scopeId, createdBy: ctx.actorId,
+    ...offer, ...chosen, scopeId: ctx.scopeId, createdBy: ctx.actorId,
   }, include });
   await recordDiscount(ctx, row.id, 'DISCOUNT_CREATED');
   if (row.eventId) await recordDiscount(ctx, row.id, 'DISCOUNT_EVENT_CHANGED');
@@ -82,7 +86,7 @@ export async function createDiscount(ctx: Context, input: unknown) {
 export async function editDiscount(ctx: Context, id: string, input: unknown, replace: boolean) {
   const { offer, ...versionInput } = validateOffer(version.extend({ offer: offerFields }).strict(), input);
   // Establish event lock before promotion lock, consistent with event mutations.
-  await association(ctx, offer);
+  const chosen = await association(ctx, offer);
   const row = await discount(ctx, id, true);
   checkVersion(row, versionInput);
   if (row.status === 'PENDING_APPROVAL') throw failure('INVALID_TRANSITION');
@@ -91,20 +95,20 @@ export async function editDiscount(ctx: Context, id: string, input: unknown, rep
       throw failure('INVALID_TRANSITION');
     await ctx.tx.marketingPromotion.update({ where: { id }, data: { status: 'ARCHIVED', updatedAt: nextTime(row) } });
     const result = await ctx.tx.marketingPromotion.create({ data: {
-      ...offer, scopeId: ctx.scopeId, revision: row.revision + 1, createdBy: ctx.actorId,
+      ...offer, ...chosen, scopeId: ctx.scopeId, revision: row.revision + 1, createdBy: ctx.actorId,
     }, include });
     await recordDiscount(ctx, id, 'DISCOUNT_ARCHIVED');
     await recordDiscount(ctx, result.id, 'DISCOUNT_REVISION_CHANGED');
-    if (row.eventId !== result.eventId) await recordDiscount(ctx, result.id, 'DISCOUNT_EVENT_CHANGED');
+    if (row.eventId !== result.eventId || row.eventOccurrenceOn?.getTime() !== result.eventOccurrenceOn?.getTime()) await recordDiscount(ctx, result.id, 'DISCOUNT_EVENT_CHANGED');
     return present(result);
   }
   if (row.status !== 'DRAFT' || row.approvalRecords.length || row.revision === 2147483647) throw failure('INVALID_TRANSITION');
   const result = await ctx.tx.marketingPromotion.update({ where: { id }, data: {
-    ...offer, revision: row.revision + 1, updatedAt: nextTime(row),
+    ...offer, ...chosen, revision: row.revision + 1, updatedAt: nextTime(row),
   }, include });
   await recordDiscount(ctx, id, 'DISCOUNT_EDITED');
   await recordDiscount(ctx, id, 'DISCOUNT_REVISION_CHANGED');
-  if (row.eventId !== result.eventId) await recordDiscount(ctx, id, 'DISCOUNT_EVENT_CHANGED');
+  if (row.eventId !== result.eventId || row.eventOccurrenceOn?.getTime() !== result.eventOccurrenceOn?.getTime()) await recordDiscount(ctx, id, 'DISCOUNT_EVENT_CHANGED');
   return present(result);
 }
 

@@ -2,7 +2,7 @@ import { MarketingDelivery, MarketingExecutionMode, Prisma } from '@prisma/clien
 import { z } from 'zod';
 import { emailConfig, liveBlockers } from '../config/email';
 import { marketingFlags } from '../config/feature-flags';
-import { email, pageNumber, scopeKey, search, text, uuid, validateFields } from '../validation/common';
+import { date, email, pageNumber, scopeKey, search, text, uuid, validateFields } from '../validation/common';
 import { failure } from '../utils/errors';
 import { Context, requireScope } from './access';
 import { requireApproval } from './approval-guard';
@@ -12,6 +12,9 @@ import { recordEmail, recordSystem } from './audit';
 import { checkVersion, getDiscount, nextTime, version } from './discounts';
 import { EmailMessage, EmailOutcome, EmailProvider, MockEmailProvider } from './email-provider';
 import { findEvent } from './events';
+import { iso } from './calendar';
+import { requireOccurrence } from './occurrences';
+import { closeSchedules } from './schedule-state';
 import { liveKeyPrefix } from './provider-events';
 import { escapeHtml, renderTemplate, Values } from './template-renderer';
 import { contentFields, getTemplate, recordValues, synthetic, templateLanguages } from './templates';
@@ -23,7 +26,7 @@ export const recipientQuery = z.object({ scopeId: scopeKey, page: pageNumber }).
 export const previewQuery = z.object({ scopeId: scopeKey, recipientId: uuid.optional() }).strict();
 
 const link = uuid.nullable().default(null);
-const details = { name: text(120), description: text(1000).nullable().default(null), eventId: link, promotionId: link, audienceId: link };
+const details = { name: text(120), description: text(1000).nullable().default(null), eventId: link, eventOccurrenceOn: date.nullable().default(null), promotionId: link, audienceId: link };
 const written = z.object({ language: z.enum(templateLanguages), subject: z.string(), body: z.string(), textBody: z.string().nullable().default(null) }).strict();
 // Content is either written here or copied from a template. The copy never follows later template changes.
 const campaignFields = z.object({ ...details, templateId: uuid.optional(), content: written.optional() }).strict();
@@ -52,7 +55,8 @@ function present(row: Row) {
   const [content] = row.contentRecords;
   return { id: row.id, scopeId: row.scopeId, name: row.name, description: row.description, stage: stageOf(row), revision: row.revision,
     updatedAt: row.updatedAt, createdAt: row.createdAt, createdBy: row.createdBy, cancellationReason: row.cancellationReason,
-    audience: row.audience && { id: row.audience.id, name: row.audience.name }, event: row.event, promotion: row.promotion,
+    audience: row.audience && { id: row.audience.id, name: row.audience.name }, event: row.event,
+    eventOccurrenceOn: row.eventOccurrenceOn && iso(row.eventOccurrenceOn), promotion: row.promotion,
     content: { id: content.id, revision: content.revision, language: content.language, subject: content.subject ?? '', body: content.htmlBody ?? '',
       textBody: content.textBody },
     approvals: { campaign: row.approvalRecords[0] ?? null, content: content.approvalRecords[0] ?? null },
@@ -130,9 +134,10 @@ async function contentOf(ctx: Context, v: Fields) {
   const { language, subject, body, textBody } = validateFields(contentFields, { ...source, channel: 'EMAIL', category: 'CUSTOM_CONTENT' });
   return { language, subject, htmlBody: body, textBody };
 }
-const linksOf = ({ name, description, eventId, promotionId, audienceId }: Fields) => ({ name, description, eventId, promotionId, audienceId });
+const linksOf = async (ctx: Context, v: Fields) => ({ name: v.name, description: v.description, eventId: v.eventId, eventOccurrenceOn: await requireOccurrence(ctx, v),
+  promotionId: v.promotionId, audienceId: v.audienceId });
 
-async function insert(ctx: Context, links: ReturnType<typeof linksOf>, content: Awaited<ReturnType<typeof contentOf>>) {
+async function insert(ctx: Context, links: Awaited<ReturnType<typeof linksOf>>, content: Awaited<ReturnType<typeof contentOf>>) {
   const row = await ctx.tx.marketingCampaign.create({ data: { ...links, scopeId: ctx.scopeId, createdBy: ctx.actorId } });
   await ctx.tx.marketingContent.create({ data: { ...content, scopeId: ctx.scopeId, campaignId: row.id, channel: 'EMAIL', createdBy: ctx.actorId } });
   await recordEmail(ctx, row.id, 'EMAIL_CAMPAIGN_CREATED');
@@ -140,7 +145,7 @@ async function insert(ctx: Context, links: ReturnType<typeof linksOf>, content: 
 }
 export async function createEmail(ctx: Context, input: unknown) {
   const v = validateFields(campaignFields, input);
-  const links = linksOf(v);
+  const links = await linksOf(ctx, v);
   await associations(ctx, links, false);
   return insert(ctx, links, await contentOf(ctx, v));
 }
@@ -148,7 +153,7 @@ export async function createEmail(ctx: Context, input: unknown) {
 function requireDraft(row: Row) { if (stageOf(row) !== 'DRAFT') throw failure('INVALID_TRANSITION'); }
 export async function editEmail(ctx: Context, id: string, input: unknown) {
   const { campaign: fields, ...v } = validateFields(version.extend({ campaign: campaignFields }).strict(), input);
-  const links = linksOf(fields);
+  const links = await linksOf(ctx, fields);
   await associations(ctx, links, false);
   const row = await campaign(ctx, id, true);
   checkVersion(row, v);
@@ -167,12 +172,14 @@ export async function duplicateEmail(ctx: Context, id: string, input: unknown) {
   const { name } = validateFields(z.object({ name: text(120) }).strict(), input);
   const row = await campaign(ctx, id);
   const [{ language, subject, htmlBody, textBody }] = row.contentRecords;
-  const links = { name, description: row.description, eventId: row.eventId, promotionId: row.promotionId, audienceId: row.audienceId };
+  const links = { name, description: row.description, eventId: row.eventId, eventOccurrenceOn: row.eventOccurrenceOn, promotionId: row.promotionId, audienceId: row.audienceId };
   if (links.promotionId) {
     const offer = await getDiscount(ctx, links.promotionId);
     if (offer.effectiveStatus === 'EXPIRED' || offer.status === 'ARCHIVED') links.promotionId = null;
   }
-  if (row.event?.status === 'ARCHIVED') links.eventId = null;
+  if (row.event?.status === 'ARCHIVED') { links.eventId = null; links.eventOccurrenceOn = null; }
+  // A date that is over is not carried into a new campaign.
+  if (links.eventOccurrenceOn && links.eventOccurrenceOn.getTime() < Date.now() - 86400000) links.eventOccurrenceOn = null;
   return insert(ctx, links, { language: language as Language, subject, htmlBody: htmlBody ?? '', textBody });
 }
 
@@ -201,6 +208,7 @@ export async function prepareRecipients(ctx: Context, id: string, input: unknown
 }
 
 // Conditions that approval alone does not cover. Checked at submission and again before each message.
+export const emailReady = async (ctx: Context, id: string) => requireReady(ctx, await campaign(ctx, id));
 async function requireReady(ctx: Context, row: Row) {
   await associations(ctx, row, true);
   const oldest = await ctx.tx.marketingRecipient.findFirst({ where: { scopeId: ctx.scopeId, campaignId: row.id }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } });
@@ -234,6 +242,7 @@ export async function cancelEmail(ctx: Context, id: string, input: unknown) {
     OR: [{ campaignId: id }, { contentId: { in: row.contentRecords.map(c => c.id) } }] }, data: { status: 'CANCELLED' } });
   await ctx.tx.marketingDelivery.updateMany({ where: { scopeId: ctx.scopeId, campaignId: id, status: { in: ['PENDING','QUEUED'] } },
     data: { status: 'CANCELLED', errorCode: 'CAMPAIGN_CANCELLED', completedAt: now } });
+  await closeSchedules(ctx, id, reason);
   await recordEmail(ctx, id, 'EMAIL_CAMPAIGN_CANCELLED');
   return present(await campaign(ctx, id));
 }
@@ -340,9 +349,9 @@ async function claim(ctx: Context, id: string): Promise<{ mode: MarketingExecuti
   await requireApproval(ctx, { scopeId: ctx.scopeId, campaignId: row.id, campaignRevision: row.revision, contentId: found.contentId, contentRevision: found.content.revision });
   await requireReady(ctx, row);
   await ctx.tx.$queryRaw`SELECT id FROM "MarketingDelivery" WHERE id = ${id} FOR UPDATE`;
-  const { status, attemptCount } = await ctx.tx.marketingDelivery.findUniqueOrThrow({ where: { id }, select: { status: true, attemptCount: true } });
-  // Only an untouched delivery can be taken. An attempted one is never repeated automatically.
-  if (status !== 'PENDING' || attemptCount) return null;
+  const { status, attemptCount, nextRetryAt } = await ctx.tx.marketingDelivery.findUniqueOrThrow({ where: { id }, select: { status: true, attemptCount: true, nextRetryAt: true } });
+  // Only an untouched delivery can be taken, or one that the scheduler released because the provider certainly did not take it.
+  if (status !== 'PENDING' || attemptCount && !nextRetryAt) return null;
   const { recipient } = found;
   const now = new Date();
   const stop = async (state: 'CANCELLED' | 'FAILED', errorCode: string, failureReason: string | null = null) => {
@@ -358,7 +367,7 @@ async function claim(ctx: Context, id: string): Promise<{ mode: MarketingExecuti
   const { sender, senderName, replyTo } = emailConfig();
   // Without a working opt-out link nothing real may leave.
   if (found.mode === 'LIVE' && !linked) throw failure('LIVE_DISABLED');
-  await ctx.tx.marketingDelivery.update({ where: { id }, data: { status: 'PROCESSING', attemptCount: 1, lastAttemptAt: now } });
+  await ctx.tx.marketingDelivery.update({ where: { id }, data: { status: 'PROCESSING', attemptCount: attemptCount + 1, lastAttemptAt: now, nextRetryAt: null } });
   return { mode: found.mode, message: { ...message, deliveryId: id, to: recipient.email, replyTo,
     from: { email: sender ?? 'sender@example.invalid', name: senderName ?? 'Sample sender' } } };
 }

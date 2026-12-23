@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
-import { currency, decimal, text, timestamp, uuid } from '../validation/common';
+import { currency, date, decimal, text, timestamp, uuid } from '../validation/common';
 import { failure } from '../utils/errors';
 
 const money = decimal;
@@ -15,7 +15,7 @@ const offerShape = z.object({
   projectCategories: z.array(z.enum(['RESIDENTIAL', 'COMMERCIAL'])).max(2).default([]),
   locations: z.array(text(80).transform(v => v.toLowerCase())).max(50).default([]),
   startsAt: timestamp, expiresAt: timestamp, terms: text(2000).nullable().default(null),
-  eventId: uuid.nullable().default(null),
+  eventId: uuid.nullable().default(null), eventOccurrenceOn: date.nullable().default(null),
 }).strict();
 // Zod also runs this check when a field pattern has failed, so convert only well-formed numbers.
 const parsed = (format: z.ZodString, value: string | null) =>

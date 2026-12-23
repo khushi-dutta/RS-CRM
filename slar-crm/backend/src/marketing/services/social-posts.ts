@@ -1,7 +1,7 @@
 import { MarketingExecutionMode, Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { failure } from '../utils/errors';
-import { pageNumber, scopeKey, search, text, uuid, validateFields } from '../validation/common';
+import { date, pageNumber, scopeKey, search, text, uuid, validateFields } from '../validation/common';
 import { Context } from './access';
 import { submit } from './approvals';
 import { recordSocial } from './audit';
@@ -10,6 +10,9 @@ import { ownValues, requireLinks, stageOf, stages, stageWhere } from './emails';
 import { accountState, lacking, presentAccount, withCredential } from './social-accounts';
 import { imageProblems } from './social-image';
 import { getMedia, presentMedia } from './social-media';
+import { iso } from './calendar';
+import { requireOccurrence } from './occurrences';
+import { closeSchedules } from './schedule-state';
 import { checkPlaceholders, renderTemplate, variableNames } from './template-renderer';
 import { contentFields, recordValues, synthetic, templateLanguages } from './templates';
 
@@ -19,7 +22,8 @@ type Language = typeof templateLanguages[number];
 export const postQuery = z.object({ scopeId: scopeKey, page: pageNumber, search: search.optional(), stage: z.enum(stages).optional(), platform: z.enum(platforms).optional() }).strict();
 const link = uuid.nullable().default(null);
 const postFields = z.object({ name: text(120), description: text(1000).nullable().default(null), platform: z.enum(platforms), accountId: link, language: z.enum(templateLanguages),
-  caption: z.string(), hashtags: z.array(z.string()).default([]), callToAction: text(300).nullable().default(null), eventId: link, promotionId: link, mediaId: link }).strict();
+  caption: z.string(), hashtags: z.array(z.string()).default([]), callToAction: text(300).nullable().default(null), eventId: link,
+  eventOccurrenceOn: date.nullable().default(null), promotionId: link, mediaId: link }).strict();
 type Fields = z.output<typeof postFields>;
 
 const social = { channel: { in: [...platforms] } };
@@ -46,7 +50,8 @@ export function presentPost(row: PostRow) {
   const [c] = row.contentRecords;
   const of = (mode: MarketingExecutionMode) => presentDelivery(c.deliveryRecords.find(d => d.mode === mode));
   return { id: row.id, scopeId: row.scopeId, name: row.name, description: row.description, stage: stageOf(row), revision: row.revision, createdBy: row.createdBy,
-    createdAt: row.createdAt, updatedAt: row.updatedAt, cancellationReason: row.cancellationReason, event: row.event, promotion: row.promotion,
+    createdAt: row.createdAt, updatedAt: row.updatedAt, cancellationReason: row.cancellationReason, event: row.event,
+    eventOccurrenceOn: row.eventOccurrenceOn && iso(row.eventOccurrenceOn), promotion: row.promotion,
     platform: c.channel as Platform, account: c.socialAccount && presentAccount(c.socialAccount), media: c.media && presentMedia(c.media),
     content: { id: c.id, revision: c.revision, language: c.language as Language, caption: c.caption ?? '', hashtags: c.hashtags, callToAction: c.callToAction },
     approvals: { campaign: row.approvalRecords[0] ?? null, content: c.approvalRecords[0] ?? null }, dryRun: of('DRY_RUN'), live: of('LIVE') };
@@ -78,7 +83,7 @@ async function prepare(ctx: Context, v: Fields) {
   await requireLinks(ctx, v, false);
   if (accountId && !await ctx.tx.marketingSocialAccount.count({ where: { scopeId: ctx.scopeId, id: accountId, platform } })) throw failure('NOT_FOUND');
   if (mediaId) await getMedia(ctx, mediaId);
-  return { campaign: { name, description, eventId, promotionId },
+  return { campaign: { name, description, eventId, eventOccurrenceOn: await requireOccurrence(ctx, v), promotionId },
     content: { channel: platform, language, caption: body, hashtags, callToAction: v.callToAction, socialAccountId: accountId, mediaId } };
 }
 async function insert(ctx: Context, v: Awaited<ReturnType<typeof prepare>>) {
@@ -112,7 +117,10 @@ export async function duplicatePost(ctx: Context, id: string, input: unknown) {
     const offer = await getDiscount(ctx, promotionId);
     if (offer.effectiveStatus === 'EXPIRED' || offer.status === 'ARCHIVED') promotionId = null;
   }
-  return insert(ctx, { campaign: { name, description: row.description, eventId: row.event?.status === 'ARCHIVED' ? null : row.eventId, promotionId },
+  const archived = row.event?.status === 'ARCHIVED';
+  // A date that is over is not carried into a new post.
+  const over = !row.eventOccurrenceOn || row.eventOccurrenceOn.getTime() < Date.now() - 86400000;
+  return insert(ctx, { campaign: { name, description: row.description, eventId: archived ? null : row.eventId, eventOccurrenceOn: archived || over ? null : row.eventOccurrenceOn, promotionId },
     content: { channel: c.channel as Platform, language: c.language as Language, caption: c.caption ?? '', hashtags: c.hashtags, callToAction: c.callToAction,
       socialAccountId: c.socialAccountId, mediaId: c.mediaId } });
 }
@@ -195,6 +203,7 @@ export async function cancelPost(ctx: Context, id: string, input: unknown) {
   // A publishing request that already left cannot be called back, so its delivery keeps its own state.
   await ctx.tx.marketingDelivery.updateMany({ where: { scopeId: ctx.scopeId, campaignId: id, OR: [{ status: { in: ['PENDING','QUEUED'] } },
     { status: 'PROCESSING', completedAt: null, publishStartedAt: null }] }, data: { status: 'CANCELLED', errorCode: 'CAMPAIGN_CANCELLED', completedAt: now } });
+  await closeSchedules(ctx, id, reason);
   await recordSocial(ctx, 'MarketingCampaign', id, 'SOCIAL_POST_CANCELLED');
   return getPost(ctx, id);
 }

@@ -9,7 +9,8 @@ const request = z.object({
 }).strict();
 
 // Caller keeps the guarded operation in the same authorized serializable transaction.
-export async function requireApproval(ctx: Context, input: z.input<typeof request>) {
+// The offer has to be valid at the given moment, which for a new schedule is its planned time.
+export async function requireApproval(ctx: Context, input: z.input<typeof request>, now = new Date()) {
   const args = validate(request, input);
   const scopeId = await requireScope(ctx, args.scopeId);
   const { campaignId, contentId } = args;
@@ -62,7 +63,6 @@ export async function requireApproval(ctx: Context, input: z.input<typeof reques
       select: { ...select, startsAt: true, expiresAt: true },
     });
     if (!promotion || !['ACTIVE', 'APPROVED'].includes(promotion.status)) throw failure('APPROVAL_REQUIRED');
-    const now = new Date();
     if (promotion.startsAt > now || promotion.expiresAt <= now) throw failure('PROMOTION_EXPIRED');
     await check({ promotionId: campaign.promotionId }, promotion.revision);
   }

@@ -74,7 +74,7 @@ async function take(ctx: Context, id: string, processed = false): Promise<Step |
   const platform = d.channel as Platform;
   const kind = platform === 'FACEBOOK' ? 'FACEBOOK' : !d.containerId ? 'CONTAINER' : processed ? 'PUBLISH' : 'STATUS';
   const token = d.mode === 'LIVE' ? await readCredential(ctx, account) : 'mock-token';
-  if (kind !== 'STATUS') await ctx.tx.marketingDelivery.update({ where: { id }, data: { status: 'PROCESSING', lastAttemptAt: now,
+  if (kind !== 'STATUS') await ctx.tx.marketingDelivery.update({ where: { id }, data: { status: 'PROCESSING', lastAttemptAt: now, nextRetryAt: null,
     ...(kind === 'PUBLISH' ? {} : { attemptCount: d.attemptCount + 1 }), ...(kind === 'CONTAINER' ? {} : { publishStartedAt: now }) } });
   if (d.status === 'PENDING') await recordSocial(ctx, 'MarketingDelivery', id, d.mode === 'LIVE' ? 'SOCIAL_PUBLISH_STARTED' : 'SOCIAL_DRY_RUN_STARTED');
   return { kind, id, mode: d.mode, actorId: ctx.actorId, scopeId: ctx.scopeId, containerId: d.containerId, objectKey: content.media?.objectKey ?? null,

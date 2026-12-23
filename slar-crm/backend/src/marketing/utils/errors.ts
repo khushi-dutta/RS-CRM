@@ -30,6 +30,12 @@ const errors = {
   ACCOUNT_UNAVAILABLE: [409, 'The account cannot be used'],
   CREDENTIAL_UNAVAILABLE: [409, 'Reconnect the account'],
   STORAGE_UNAVAILABLE: [503, 'File storage is not available'],
+  SCHEDULER_DISABLED: [503, 'Scheduling is disabled'],
+  OCCURRENCE_REQUIRED: [409, 'Choose the year of the event first'],
+  EVENT_PASSED: [409, 'The event date is over'],
+  ALREADY_EXECUTED: [409, 'This campaign was already executed'],
+  RECIPIENTS_CHANGED: [409, 'The recipients differ from the scheduled ones'],
+  SCHEDULE_INTERRUPTED: [409, 'The execution was stopped'],
 } as const;
 
 export function failure(code: keyof typeof errors, detail?: string) {

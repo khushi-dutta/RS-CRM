@@ -37,15 +37,19 @@ export const mediaActions = ['SOCIAL_MEDIA_ADDED'] as const;
 export const postActions = ['SOCIAL_POST_CREATED','SOCIAL_POST_EDITED','SOCIAL_POST_SUBMITTED','SOCIAL_POST_CANCELLED'] as const;
 export const publicationActions = ['SOCIAL_DRY_RUN_STARTED','SOCIAL_DRY_RUN_PASSED','SOCIAL_DRY_RUN_FAILED','SOCIAL_PUBLISH_STARTED','SOCIAL_PUBLISHED',
   'SOCIAL_PUBLISH_FAILED','SOCIAL_PUBLISH_UNCERTAIN'] as const;
+export const scheduleActions = ['SCHEDULE_CREATED','SCHEDULE_RESCHEDULED','SCHEDULE_PAUSED','SCHEDULE_RESUMED','SCHEDULE_CANCELLED','SCHEDULE_STARTED',
+  'SCHEDULE_COMPLETED','SCHEDULE_FAILED','SCHEDULE_UNCERTAIN','SCHEDULE_RECONCILED'] as const;
+export const reminderActions = ['SCHEDULE_REMINDER_CREATED','SCHEDULE_REMINDER_SENT','SCHEDULE_REMINDER_SKIPPED','SCHEDULE_REMINDER_CANCELLED'] as const;
+export const controlActions = ['SCHEDULE_AUTOMATION_STOPPED','SCHEDULE_AUTOMATION_RESUMED'] as const;
 export const auditAction = z.enum(['SCOPE_PROVISIONED', ...eventActions, ...discountActions, ...approvalActions,
   ...audienceActions, ...consentActions, ...templateActions, ...campaignActions, ...deliveryActions,
-  ...socialAccountActions, ...mediaActions, ...postActions, ...publicationActions]);
+  ...socialAccountActions, ...mediaActions, ...postActions, ...publicationActions, ...scheduleActions, ...reminderActions, ...controlActions]);
 export const pageNumber = z.union([z.string(), z.number()]).default('1').pipe(z.coerce.number().int().min(1).max(10000));
 export const auditQuery = z.object({
   scopeId: scopeKey, page: positive(10000).default('1'), limit: positive(100).default('20'),
   action: auditAction.optional(), includeEvents: z.literal('true').optional(), includeDiscounts: z.literal('true').optional(),
   includeLibrary: z.literal('true').optional(), includeEmail: z.literal('true').optional(),
-  includeSocial: z.literal('true').optional(),
+  includeSocial: z.literal('true').optional(), includeSchedules: z.literal('true').optional(),
   from: timestamp.optional(), to: timestamp.optional(),
 }).strict().refine(q => !q.from || !q.to || Date.parse(q.from) <= Date.parse(q.to));
 

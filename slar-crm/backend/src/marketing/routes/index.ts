@@ -9,6 +9,7 @@ import { eventRoutes } from './events';
 import { discountRoutes } from './discounts';
 import { libraryRoutes } from './library';
 import { emailRoutes, publicEmailRoutes } from './emails';
+import { scheduleRoutes } from './schedules';
 import { publicSocialRoutes, socialRoutes } from './social';
 import { auditAction, auditQuery, empty, scopeKey, uuid, validate } from '../validation/common';
 import { failure, safeError } from '../utils/errors';
@@ -37,7 +38,7 @@ const auditPage = z.object({
     id: uuid, actorId: uuid.nullable(), action: auditAction,
     entityType: z.enum(['MarketingScope', 'MarketingEvent','MarketingPromotion','MarketingApproval',
       'MarketingAudience','MarketingConsent','MarketingTemplate','MarketingCampaign','MarketingDelivery',
-      'MarketingSocialAccount','MarketingMedia']), entityId: z.union([scopeKey, uuid]), createdAt: z.date(),
+      'MarketingSocialAccount','MarketingMedia','MarketingSchedule','MarketingReminder','MarketingAutomationControl']), entityId: z.union([scopeKey, uuid]), createdAt: z.date(),
     changes: z.object({ ownership: z.enum(['COMPANY', 'DEALER']).optional() }).strict(),
   }).strict()).max(100),
 }).strict();
@@ -84,6 +85,7 @@ router.use(discountRoutes);
 router.use(libraryRoutes);
 router.use(emailRoutes);
 router.use(socialRoutes);
+router.use(scheduleRoutes);
 export default router;
 
 // Express parses JSON before routing. Never echo parser diagnostics or request fragments.

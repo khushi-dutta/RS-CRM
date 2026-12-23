@@ -51,6 +51,7 @@ import attendanceRoutes from './routes/attendance.routes';
 import holidayRoutes from './routes/holiday.routes';
 import payrollRoutes from './routes/payroll.routes';
 import solarProjectRoutes from './routes/solar-project.routes';
+import { startAutomation } from './marketing/services/automation';
 import marketingRoutes, { marketingInputError } from './marketing/routes';
 
 const logger = winston.createLogger({
@@ -174,5 +175,7 @@ if (require.main === module) {
   httpServer.listen(PORT, () => {
     logger.info(`Server running on port ${PORT}`);
     initScheduledNotifications();
+    // Does nothing unless MARKETING_ENABLED and MARKETING_SCHEDULER_ENABLED are both true.
+    startAutomation();
   });
 }

@@ -317,6 +317,8 @@ model User {
   marketingApprovalSubmittedBy MarketingApproval[] @relation("MarketingApprovalSubmittedBy")
   marketingReviewer MarketingApproval[] @relation("MarketingReviewer")
   marketingActor MarketingAuditLog[] @relation("MarketingActor")
+  marketingSchedules MarketingSchedule[]
+  marketingReminders MarketingReminder[]
 }
 
 // 2. Dealer
@@ -1284,6 +1286,9 @@ model MarketingScope {
   deliveryRecords MarketingDelivery[]
   approvalRecords MarketingApproval[]
   auditLogRecords MarketingAuditLog[]
+  scheduleRecords MarketingSchedule[]
+  reminderRecords MarketingReminder[]
+  automationControl MarketingAutomationControl?
 }
 
 model MarketingEvent {
@@ -1310,6 +1315,8 @@ model MarketingEvent {
   createdByUser User @relation("MarketingEventCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
   promotionRecords MarketingPromotion[]
   campaignRecords MarketingCampaign[]
+  scheduleRecords MarketingSchedule[]
+  reminderRecords MarketingReminder[]
   @@unique([scopeId, id])
   @@index([scopeId, status, eventDate])
 }
@@ -1340,6 +1347,7 @@ model MarketingPromotion {
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   createdByUser User @relation("MarketingPromotionCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
   eventId String?
+  eventOccurrenceOn DateTime? @db.Date
   event MarketingEvent? @relation(fields: [scopeId, eventId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict)
   campaignRecords MarketingCampaign[]
   approvalRecords MarketingApproval[]
@@ -1367,6 +1375,7 @@ model MarketingCampaign {
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   createdByUser User @relation("MarketingCampaignCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
   eventId String?
+  eventOccurrenceOn DateTime? @db.Date
   event MarketingEvent? @relation(fields: [scopeId, eventId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict)
   promotionId String?
   promotion MarketingPromotion? @relation(fields: [scopeId, promotionId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict)
@@ -1375,6 +1384,7 @@ model MarketingCampaign {
   contentRecords MarketingContent[]
   recipientRecords MarketingRecipient[]
   deliveryRecords MarketingDelivery[]
+  scheduleRecords MarketingSchedule[]
   approvalRecords MarketingApproval[]
   @@unique([scopeId, id])
   @@unique([scopeId, id, revision])
@@ -1406,6 +1416,8 @@ model MarketingContent {
   socialAccountId String?
   socialAccount MarketingSocialAccount? @relation(fields: [scopeId, socialAccountId, channel], references: [scopeId, id, platform], onDelete: Restrict, onUpdate: Restrict)
   deliveryRecords MarketingDelivery[]
+  scheduleRevisions MarketingSchedule[] @relation("MarketingScheduleRevision")
+  scheduleRecords MarketingSchedule[] @relation("MarketingScheduleContent")
   approvalRecords MarketingApproval[]
   @@unique([scopeId, id, revision])
   @@unique([scopeId, id, campaignId, channel])
@@ -1524,6 +1536,7 @@ model MarketingSocialAccount {
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   connectedByUser User @relation("MarketingSocialAccountConnectedBy", fields: [connectedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
   deliveryRecords MarketingDelivery[]
+  scheduleRecords MarketingSchedule[]
   contentRecords MarketingContent[]
   credentialRecord MarketingSocialCredential?
   @@unique([scopeId, platform, providerAccountId])
@@ -1697,4 +1710,130 @@ model MarketingProviderSuppression {
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   @@unique([provider, accountKey, email])
   @@index([sourceEventId])
+}
+
+enum MarketingScheduleStatus {
+  PENDING
+  QUEUED
+  RUNNING
+  PAUSED
+  UNCERTAIN
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+enum MarketingAttemptOutcome {
+  COMPLETED
+  RETRY
+  INTERRUPTED
+  ABANDONED
+  UNCERTAIN
+  FAILED
+}
+enum MarketingReminderKind {
+  PREPARE_CONTENT
+  REVIEW_DISCOUNTS
+  REVIEW_CAMPAIGNS
+}
+enum MarketingReminderStatus {
+  PENDING
+  SENT
+  SKIPPED
+  CANCELLED
+}
+// Partial unique indexes, checks and the binding trigger are in the migration.
+model MarketingSchedule {
+  id String @id @default(uuid())
+  scopeId String
+  scope MarketingScope @relation(fields: [scopeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  channel MarketingChannel
+  mode MarketingExecutionMode @default(DRY_RUN)
+  status MarketingScheduleStatus @default(PENDING)
+  campaignId String
+  campaignRevision Int
+  campaign MarketingCampaign @relation(fields: [scopeId, campaignId, campaignRevision], references: [scopeId, id, revision], onDelete: Restrict, onUpdate: Restrict)
+  contentId String
+  contentRevision Int
+  approvedContent MarketingContent @relation("MarketingScheduleRevision", fields: [scopeId, contentId, contentRevision], references: [scopeId, id, revision], onDelete: Restrict, onUpdate: Restrict)
+  content MarketingContent @relation("MarketingScheduleContent", fields: [scopeId, contentId, campaignId, channel], references: [scopeId, id, campaignId, channel], onDelete: Restrict, onUpdate: Restrict)
+  socialAccountId String?
+  socialAccount MarketingSocialAccount? @relation(fields: [scopeId, socialAccountId, channel], references: [scopeId, id, platform], onDelete: Restrict, onUpdate: Restrict)
+  recipientCount Int?
+  recipientDigest String?
+  eventId String?
+  event MarketingEvent? @relation(fields: [scopeId, eventId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict)
+  eventOccurrenceOn DateTime? @db.Date
+  runAt DateTime @db.Timestamptz(3)
+  timezone String @default("Asia/Kolkata")
+  generation Int @default(1)
+  attemptCount Int @default(0)
+  nextAttemptAt DateTime? @db.Timestamptz(3)
+  queuedAt DateTime? @db.Timestamptz(3)
+  claimToken String?
+  leaseUntil DateTime? @db.Timestamptz(3)
+  errorCode String?
+  completedAt DateTime? @db.Timestamptz(3)
+  pausedAt DateTime? @db.Timestamptz(3)
+  pausedBy String?
+  cancelledAt DateTime? @db.Timestamptz(3)
+  cancelledBy String?
+  cancellationReason String?
+  createdBy String
+  createdByUser User @relation(fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  attempts MarketingScheduleAttempt[]
+  @@unique([scopeId, id])
+  @@index([scopeId, status, runAt])
+  @@index([status, runAt])
+  @@index([campaignId])
+}
+model MarketingScheduleAttempt {
+  id String @id @default(uuid())
+  scopeId String
+  scheduleId String
+  schedule MarketingSchedule @relation(fields: [scopeId, scheduleId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict)
+  number Int
+  generation Int
+  startedAt DateTime @default(now()) @db.Timestamptz(3)
+  finishedAt DateTime? @db.Timestamptz(3)
+  outcome MarketingAttemptOutcome?
+  errorCode String?
+  passed Int @default(0)
+  failed Int @default(0)
+  excluded Int @default(0)
+  uncertain Int @default(0)
+  waiting Int @default(0)
+  @@unique([scheduleId, number])
+  @@index([scopeId, startedAt])
+}
+model MarketingReminder {
+  id String @id @default(uuid())
+  scopeId String
+  scope MarketingScope @relation(fields: [scopeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  eventId String
+  event MarketingEvent @relation(fields: [scopeId, eventId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict)
+  occurrenceOn DateTime @db.Date
+  kind MarketingReminderKind
+  daysBefore Int
+  dueAt DateTime @db.Timestamptz(3)
+  status MarketingReminderStatus @default(PENDING)
+  closedAt DateTime? @db.Timestamptz(3)
+  closedBy String?
+  createdBy String
+  createdByUser User @relation(fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  @@index([status, dueAt])
+  @@index([scopeId, dueAt])
+}
+model MarketingAutomationControl {
+  scopeId String @id
+  scope MarketingScope @relation(fields: [scopeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  stoppedAt DateTime @db.Timestamptz(3)
+  stoppedBy String
+  reason String
+  resumedAt DateTime? @db.Timestamptz(3)
+  resumedBy String?
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
 }
