@@ -13,7 +13,7 @@ export const written = z.object({ language: z.enum(['en','hi']), subject: z.stri
 export type Written = z.infer<typeof written>;
 export const mail = z.object({ id: uid, scopeId: z.string(), name: z.string(), description: text, stage: z.enum(stages), revision: z.number().int(),
   updatedAt: at, createdAt: at, createdBy: uid, cancellationReason: text, audience: link.nullable(),
-  event: link.extend({ status: z.string() }).nullable(), promotion: link.extend({ code: text }).nullable(),
+  event: link.extend({ status: z.string() }).nullable(), eventOccurrenceOn: text, promotion: link.extend({ code: text }).nullable(),
   content: written.extend({ id: uid, revision: z.number().int() }), approvals: z.object({ campaign: decision, content: decision }),
   recipients: count, dryRunRecipients: count });
 export type Mail = z.infer<typeof mail>;

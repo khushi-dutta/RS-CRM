@@ -2,7 +2,7 @@
 // Drives installed Chrome headless over the DevTools protocol, without extra packages.
 // Setup and usage: report 47. Run one process per account: the API allows 100 requests a minute per user.
 const {spawn}=require('node:child_process'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const base='http://127.0.0.1:3006',shots=process.env.PHASE6B_SHOTS||path.join(os.tmpdir(),'phase6b-shots');
+const port=process.env.BROWSER_API_PORT||'4001',base='http://127.0.0.1:'+(process.env.BROWSER_WEB_PORT||'3006'),shots=process.env.PHASE6B_SHOTS||path.join(os.tmpdir(),'phase6b-shots');
 fs.mkdirSync(shots,{recursive:true});
 const root=path.resolve(__dirname,'../../..');
 const EN=require(root+'/frontend/src/i18n/locales/en.json').marketing,HI=require(root+'/frontend/src/i18n/locales/hi.json').marketing;
@@ -10,7 +10,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const results=[],external=[];
 function check(name,ok,info=''){results.push({name,ok:!!ok,info});console.log((ok?'PASS ':'FAIL ')+name+(info!==''?' :: '+(typeof info==='string'?info:JSON.stringify(info)):''))}
 async function launch(){
- if(!/@127\.0\.0\.1:55439\/rs_crm_phase[6789]_dashboard_test$/.test(process.env.DATABASE_URL??'')||!process.env.PHASE6_FIXTURE_PASSWORD)throw Error('Isolated Phase 6 environment required');
+ if(!/@127\.0\.0\.1:55439\/rs_crm_phase(?:[6789]|10)_dashboard_test$/.test(process.env.DATABASE_URL??'')||!process.env.PHASE6_FIXTURE_PASSWORD)throw Error('Isolated Phase 6 environment required');
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'p6b-'));
  const proc=spawn('C:/Program Files/Google/Chrome/Application/chrome.exe',['--headless=new','--remote-debugging-port=0','--user-data-dir='+dir,'--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-component-update','--disable-sync','--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1','--window-size=1440,900','about:blank'],{stdio:'ignore'});
  const f=path.join(dir,'DevToolsActivePort');for(let i=0;i<100&&!fs.existsSync(f);i++)await sleep(100);await sleep(200);
@@ -47,8 +47,8 @@ class Page{
   if(m==='Runtime.exceptionThrown')this.console.push('EXCEPTION '+(p.exceptionDetails.exception?.description||p.exceptionDetails.text).slice(0,300));
   if(m==='Runtime.consoleAPICalled'&&p.type==='error')this.console.push('error '+p.args.map(a=>a.value??a.description??'').join(' ').slice(0,300));
   if(m==='Log.entryAdded'&&p.entry.level==='error')this.console.push('log '+p.entry.text.slice(0,250)+' '+(p.entry.url||''));
-  if(m==='Network.requestWillBeSent'){const u=p.request.url;this.urls.set(p.requestId,p.request.method+' '+u);if(u.includes(':4001/api/'))this.api.push(Date.now());if(/^(https?|wss?):/.test(u)&&new URL(u).hostname!=='127.0.0.1'){external.push(this.name+' '+new URL(u).origin);this.console.push('EXTERNAL-ATTEMPT '+new URL(u).origin)}}
-  if(m==='Network.responseReceived'&&p.response.status>=400)this.bad.push(p.response.status+' '+(this.urls.get(p.requestId)||'').replace(base,'').replace('http://127.0.0.1:4001','').replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g,'ID'));
+  if(m==='Network.requestWillBeSent'){const u=p.request.url;this.urls.set(p.requestId,p.request.method+' '+u);if(u.includes(':'+port+'/api/'))this.api.push(Date.now());if(/^(https?|wss?):/.test(u)&&new URL(u).hostname!=='127.0.0.1'){external.push(this.name+' '+new URL(u).origin);this.console.push('EXTERNAL-ATTEMPT '+new URL(u).origin)}}
+  if(m==='Network.responseReceived'&&p.response.status>=400)this.bad.push(p.response.status+' '+(this.urls.get(p.requestId)||'').replace(base,'').replace('http://127.0.0.1:'+port,'').replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g,'ID'));
  }
  async ev(expr){const r=await this.s('Runtime.evaluate',{expression:expr,awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(this.name+' eval '+(r.exceptionDetails.exception?.description||r.exceptionDetails.text)+' in '+expr.slice(0,120));return r.result.value}
  async until(expr,label=expr,ms=12000){const end=Date.now()+ms;let last;while(Date.now()<end){try{last=await this.ev(expr);if(last)return last}catch(e){last=e.message}await sleep(120)}await this.shot('timeout-'+Date.now()).catch(()=>{});throw Error(this.name+' timeout: '+label)}

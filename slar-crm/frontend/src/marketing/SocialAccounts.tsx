@@ -37,7 +37,7 @@ export function SocialStatus(props: Workspace) {
       {(['app','redirect','encryption','webhook'] as const).map(key => line(key, t(data.configured[key] ? 'config.present' : 'config.absent'), data.configured[key]))}
       {line('apiVersion', data.apiVersion)}{line('review', t('config.notChecked'))}
       {line('simulation', t(data.socialRequested && data.dryRun ? 'config.ready' : 'config.disabled'), data.socialRequested && data.dryRun)}
-      {(['live','queue','scheduling'] as const).map(key => line(key, t('config.unavailable')))}
+      {(['live'] as const).map(key => line(key, t('config.unavailable')))}
     </dl></div>}</Loading></Card>;
 }
 

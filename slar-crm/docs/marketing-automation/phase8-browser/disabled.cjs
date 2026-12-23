@@ -9,7 +9,7 @@ const db=new PrismaClient(),E=M.mail,mode=process.argv[2],api='http://127.0.0.1:
  const campaign=await db.marketingCampaign.findFirstOrThrow({where:{name:{startsWith:'8 campaign'},status:'APPROVED'}}),v={revision:campaign.revision,updatedAt:campaign.updatedAt},count=()=>db.marketingDelivery.count(),before=await count();
  if(mode==='email'){
   await p.fill(M.library.status,'APPROVED');await p.idle();await p.clickEl("document.querySelector('tbody button')",'campaign');await sleep(500);await p.idle();
-  const off=t=>p.ev('!!__btn('+JSON.stringify(t)+')?.disabled');check('Dry run and test message are disabled',await off(E.action['dry-run'])&&await off(E.action.test)&&(await p.rootText()).includes(E.simulationOff));check('Live controls stay disabled',await off(E.liveSend)&&await off(E.schedule));await p.shot('email-switch-off');
+  const off=t=>p.ev('!!__btn('+JSON.stringify(t)+')?.disabled');check('Dry run and test message are disabled',await off(E.action['dry-run'])&&await off(E.action.test)&&(await p.rootText()).includes(E.simulationOff));check('Live controls stay disabled',await off(E.liveSend));await p.shot('email-switch-off');
   for(const a of ['dry-run','test']){const x=await call('POST','marketing/emails/'+campaign.id+'/'+a+'?scopeId=company',a==='test'?{}:v);check(a+' returns 503',x.status===503,x.status)}
  }else{
   const t=await p.text();check('Page shows disabled and no campaign',t.includes(M.disabled)&&!t.includes('8 campaign'));check('No marketing menu',!await p.ev("[...document.querySelectorAll('nav button')].some(e=>e.getAttribute('aria-label')==="+JSON.stringify(M.emails)+")"));

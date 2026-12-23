@@ -35,7 +35,7 @@ export type Media = z.infer<typeof media>;
 const decision = z.object({ id: uid, status: z.string(), comments: text, submittedAt: at, reviewedAt: at.nullable() }).nullable();
 const attempt = z.object({ state: z.string(), code: text, at, prepared: z.boolean(), url: text }).nullable();
 export const post = z.object({ id: uid, scopeId: z.string(), name: z.string(), description: text, stage: z.enum(stages), revision: z.number().int(), createdBy: uid, createdAt: at, updatedAt: at,
-  cancellationReason: text, event: link.extend({ status: z.string() }).nullable(), promotion: link.extend({ code: text }).nullable(), platform: z.enum(platforms), account: account.nullable(), media: media.nullable(),
+  cancellationReason: text, event: link.extend({ status: z.string() }).nullable(), eventOccurrenceOn: text, promotion: link.extend({ code: text }).nullable(), platform: z.enum(platforms), account: account.nullable(), media: media.nullable(),
   content: z.object({ id: uid, revision: z.number().int(), language: z.enum(['en','hi']), caption: z.string(), hashtags: z.array(z.string()), callToAction: text }),
   approvals: z.object({ campaign: decision, content: decision }), dryRun: attempt, live: attempt });
 export type SocialPost = z.infer<typeof post>;

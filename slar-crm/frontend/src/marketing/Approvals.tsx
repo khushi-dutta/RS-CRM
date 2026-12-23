@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Button, Card, ConfirmModal, SlideOverDrawer, Badge } from '../components/ui';
 import { approval, useApprovals, phase6Error, localDay, localTime, type Approval } from './discounts-api';
 import { request } from './api';
-import { field, type Workspace } from './events';
+import { dateName, field, type Workspace } from './events';
 import { Language6 } from './Discounts';
 import { PostPreview } from './PostPreview';
 
@@ -29,6 +29,7 @@ function Review({ owner, access, row, close }: Workspace & { row: Approval; clos
           submittedAt: localTime(row.submittedAt, i18n.language),
           reviewer: row.reviewerName && row.reviewedAt ? row.reviewerName + ' · ' + localTime(row.reviewedAt, i18n.language) : row.reviewerName,
           comments: row.comments, ...object,
+          ...(row.object.eventOccurrenceOn && { eventOccurrenceOn: dateName(row.object.eventOccurrenceOn.slice(0, 10), i18n.language) }),
           ...(row.object.startsAt && { startsAt: localDay(row.object.startsAt) }),
           ...(row.object.expiresAt && { expiresAt: localDay(row.object.expiresAt) }),
           ...(row.object.scheduledAt && { scheduledAt: localTime(row.object.scheduledAt, i18n.language, row.object.timezone) }) }).map(([key,value]) => <div key={key}>

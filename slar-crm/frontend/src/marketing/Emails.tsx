@@ -7,7 +7,8 @@ import { Language6 } from './Discounts';
 import { localTime, useDiscountList } from './discounts-api';
 import { deliveries, dryRun, errorCode, mail, mailDetail, mailMetrics, mailPreview, mailStatus, mailVariables, prepared, recipient, stages, testResult,
   written, type Deliveries, type Mail, type MailDetail, type Written } from './email-api';
-import { field, useEvents, type Workspace } from './events';
+import { EventDate, EventSelect } from './EventSelect';
+import { field, type Workspace } from './events';
 import { audience, pageOf, template, useRefresh, useScoped, write } from './library-api';
 import { Failure, Loading, Pager, Select, link } from './library-ui';
 import { frame } from './preview-frame';
@@ -41,7 +42,7 @@ export function EmailStatus(props: Workspace) {
         line(key, t(data.configured[key] ? 'config.present' : 'config.absent'), data.configured[key]))}
       {line('senderVerification', t('config.notChecked'))}
       {line('simulation', t(data.emailRequested && data.dryRun ? 'config.ready' : 'config.disabled'), data.emailRequested && data.dryRun)}
-      {(['live','queue','scheduling'] as const).map(key => line(key, t('config.unavailable')))}
+      {(['live'] as const).map(key => line(key, t('config.unavailable')))}
     </dl></div>}</Loading></Card>;
 }
 
@@ -98,24 +99,24 @@ function Composer({ owner, access, row, done }: Workspace & { row?: MailDetail; 
   const refresh = useRefresh(access);
   const [links, setLinks] = useState<Links>({ name: row?.name ?? '', description: row?.description ?? '', audienceId: row?.audience?.id ?? '',
     eventId: row?.event?.id ?? '', promotionId: row?.promotion?.id ?? '' });
+  const [occurrence, setOccurrence] = useState(row?.eventOccurrenceOn ?? null);
   const [source, setSource] = useState<'write' | 'template'>('write');
   const [templateId, setTemplate] = useState('');
   const [draft, setDraft] = useState<Written>(row ? written.parse(row.content) : empty);
   const [period, setPeriod] = useState('ACTIVE');
-  const [pages, setPages] = useState({ audience: 1, event: 1, offer: 1, template: 1 });
+  const [pages, setPages] = useState({ audience: 1, offer: 1, template: 1 });
   const target = useRef<{ part: 'subject' | 'body' | 'textBody'; at: number }>({ part: 'body', at: draft.body.length });
   const audiences = useScoped({ owner, access }, 'audiences', pageOf(audience), { page: pages.audience });
   const templates = useScoped({ owner, access }, 'templates', pageOf(template), { page: pages.template, channel: 'EMAIL', status: 'ACTIVE' });
-  const events = useEvents({ owner, access }, 'events/upcoming', { limit: 20, page: pages.event });
   const offers = useDiscountList({ owner, access }, { page: pages.offer, status: period });
   const save = useMutation({ retry: false, mutationFn: () => {
-    const campaign = { name: links.name, description: links.description.trim() || null, audienceId: links.audienceId || null, eventId: links.eventId || null,
+    const campaign = { name: links.name, description: links.description.trim() || null, audienceId: links.audienceId || null, eventId: links.eventId || null, eventOccurrenceOn: occurrence,
       promotionId: links.promotionId || null, ...(source === 'template' ? { templateId } : { content: { ...draft, textBody: draft.textBody || null } }) };
     return row ? write(owner, 'emails/' + row.id, mail, { revision: row.revision, updatedAt: row.updatedAt, campaign }, 'patch') : write(owner, 'emails', mail, campaign);
   }, onSuccess: async saved => { await refresh(); done(saved.id); } });
   const set = (key: keyof Links, value: string) => { save.reset(); setLinks({ ...links, [key]: value }); };
   // A linked record stays selectable even when it is on another page of its list.
-  const pick = (key: 'audienceId' | 'eventId' | 'promotionId', page: 'audience' | 'event' | 'offer', label: string, none: string,
+  const pick = (key: 'audienceId' | 'promotionId', page: 'audience' | 'offer', label: string, none: string,
     current: { id: string; name: string } | null | undefined, items: readonly (readonly [string, string])[], total?: number) =>
     <div className="space-y-2 min-w-0"><Select label={label} value={links[key]} all={none} onChange={v => set(key, v)}
       options={[...(current ? [[current.id, current.name] as const] : []), ...without(items, current)]} />
@@ -139,12 +140,13 @@ function Composer({ owner, access, row, done }: Workspace & { row?: MailDetail; 
     <label className="grid gap-1">{l('description')}<input className={field} name="description" maxLength={1000} value={links.description} onChange={e => set('description', e.target.value)} /></label>
     {pick('audienceId', 'audience', t('audience'), t('noAudience'), row?.audience, (audiences.data?.items ?? []).map(a => [a.id, a.name]), audiences.data?.total)}
     <div className="grid gap-3 sm:grid-cols-2">
-      {pick('eventId', 'event', t('event'), t('noEvent'), row?.event, [...new Map(events.data?.items.map(e => [e.id, e.name + ' · ' + e.on] as const))], events.data?.total)}
+      <EventSelect owner={owner} access={access} label={t('event')} none={t('noEvent')} name={row?.event?.name} value={{ eventId: links.eventId, eventOccurrenceOn: occurrence }}
+        onChange={v => { set('eventId', v.eventId); setOccurrence(v.eventOccurrenceOn); }} />
       <div className="space-y-2 min-w-0">{pick('promotionId', 'offer', t('offer'), t('noOffer'), row?.promotion, (offers.data?.items ?? []).map(o => [o.id, o.name]), offers.data?.total)}
         <Select label={t('offerPeriod')} value={period} options={[['ACTIVE', t('offerNow')], ['APPROVED', t('offerLater')]]}
           onChange={v => { setPeriod(v); setPages({ ...pages, offer: 1 }); set('promotionId', row?.promotion?.id ?? ''); }} /></div>
     </div>
-    {[audiences, templates, events, offers].some(q => q.isError) && <p role="alert">{l('requestError')}</p>}
+    {[audiences, templates, offers].some(q => q.isError) && <p role="alert">{l('requestError')}</p>}
     <fieldset><legend className="font-semibold">{t('contentSource')}</legend><div className="flex flex-wrap gap-4 pt-2">{(['write','template'] as const).map(v =>
       <label key={v} className="flex gap-2"><input type="radio" name="source" checked={source === v} onChange={() => setSource(v)} />{t('source.' + v)}</label>)}</div></fieldset>
     {source === 'template' ? <div className="space-y-2"><Select label={t('template')} value={templateId} all={l('choose')} onChange={setTemplate}
@@ -197,7 +199,7 @@ function Details({ owner, access, id, edit, open }: Workspace & { id: string; ed
     <div className="flex flex-wrap gap-2"><Stage row={row} /><Badge>{m('revision')} {row.revision}</Badge><Badge>{row.content.language === 'hi' ? 'हिन्दी' : 'English'}</Badge></div>
     <p className="m-0" role="note">{t('stageHelp.' + row.stage)}</p>
     {row.description && <p className="m-0 break-words">{row.description}</p>}
-    <dl className="grid gap-3 sm:grid-cols-3 m-0">{([['audience', row.audience?.name ?? t('noAudience')], ['event', row.event?.name ?? t('noEvent')],
+    <dl className="grid gap-3 sm:grid-cols-3 m-0">{([['audience', row.audience?.name ?? t('noAudience')], ['event', <EventDate key="event" name={row.event?.name} on={row.eventOccurrenceOn} empty={t('noEvent')} />],
       ['offer', row.promotion ? row.promotion.name + (row.promotion.code ? ' · ' + row.promotion.code : '') : t('noOffer')]] as const).map(([key, value]) =>
       <div key={key}><dt className="font-semibold">{t(key)}</dt><dd className="m-0 break-words">{value}</dd></div>)}</dl>
     <div className="flex flex-wrap gap-2">
@@ -222,7 +224,7 @@ function Details({ owner, access, id, edit, open }: Workspace & { id: string; ed
       <li key={key} data-approval={key}><strong>{m(key)}</strong>: {m(v.status)}{v.reviewedAt && ' · ' + localTime(v.reviewedAt, i18n.language)}{v.comments && <span className="break-words"> · {v.comments}</span>}</li>)}</ul></Card>}
     {!!(row.dryRunRecipients || row.stage === 'APPROVED') && <Card title={t('results')}><Figures data={row.deliveries} /><p className="m-0 mt-3 text-sm">{t('figuresHelp')}</p></Card>}
     <Card title={t('liveTitle')}><div className="space-y-3"><p className="m-0">{t('liveHelp')}</p>
-      <div className="flex flex-wrap gap-2"><Button disabled>{t('liveSend')}</Button><Button disabled>{t('schedule')}</Button></div></div></Card>
+      <div className="flex flex-wrap gap-2"><Button disabled>{t('liveSend')}</Button><Button disabled={row.stage !== 'APPROVED'} onClick={() => navigate(access.base + '/campaigns?campaign=' + row.id)}>{t('schedule')}</Button></div></div></Card>
     <Recipients owner={owner} access={access} row={row} show={setPerson} />
     {person && <Button size="compact" onClick={() => setPerson(undefined)}>{t('showSample')}</Button>}
     <Message key={person ?? ''} owner={owner} access={access} id={id} recipientId={person} />

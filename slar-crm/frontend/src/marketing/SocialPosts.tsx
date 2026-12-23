@@ -6,7 +6,8 @@ import { Badge, Button, Card, ConfirmModal, KpiCard, SlideOverDrawer } from '../
 import { Language6 } from './Discounts';
 import { localTime, useDiscountList } from './discounts-api';
 import { stages } from './email-api';
-import { field, useEvents, type Workspace } from './events';
+import { EventDate, EventSelect } from './EventSelect';
+import { field, type Workspace } from './events';
 import { pageOf, template, useRefresh, useScoped, variables, write } from './library-api';
 import { Loading, Pager, Select, link } from './library-ui';
 import { Picture, PostPreview } from './PostPreview';
@@ -51,7 +52,7 @@ function MediaPicker({ owner, access, platform, value, choose }: Workspace & { p
   </fieldset>;
 }
 
-type Form = { name: string; description: string; platform: Platform; accountId: string; language: 'en' | 'hi'; caption: string; hashtags: string; callToAction: string; eventId: string; promotionId: string; mediaId: string };
+type Form = { name: string; description: string; platform: Platform; accountId: string; language: 'en' | 'hi'; caption: string; hashtags: string; callToAction: string; eventId: string; eventOccurrenceOn: string | null; promotionId: string; mediaId: string };
 const tags = (value: string) => [...new Set(value.split(/[\s,]+/).filter(Boolean).map(v => v.startsWith('#') ? v : '#' + v))];
 const without = <T,>(items: readonly (readonly [string, T])[], current?: { id: string } | null) => items.filter(([id]) => id !== current?.id);
 
@@ -61,14 +62,13 @@ function Composer({ owner, access, row, done }: Workspace & { row?: SocialPost; 
   const { t: l } = useTranslation(undefined, { keyPrefix: 'marketing.library' });
   const refresh = useRefresh(access);
   const [form, setForm] = useState<Form>({ name: row?.name ?? '', description: row?.description ?? '', platform: row?.platform ?? 'FACEBOOK', accountId: row?.account?.id ?? '', language: row?.content.language ?? 'en',
-    caption: row?.content.caption ?? '', hashtags: row?.content.hashtags.join(' ') ?? '', callToAction: row?.content.callToAction ?? '', eventId: row?.event?.id ?? '', promotionId: row?.promotion?.id ?? '', mediaId: row?.media?.id ?? '' });
+    caption: row?.content.caption ?? '', hashtags: row?.content.hashtags.join(' ') ?? '', callToAction: row?.content.callToAction ?? '', eventId: row?.event?.id ?? '', eventOccurrenceOn: row?.eventOccurrenceOn ?? null, promotionId: row?.promotion?.id ?? '', mediaId: row?.media?.id ?? '' });
   const [templateId, setTemplate] = useState('');
   const [period, setPeriod] = useState('ACTIVE');
-  const [pages, setPages] = useState({ event: 1, offer: 1, template: 1 });
+  const [pages, setPages] = useState({ offer: 1, template: 1 });
   const target = useRef<{ part: 'caption' | 'callToAction'; at: number }>({ part: 'caption', at: form.caption.length });
   const accounts = useScoped({ owner, access }, 'social/accounts', accountList);
   const templates = useScoped({ owner, access }, 'templates', pageOf(template), { page: pages.template, channel: form.platform, status: 'ACTIVE' });
-  const events = useEvents({ owner, access }, 'events/upcoming', { limit: 20, page: pages.event });
   const offers = useDiscountList({ owner, access }, { page: pages.offer, status: period });
   const save = useMutation({ retry: false, mutationFn: () => {
     const body = { ...form, description: form.description.trim() || null, accountId: form.accountId || null, hashtags: tags(form.hashtags), callToAction: form.callToAction.trim() || null,
@@ -110,14 +110,12 @@ function Composer({ owner, access, row, done }: Workspace & { row?: SocialPost; 
     <label className="grid gap-1">{t('callToAction')}<input maxLength={300} {...words('callToAction')} /></label>
     <label className="grid gap-1">{l('hashtags')}<input className={field} name="hashtags" maxLength={1500} placeholder="#solar #सौर" value={form.hashtags} onChange={e => set({ hashtags: e.target.value })} /></label>
     <div className="grid gap-3 sm:grid-cols-2">
-      <div className="space-y-2 min-w-0"><Select label={m('event')} value={form.eventId} all={m('noEvent')} onChange={v => set({ eventId: v })}
-        options={[...(row?.event ? [[row.event.id, row.event.name] as const] : []), ...without([...new Map(events.data?.items.map(e => [e.id, e.name + ' · ' + e.on] as const))], row?.event)]} />
-        <Pager page={pages.event} total={events.data?.total} setPage={v => { setPages({ ...pages, event: v }); set({ eventId: row?.event?.id ?? '' }); }} /></div>
+      <EventSelect owner={owner} access={access} label={m('event')} none={m('noEvent')} name={row?.event?.name} value={form} onChange={v => set(v)} />
       <div className="space-y-2 min-w-0"><Select label={m('offer')} value={form.promotionId} all={m('noOffer')} onChange={v => set({ promotionId: v })}
         options={[...(row?.promotion ? [[row.promotion.id, row.promotion.name] as const] : []), ...without((offers.data?.items ?? []).map(o => [o.id, o.name] as const), row?.promotion)]} />
         <Pager page={pages.offer} total={offers.data?.total} setPage={v => { setPages({ ...pages, offer: v }); set({ promotionId: row?.promotion?.id ?? '' }); }} />
         <Select label={m('offerPeriod')} value={period} options={[['ACTIVE', m('offerNow')], ['APPROVED', m('offerLater')]]} onChange={v => { setPeriod(v); setPages({ ...pages, offer: 1 }); set({ promotionId: row?.promotion?.id ?? '' }); }} /></div></div>
-    {[accounts, templates, events, offers].some(q => q.isError) && <p role="alert">{l('requestError')}</p>}
+    {[accounts, templates, offers].some(q => q.isError) && <p role="alert">{l('requestError')}</p>}
     <MediaPicker owner={owner} access={access} platform={form.platform} value={form.mediaId} choose={v => set({ mediaId: v })} />
     <Button type="submit" variant="primary" loading={save.isPending}>{m('save')}</Button>
     <SocialFailure error={save.error} />
@@ -165,11 +163,12 @@ function Details({ owner, access, id, edit, open }: Workspace & { id: string; ed
     <p className="m-0" role="note">{t('stageHelp.' + row.stage)}</p>
     {row.description && <p className="m-0 break-words">{row.description}</p>}
     <dl className="grid gap-3 sm:grid-cols-3 m-0"><div><dt className="font-semibold">{t('account')}</dt><dd className="m-0 break-words" data-destination>{row.account ? <>{row.account.displayName} <AccountState row={row.account} /></> : t('noAccount')}</dd></div>
-      {([['event', row.event?.name ?? m('mail.noEvent')], ['offer', row.promotion ? row.promotion.name + (row.promotion.code ? ' · ' + row.promotion.code : '') : m('mail.noOffer')]] as const).map(([key, value]) =>
+      {([['event', <EventDate key="event" name={row.event?.name} on={row.eventOccurrenceOn} empty={m('mail.noEvent')} />], ['offer', row.promotion ? row.promotion.name + (row.promotion.code ? ' · ' + row.promotion.code : '') : m('mail.noOffer')]] as const).map(([key, value]) =>
         <div key={key}><dt className="font-semibold">{m('mail.' + key)}</dt><dd className="m-0 break-words">{value}</dd></div>)}</dl>
     <div className="flex flex-wrap gap-2">
       {row.stage === 'DRAFT' && <><Button onClick={() => edit(row)}>{m('edit')}</Button><Button variant="primary" disabled={!row.account || act.isPending} onClick={() => { act.reset(); setMode('submit'); }}>{m('submitApproval')}</Button></>}
       {row.stage === 'PENDING_APPROVAL' && <Button onClick={() => navigate(access.base + '/approvals')}>{m('mail.openApprovals')}</Button>}
+      {row.stage === 'APPROVED' && <Button onClick={() => navigate(access.base + '/campaigns?campaign=' + row.id)}>{m('mail.schedule')}</Button>}
       <Button onClick={() => ask('copy')}>{l('duplicate')}</Button>
       {['DRAFT','PENDING_APPROVAL','APPROVED'].includes(row.stage) && <Button variant="destructive" onClick={() => ask('cancel')}>{t('cancelPost')}</Button>}</div>
     {(mode === 'copy' || mode === 'cancel') && <form className="grid gap-3 rounded-lg border border-current/20 p-3" onSubmit={e => { e.preventDefault(); act.mutate(mode === 'copy' ? 'duplicate' : 'cancel'); }}>

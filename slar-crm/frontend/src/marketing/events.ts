@@ -20,6 +20,7 @@ export type Workspace = { owner: string; access: Access };
 export const field = 'block min-w-0 max-w-full rounded-lg border border-current/20 px-3 py-2 bg-transparent text-sm dark:[color-scheme:dark]';
 export const businessDay = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kolkata' }).format(new Date());
 export const shift = (value: string, days: number) => new Date(Date.parse(value) + days * 86400000).toISOString().slice(0,10);
+export const dateName = (day: string, language: string) => new Date(day).toLocaleDateString(language, { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' });
 export const month = (value: string, delta: number) =>
   new Date(Date.UTC(Number(value.slice(0,4)), Number(value.slice(5,7)) - 1 + delta, 1)).toISOString().slice(0,10);
 export const monday = (value: string) => shift(value, -((new Date(value).getUTCDay() + 6) % 7));

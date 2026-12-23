@@ -38,7 +38,7 @@ let p,t;
  if(part==='facebook'){
  await p.go(B+'/social-posts');t=await p.text();check('Page states that real publishing is off',[S.liveOff,S.metrics,S.accounts,S.config.title,S.newPost].every(x=>t.includes(x)));
  const cfg=await p.ev("Object.fromEntries([...document.querySelectorAll('[data-config]')].map(e=>[e.dataset.config,__n(e.querySelector('dd').innerText)]))");
- check('Setup is read-only and claims nothing about Meta',cfg.app===S.config.absent&&cfg.review===S.config.notChecked&&cfg.encryption===S.config.present&&cfg.simulation===S.config.ready&&['live','queue','scheduling'].every(k=>cfg[k]===S.config.unavailable),cfg);
+ check('Setup is read-only and claims nothing about Meta',cfg.app===S.config.absent&&cfg.review===S.config.notChecked&&cfg.encryption===S.config.present&&cfg.simulation===S.config.ready&&['live'].every(k=>cfg[k]===S.config.unavailable),cfg);
  // Accounts
  await connect(p);check('Sign-in answer leaves the address and history state',await p.ev("location.search===''&&!location.pathname.includes('callback')&&!JSON.stringify(history.state).includes('mock-code')"));
  check('Accounts are announced as synthetic',(await p.text()).includes(S.syntheticHelp));check('A Page without posting rights cannot be chosen',await p.ev("[...document.querySelectorAll('[data-found] input')].some(e=>e.disabled)"));

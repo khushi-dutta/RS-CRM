@@ -3,7 +3,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Button, Card, ConfirmModal, SlideOverDrawer, Badge } from '../components/ui';
-import { businessDay, shift, field, useEvents, type Workspace } from './events';
+import { businessDay, shift, field, type Workspace } from './events';
+import { EventDate, EventSelect } from './EventSelect';
 import { request } from './api';
 import { discount, moneyFormat, mutationResponse, offer, previewSchema, useDiscountList, version, phase6Error, invalidField, localDay, type Discount, type Offer } from './discounts-api';
 
@@ -12,7 +13,7 @@ const initial = (): Offer => ({
   name: '', description: null, code: null, discountType: 'FIXED', discountValue: '',
   currency: 'INR', maxDiscount: null, minOrder: null, minCapacityKw: null, maxCapacityKw: null,
   projectCategories: [], locations: [], startsAt: businessDay() + 'T00:00:00+05:30',
-  expiresAt: shift(businessDay(), 7) + 'T00:00:00+05:30', terms: null, eventId: null,
+  expiresAt: shift(businessDay(), 7) + 'T00:00:00+05:30', terms: null, eventId: null, eventOccurrenceOn: null,
 });
 const labelKey = (key: string) => key === 'name' ? 'offerName' : key === 'future' ? 'futureValidity' : key;
 function useRefresh(access: Workspace['access']) {
@@ -74,10 +75,8 @@ function DiscountDrawer({ access, owner, row, close }: Workspace & { row?: Disco
   const [editing,setEditing] = useState(!row);
   const [draft,setDraft] = useState<Offer>(row ? offer.parse(row) : initial());
   const [confirmed,setConfirmed] = useState<'save'|'submit'|'archive'>();
-  const [eventPage,setEventPage] = useState(1);
   const errorText = useErrorText();
   const [error,setError] = useState<unknown>();
-  const eventList = useEvents({ owner, access }, 'events/upcoming', { limit: 50, page: eventPage });
   const replace = !!row?.approval;
   const mutation = useMutation({ mutationFn: (action: 'save'|'submit'|'archive') => {
     if (action === 'save') {
@@ -101,14 +100,14 @@ function DiscountDrawer({ access, owner, row, close }: Workspace & { row?: Disco
       {!editing && row ? <>
         <h2 className="text-xl font-semibold">{row.name}</h2><Badge>{t(row.effectiveStatus === 'DRAFT' ? 'offerDraft' : row.effectiveStatus)}</Badge>
         <dl className="grid grid-cols-2 gap-3 break-words">
-          {Object.entries(offer.parse(row)).filter(([key]) => key !== 'eventId').map(([key,value]) =>
+          {Object.entries(offer.parse(row)).filter(([key]) => !['eventId','eventOccurrenceOn'].includes(key)).map(([key,value]) =>
             <div key={key}><dt className="font-semibold">{t(labelKey(key))}</dt><dd>{Array.isArray(value) ? value.map(v => t(v)).join(', ') || '—' :
               value === null ? '—' : ['startsAt','expiresAt'].includes(key) ? localDay(value) :
                 ['maxDiscount','minOrder'].includes(key) || key === 'discountValue' && row.discountType === 'FIXED' ?
                   moneyFormat(value,row.currency,i18n.language) : t(value,{defaultValue:value})}</dd></div>)}
           <div><dt>{t('revision')}</dt><dd>{row.revision}</dd></div>
           <div><dt>{t('event')}</dt><dd>{row.event ? <Button size="compact" onClick={() => navigate(access.base + '/calendar?event=' + row.eventId)}>
-            {row.event.name}</Button> : '—'}</dd></div>
+            <EventDate name={row.event.name} on={row.eventOccurrenceOn} empty="—" /></Button> : '—'}</dd></div>
         </dl>
         {row.approval?.comments && <p role="status">{t('comments')} · {row.approval.comments}</p>}
         <div className="flex flex-wrap gap-2">
@@ -134,15 +133,9 @@ function DiscountDrawer({ access, owner, row, close }: Workspace & { row?: Disco
           <label className="grid gap-1">{t('locations')}<input className={field} value={draft.locations.join(',')}
             onChange={e => setDraft({ ...draft, locations: e.target.value.split(',') })} /></label>
           {input('terms')}
-          <label className="grid gap-1">{t('event')}<select className={field} value={draft.eventId ?? ''}
-            onChange={e => setDraft({ ...draft,eventId:e.target.value || null })}><option value="">{t('noAssociation')}</option>
-            {row?.event && !eventList.data?.items.some(e => e.id === row.eventId) && <option value={row.event.id}>{row.event.name}</option>}
-            {[...new Map((eventList.data?.items ?? []).map(e => [e.id,e])).values()].map(e =>
-              <option key={e.id} value={e.id}>{e.name} · {e.on}</option>)}</select></label>
-          {eventList.isError && <p role="alert">{t('error')}</p>}
-          {eventList.data && eventList.data.total > 50 && <div className="flex gap-2">
-            <Button disabled={eventPage === 1} onClick={() => setEventPage(eventPage-1)}>{t('prev')}</Button>
-            <Button disabled={eventPage * 50 >= eventList.data.total} onClick={() => setEventPage(eventPage+1)}>{t('next')}</Button></div>}
+          <EventSelect owner={owner} access={access} label={t('event')} none={t('noAssociation')} name={row?.event?.name}
+            value={{ eventId: draft.eventId ?? '', eventOccurrenceOn: draft.eventOccurrenceOn }}
+            onChange={v => setDraft({ ...draft, eventId: v.eventId || null, eventOccurrenceOn: v.eventOccurrenceOn })} />
         </div>
         <p>{t('validityHelp')}</p><Button variant="primary" onClick={() => setConfirmed('save')}>{t('saveOffer')}</Button>
       </>}

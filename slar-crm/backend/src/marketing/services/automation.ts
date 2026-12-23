@@ -209,7 +209,7 @@ export function startAutomation(interval = 5000) {
     if (busy) return;
     busy = true;
     // Errors can contain connection details, so only the fact is reported.
-    try { await dispatch(queue); await queue?.beat(); } catch { console.error('Marketing scheduler pass failed'); } finally { busy = false; }
+    try { await dispatch(queue); if (queue && await queue.ready()) await queue.beat(); } catch { console.error('Marketing scheduler pass failed'); } finally { busy = false; }
   };
   const timer = setInterval(tick, interval);
   timer.unref();

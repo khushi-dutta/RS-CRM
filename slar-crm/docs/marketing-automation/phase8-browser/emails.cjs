@@ -31,7 +31,7 @@ async function seed(){
  await p.go(B+'/emails');let t=await p.text();
  check('Page shows overview, setup and list',[E.metrics.title,E.config.title,E.newMail,M.emails].every(x=>t.includes(x)));
  const cfg=await p.ev("Object.fromEntries([...document.querySelectorAll('[data-config]')].map(e=>[e.dataset.config,__n(e.querySelector('dd').innerText)]))");
- check('Setup is read-only and makes no claim about the sender',cfg.providerKey===E.config.absent&&cfg.senderVerification===E.config.notChecked&&cfg.simulation===E.config.ready&&['live','queue','scheduling'].every(k=>cfg[k]===E.config.unavailable),cfg);
+ check('Setup is read-only and makes no claim about the sender',cfg.providerKey===E.config.absent&&cfg.senderVerification===E.config.notChecked&&cfg.simulation===E.config.ready&&['live'].every(k=>cfg[k]===E.config.unavailable),cfg);
  // Create from a template with audience, event and approved offer
  await p.click(E.newMail);await sleep(500);await p.fill(E.name,name);await pick(p,E.audience,'8 audience '+T);await pick(p,E.event,'8 festival '+T);
  check('Only the approved offer can be selected',await p.ev("(()=>{const o=[...__field("+JSON.stringify(E.offer)+").options].map(o=>o.text);return o.includes('8 offer "+T+"')&&!o.includes('8 draft offer "+T+"')})()"));
@@ -74,7 +74,7 @@ async function seed(){
  t=await p.rootText();check('Results name the reasons',t.includes(E.dryRunDone)&&t.includes(E.delivery.DRY_RUN_PASSED)&&t.includes(E.delivery.CANCELLED+' · '+L.UNSUBSCRIBED)&&t.includes(E.delivery.CANCELLED+' · '+L.SUPPRESSED));await p.shot('email-dry-run');
  await p.click(E.action['dry-run']);check('Repeating the dry run processes nobody',await status(p,count('dryRunNote',0)));
  await p.click(E.action.test);check('Test message is a simulation to the own address',await p.until("[...__root().querySelectorAll('[role=status]')].some(e=>__n(e.innerText).startsWith('Simulation only: a message for a***@example.invalid'))",'test note'));
- check('Live sending and scheduling are disabled',await disabled(p,E.liveSend)&&await disabled(p,E.schedule));
+ check('Live sending is disabled',await disabled(p,E.liveSend));
  const rows=await db.marketingDelivery.findMany({where:{campaign:{name}}});check('Only simulated rows are stored',rows.length===4&&rows.every(x=>x.mode==='DRY_RUN'&&!x.providerId&&!['PROVIDER_ACCEPTED','DELIVERED'].includes(x.status)));
  // Copy and cancel
  await p.click(L.duplicate);await p.fill(L.copyName,name+' copy');await p.click(L.saveCopy);await p.until("__n(__root().innerText).includes("+JSON.stringify(name+' copy')+")",'copy');await p.idle();t=await p.rootText();check('A copy is a new draft without recipients',t.includes(E.stageHelp.DRAFT)&&t.includes(E.noRecipients));

@@ -10,7 +10,7 @@ export const offer = z.object({
   name: z.string(), description: optional, code: optional, discountType: z.enum(['FIXED','PERCENTAGE']),
   discountValue: money, currency: z.string(), maxDiscount: optional, minOrder: optional,
   minCapacityKw: optional, maxCapacityKw: optional, projectCategories: z.array(z.string()), locations: z.array(z.string()),
-  startsAt: z.string(), expiresAt: z.string(), terms: optional, eventId: uid.nullable(),
+  startsAt: z.string(), expiresAt: z.string(), terms: optional, eventId: uid.nullable(), eventOccurrenceOn: optional,
 });
 const approvalSummary = z.object({ id: uid, status: z.string(), comments: optional, revision: z.number(),
   submittedBy: uid, reviewerId: uid.nullable(), submittedAt: z.string(), reviewedAt: optional });
@@ -28,7 +28,7 @@ export const approval = approvalSummary.extend({
     description: optional.optional(), terms: optional.optional(), maxDiscount: optional.optional(), minOrder: optional.optional(),
     minCapacityKw: optional.optional(), maxCapacityKw: optional.optional(), locations: z.array(z.string()).optional(),
     projectCategories: z.array(z.string()).optional(), startsAt: z.string().optional(), expiresAt: z.string().optional(),
-    eventId: optional.optional(), code: optional.optional(), htmlBody: optional.optional(), hashtags: z.array(z.string()).optional(),
+    eventId: optional.optional(), eventOccurrenceOn: optional.optional(), code: optional.optional(), htmlBody: optional.optional(), hashtags: z.array(z.string()).optional(),
     callToAction: optional.optional(), language: z.string().optional(), campaignId: uid.optional(), mediaId: optional.optional(),
     scheduledAt: optional.optional(), timezone: z.string().optional(), promotionId: optional.optional(), audienceId: optional.optional(),
   }),

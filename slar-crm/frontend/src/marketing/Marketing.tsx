@@ -9,6 +9,7 @@ import { useMetrics } from './discounts-api';
 import { Audiences } from './Audiences';
 import { Templates } from './Templates';
 import { Emails, EmailStatus } from './Emails';
+import { Schedules } from './Schedules';
 import { SocialPosts } from './SocialPosts';
 import { SocialStatus } from './SocialAccounts';
 import { useScoped } from './library-api';
@@ -117,6 +118,7 @@ function Workspace({ access, slug }: { access: Access; slug: string }) {
       : slug === 'approvals' ? owner ? <Approvals owner={owner} access={access} /> : <Card>{missing}</Card>
       : slug === 'audiences' ? owner ? <Audiences key={owner} owner={owner} access={access} /> : <Card>{missing}</Card>
       : slug === 'emails' ? owner ? <Emails key={owner} owner={owner} access={access} /> : <Card>{missing}</Card>
+      : slug === 'campaigns' ? owner ? <Schedules key={owner} owner={owner} access={access} /> : <Card>{missing}</Card>
       : slug === 'social-posts' ? owner ? <SocialPosts key={owner} owner={owner} access={access} /> : <Card>{missing}</Card>
       : slug === 'templates' ? owner ? <Templates key={owner} owner={owner} access={access} /> : <Card>{missing}</Card> : phase ? <Card>
       <EmptyState icon={<Icon size={22} />} title={t('phase', { phase })} description={t(slug + 'Info')}
