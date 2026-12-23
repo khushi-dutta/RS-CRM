@@ -19,7 +19,7 @@ Shared build, schema validation, client generation, backend TypeScript/build and
 
 ## Dashboard and existing lifecycle
 
-All ten synthetic roles logged in, exercised a representative real dashboard API and signed out with 200. Endpoints included admin/dashboard, raw-leads/dashboard-stats, visits/dashboard-stats, project-head/kanban, documentation/my-customers, warehouse/pipeline, installation/my-customers, accounts/summary and dealer/dashboard for both dealer roles. Browser login, administrator dashboard and sign-out were directly observed. All ten browser-layout checks remain outstanding.
+All ten synthetic roles logged in, exercised a representative real dashboard API and signed out with 200. Endpoints included admin/dashboard, raw-leads/dashboard-stats, visits/dashboard-stats, project-head/kanban, documentation/my-customers, warehouse/pipeline, installation/my-customers, accounts/summary and dealer/dashboard for both dealer roles. Browser login, administrator dashboard and sign-out were directly observed. The ten browser checks were completed in Phase 6B, see below.
 
 The actual 17-step lifecycle passed against the migrated dashboard database using verify-phase6-lifecycle.cjs. Initial invoice closing correctly returned COMPANY_SETTINGS_MISSING in the empty fixture; after required synthetic settings and a fresh lead, the entire flow passed. System 5.5 kW, proposal ₹278,000, subsidy ₹78,000, invoice ₹200,000, synthetic payment ₹200,000, final PAID and COMPLETED. Opened 20 panels, dispatched 10 and retained 10. Duplicate phone 409, foreign dealer access 404, early survey 409, invalid warehouse input 400 and unauthorized dispatch 403 were observed.
 
@@ -32,3 +32,11 @@ verify-phase6-marketing.cjs tested event creation, edit, archive, restore, fixed
 The API and Vite used loopback 4001 and 3006 with process-scoped API and Socket.IO URLs, CORS origin and Vite proxies. Direct and proxied Socket.IO polling returned 200, protected unauthenticated API proxy returned 401. The browser logged in across the configured origin. The local mock handled two additional storage PUTs with 403 during lifecycle verification. The retained connection guard and disabled provider flags blocked live execution. Zero observed real provider requests or sends. Redis remained disabled.
 
 The temporary API, Vite and screenshot collector listeners were stopped. PostgreSQL was left running for the retained development environment. The two dedicated databases were preserved. No production deployment.
+
+## Phase 6B
+
+Application source, tests, schema, dependencies and configuration are unchanged from e44b4679597f8f7e0bcb9eb59b32c6693ab83421, so the 310-test, build, TypeScript, Prisma and 143-diagnostic lint evidence above is retained. None of it was rerun. Browser results are in [47](47-PHASE-6-FRONTEND-VERIFICATION.md).
+
+Proposal and invoice amounts were identical before and after the first full browser pass, and marketing delivery rows stayed at zero.
+
+Isolation: the API ran with guard5.cjs and the local storage mock. Neither log gained an entry, so the API attempted no provider or storage request. Chrome could resolve only 127.0.0.1. Existing map pages attempted to load Google Maps and OpenStreetMap resources. The local content policy blocked those attempts and none reached a provider. This is application-level isolation, not packet capture.
