@@ -1,0 +1,18 @@
+// Phase 9 owner separation: a dealer connects and disconnects an own synthetic account and cannot reach company records.
+// Usage: isolation.cjs. Run social.cjs first, which creates the company post and picture it asks for.
+const {launch,check,results,external,EN:M}=require('../phase6b-browser/lib.cjs');
+const {PrismaClient}=require('@prisma/client');
+const db=new PrismaClient(),S=M.socialPosts,J=JSON.stringify,B='/admin/marketing',scopeId='company',api='http://127.0.0.1:4001/api/';
+const connect=async p=>{await p.click(S.connectMock);await p.has(S.chooseAccounts);await p.idle()};
+(async()=>{const b=await launch(),q=await b.page('dealer');let t;try{
+ const {dealerId}=await db.user.findUniqueOrThrow({where:{email:'dealer_admin@example.invalid'}});await db.marketingScope.upsert({where:{id:'dealer:'+dealerId},create:{id:'dealer:'+dealerId,dealerId},update:{}});await q.login('dealer_admin');
+ // Dealer workspace: own accounts, no company data
+ const DB='/dealer/marketing/social-posts';await q.go(DB);t=await q.text();check('Dealer sees no company post',t.includes(S.newPost)&&!t.includes('9 facebook'));
+ if(!await q.ev("[...document.querySelectorAll('[data-account]')].some(e=>e.innerText.includes("+J(S.state.MOCK_CONNECTED)+"))")){await connect(q);await q.clickEl("[...document.querySelectorAll('[data-found=INSTAGRAM] input')][0]",'choose instagram');await q.click(S.connectChosen);await q.until("!!document.querySelector('[data-account]')&&!document.querySelector('[data-found]')",'dealer connected');await q.idle()}
+ const own=await db.marketingSocialAccount.findFirstOrThrow({where:{scopeId:{startsWith:'dealer:'}}}),company=await db.marketingSocialAccount.findFirstOrThrow({where:{scopeId}});check('Dealer account is a different synthetic account',own.providerAccountId!==company.providerAccountId);
+ await q.click(S.disconnect);await q.fill(S.disconnectReason,'Synthetic reason');await q.clickEl("document.querySelector('[data-account] form button[type=submit]')",'confirm disconnect');await q.has(S.state.DISCONNECTED);check('Disconnecting deletes the credential and keeps the record',await db.marketingSocialCredential.count({where:{socialAccountId:own.id}})===0&&(await q.text()).includes('Synthetic reason'));await q.shot('social-disconnected');
+ const token=await q.ev("JSON.parse(localStorage.getItem('slarcrm-auth')).state.accessToken"),post=await db.marketingCampaign.findFirstOrThrow({where:{scopeId,name:{startsWith:'9 facebook'}}}),pic=await db.marketingMedia.findFirstOrThrow({where:{scopeId}});
+ for(const [path,s,want] of [['social/posts/'+post.id,own.scopeId,404],['social/posts/'+post.id,'company',403],['social/media/'+pic.id+'/image',own.scopeId,404],['social/media/'+pic.id+'/image','company',403],['social/accounts','company',403]]){const x=await fetch(api+'marketing/'+path+'?scopeId='+encodeURIComponent(s),{headers:{Authorization:'Bearer '+token}});check('Dealer request '+path.replace(/[0-9a-f-]{36}/,'ID')+' in '+s.split(':')[0]+' is refused',x.status===want,x.status)}
+ const anon=await fetch(api+'marketing/social/media/'+pic.id+'/image?scopeId=company');check('Picture needs a session',anon.status===401,anon.status);
+ await q.go(B+'/social-posts');check('Dealer cannot open the company page',!(await q.text()).includes(S.newPost));await q.logout();await q.login('salesperson');await q.go(B+'/social-posts');check('Other roles cannot open the page',!(await q.text()).includes(S.newPost));
+}catch(e){check('run',false,e.stack)}finally{await b.close();await db.$disconnect();console.log(results.filter(x=>x.ok).length+'/'+results.length,'external',external,[...new Set(q.console.filter(x=>!/vite.svg/.test(x)))],[...new Set(q.bad)])}})();

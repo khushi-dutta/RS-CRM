@@ -31,13 +31,21 @@ export const templateActions = ['TEMPLATE_CREATED','TEMPLATE_REVISED','TEMPLATE_
 export const campaignActions = ['EMAIL_CAMPAIGN_CREATED','EMAIL_CAMPAIGN_EDITED','EMAIL_CAMPAIGN_CANCELLED','EMAIL_RECIPIENTS_PREPARED',
   'EMAIL_TEST_PREPARED','EMAIL_DRY_RUN_EXECUTED'] as const;
 export const deliveryActions = ['EMAIL_DELIVERY_FAILED','EMAIL_EVENT_PROCESSED'] as const;
+export const socialAccountActions = ['SOCIAL_CONNECTION_STARTED','SOCIAL_ACCOUNT_CONNECTED','SOCIAL_MOCK_ACCOUNT_CONNECTED','SOCIAL_ACCOUNT_DISCONNECTED',
+  'SOCIAL_ACCOUNT_REVOKED'] as const;
+export const mediaActions = ['SOCIAL_MEDIA_ADDED'] as const;
+export const postActions = ['SOCIAL_POST_CREATED','SOCIAL_POST_EDITED','SOCIAL_POST_SUBMITTED','SOCIAL_POST_CANCELLED'] as const;
+export const publicationActions = ['SOCIAL_DRY_RUN_STARTED','SOCIAL_DRY_RUN_PASSED','SOCIAL_DRY_RUN_FAILED','SOCIAL_PUBLISH_STARTED','SOCIAL_PUBLISHED',
+  'SOCIAL_PUBLISH_FAILED','SOCIAL_PUBLISH_UNCERTAIN'] as const;
 export const auditAction = z.enum(['SCOPE_PROVISIONED', ...eventActions, ...discountActions, ...approvalActions,
-  ...audienceActions, ...consentActions, ...templateActions, ...campaignActions, ...deliveryActions]);
+  ...audienceActions, ...consentActions, ...templateActions, ...campaignActions, ...deliveryActions,
+  ...socialAccountActions, ...mediaActions, ...postActions, ...publicationActions]);
 export const pageNumber = z.union([z.string(), z.number()]).default('1').pipe(z.coerce.number().int().min(1).max(10000));
 export const auditQuery = z.object({
   scopeId: scopeKey, page: positive(10000).default('1'), limit: positive(100).default('20'),
   action: auditAction.optional(), includeEvents: z.literal('true').optional(), includeDiscounts: z.literal('true').optional(),
   includeLibrary: z.literal('true').optional(), includeEmail: z.literal('true').optional(),
+  includeSocial: z.literal('true').optional(),
   from: timestamp.optional(), to: timestamp.optional(),
 }).strict().refine(q => !q.from || !q.to || Date.parse(q.from) <= Date.parse(q.to));
 

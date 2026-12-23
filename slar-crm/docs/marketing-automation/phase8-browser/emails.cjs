@@ -23,7 +23,7 @@ async function seed(){
  await db.marketingEvent.create({data:{...by,name:'8 festival '+T,category:'FESTIVAL',year:+day.slice(0,4),eventDate:new Date(day),status:'VERIFIED',dateSource:'Synthetic',verifiedAt:new Date(),verifiedBy:admin}});
  const offer=(n,status)=>db.marketingPromotion.create({data:{...by,name:'8 '+n+' '+T,discountType:'PERCENTAGE',discountValue:5,startsAt:new Date(now-86400000),expiresAt:new Date(now+7*86400000),status}});
  const ok=await offer('offer','APPROVED');await offer('draft offer','DRAFT');
- await db.marketingApproval.create({data:{scopeId,promotionId:ok.id,revision:1,submittedBy:admin,reviewerId:reviewer,status:'APPROVED',reviewedAt:new Date(now+1000)}});
+ await db.marketingApproval.create({data:{scopeId,promotionId:ok.id,revision:1,submittedBy:admin,reviewerId:reviewer,status:'APPROVED',submittedAt:new Date(now),reviewedAt:new Date(now+1000)}});
  await db.marketingTemplate.create({data:{...by,name:'8 template '+T,channel:'EMAIL',language:'en',category:'FESTIVAL_DISCOUNT',subject:'Happy {{festivalName}}',body:'<h1>Hello {{customerName}}</h1><p>{{discount}} off.</p>'}});
 }
 (async()=>{const b=await launch(),p=await b.page('admin'),r=await b.page('reviewer'),q=await b.page('public');try{

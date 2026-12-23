@@ -6,6 +6,7 @@ import { approval, useApprovals, phase6Error, localDay, localTime, type Approval
 import { request } from './api';
 import { field, type Workspace } from './events';
 import { Language6 } from './Discounts';
+import { PostPreview } from './PostPreview';
 
 function Review({ owner, access, row, close }: Workspace & { row: Approval; close: () => void }) {
   const { t, i18n } = useTranslation(undefined, { keyPrefix: 'marketing' });
@@ -13,6 +14,7 @@ function Review({ owner, access, row, close }: Workspace & { row: Approval; clos
   const [action,setAction] = useState<'approve'|'reject'>();
   const [comments,setComments] = useState('');
   const [error,setError] = useState('');
+  const { channel, ...object } = row.object;
   const mutation = useMutation({
     mutationFn: () => request('approvals/' + row.id + '/decision', approval, undefined,
       { scopeId: owner }, 'post', { revision: row.revision, action, comments: comments.trim() || undefined }),
@@ -26,7 +28,7 @@ function Review({ owner, access, row, close }: Workspace & { row: Approval; clos
         {Object.entries({ target: row.target, submittedBy: row.submitterName,
           submittedAt: localTime(row.submittedAt, i18n.language),
           reviewer: row.reviewerName && row.reviewedAt ? row.reviewerName + ' · ' + localTime(row.reviewedAt, i18n.language) : row.reviewerName,
-          comments: row.comments, ...row.object,
+          comments: row.comments, ...object,
           ...(row.object.startsAt && { startsAt: localDay(row.object.startsAt) }),
           ...(row.object.expiresAt && { expiresAt: localDay(row.object.expiresAt) }),
           ...(row.object.scheduledAt && { scheduledAt: localTime(row.object.scheduledAt, i18n.language, row.object.timezone) }) }).map(([key,value]) => <div key={key}>
@@ -34,6 +36,8 @@ function Review({ owner, access, row, close }: Workspace & { row: Approval; clos
             Array.isArray(value) ? value.join(', ') || '—' : t(String(value), { defaultValue: String(value) })}</dd>
         </div>)}
       </dl>
+      {/* The reviewer decides on the exact words, picture and destination. */}
+      {object.campaignId && (channel === 'FACEBOOK' || channel === 'INSTAGRAM') && <PostPreview owner={owner} access={access} id={object.campaignId} />}
       {row.canReview ? <>
         <label className="grid gap-1">{t('comments')}<textarea className={field} maxLength={1000} value={comments}
           onChange={e => setComments(e.target.value)} /></label>

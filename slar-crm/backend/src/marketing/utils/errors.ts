@@ -22,6 +22,14 @@ const errors = {
   INVALID_TOKEN: [400, 'This link is not valid'],
   INVALID_SIGNATURE: [401, 'Invalid signature'],
   PAYLOAD_TOO_LARGE: [413, 'Request is too large'],
+  SOCIAL_DISABLED: [503, 'Social media is disabled'],
+  CONNECTION_INVALID: [400, 'This connection attempt is not valid any more'],
+  CONNECTION_DENIED: [403, 'The provider did not grant access'],
+  PROVIDER_FAILED: [502, 'The provider did not complete the request'],
+  ACCOUNT_IN_USE: [409, 'This account is already connected elsewhere'],
+  ACCOUNT_UNAVAILABLE: [409, 'The account cannot be used'],
+  CREDENTIAL_UNAVAILABLE: [409, 'Reconnect the account'],
+  STORAGE_UNAVAILABLE: [503, 'File storage is not available'],
 } as const;
 
 export function failure(code: keyof typeof errors, detail?: string) {

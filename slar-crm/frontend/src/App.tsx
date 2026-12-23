@@ -17,6 +17,7 @@ import { errorText } from './lib/documents';
 const NotificationsPage = lazy(() => import('./pages/notifications/NotificationsPage'));
 const Marketing = lazy(() => import('./marketing/Marketing'));
 const Unsubscribe = lazy(() => import('./marketing/Unsubscribe'));
+const SocialCallback = lazy(() => import('./marketing/SocialCallback'));
 const DealerDashboard = lazy(() => import('./pages/dealer/DealerDashboard'));
 const DealerTeam = lazy(() => import('./pages/dealer/DealerTeam'));
 const DealerSettings = lazy(() => import('./pages/dealer/DealerSettings'));
@@ -473,6 +474,8 @@ export default function App() {
           <Route path="/proposal/view/:token" element={<ProposalViewer />} />
           {/* Public opt-out page for marketing email - No Auth Required */}
           <Route path="/unsubscribe" element={<Unsubscribe />} />
+          {/* Fixed return address of the social account sign-in. It only forwards to the signed-in user's own workspace. */}
+          <Route path="/marketing/social-posts/callback" element={<SocialCallback />} />
 
           <Route
             path="/dealer"

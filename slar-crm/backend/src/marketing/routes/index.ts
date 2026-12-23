@@ -9,12 +9,14 @@ import { eventRoutes } from './events';
 import { discountRoutes } from './discounts';
 import { libraryRoutes } from './library';
 import { emailRoutes, publicEmailRoutes } from './emails';
+import { publicSocialRoutes, socialRoutes } from './social';
 import { auditAction, auditQuery, empty, scopeKey, uuid, validate } from '../validation/common';
 import { failure, safeError } from '../utils/errors';
 
 const router = Router();
 // Unsubscribe links and signed provider events have no session. Everything after this needs one.
 router.use(publicEmailRoutes);
+router.use(publicSocialRoutes);
 router.use(authenticate);
 router.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
@@ -34,7 +36,8 @@ const auditPage = z.object({
   items: z.array(z.object({
     id: uuid, actorId: uuid.nullable(), action: auditAction,
     entityType: z.enum(['MarketingScope', 'MarketingEvent','MarketingPromotion','MarketingApproval',
-      'MarketingAudience','MarketingConsent','MarketingTemplate','MarketingCampaign','MarketingDelivery']), entityId: z.union([scopeKey, uuid]), createdAt: z.date(),
+      'MarketingAudience','MarketingConsent','MarketingTemplate','MarketingCampaign','MarketingDelivery',
+      'MarketingSocialAccount','MarketingMedia']), entityId: z.union([scopeKey, uuid]), createdAt: z.date(),
     changes: z.object({ ownership: z.enum(['COMPANY', 'DEALER']).optional() }).strict(),
   }).strict()).max(100),
 }).strict();
@@ -80,6 +83,7 @@ router.use(eventRoutes);
 router.use(discountRoutes);
 router.use(libraryRoutes);
 router.use(emailRoutes);
+router.use(socialRoutes);
 export default router;
 
 // Express parses JSON before routing. Never echo parser diagnostics or request fragments.

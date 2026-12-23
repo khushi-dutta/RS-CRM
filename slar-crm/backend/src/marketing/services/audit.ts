@@ -1,7 +1,8 @@
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { Context, requireScope } from './access';
-import { auditQuery, eventActions, discountActions, approvalActions, audienceActions, consentActions, templateActions, campaignActions, deliveryActions, uuid } from '../validation/common';
+import { auditQuery, eventActions, discountActions, approvalActions, audienceActions, consentActions, templateActions, campaignActions, deliveryActions, socialAccountActions, mediaActions,
+  postActions, publicationActions, uuid } from '../validation/common';
 import { failure } from '../utils/errors';
 
 // Add an explicit action and a matching safe projection with each future operation.
@@ -64,6 +65,16 @@ export async function recordSystem(tx: Prisma.TransactionClient, scopeId: string
     changes: auditMetadata({ ownership: scopeId === 'company' ? 'COMPANY' : 'DEALER' }) } });
 }
 
+const social = { MarketingScope: ['SOCIAL_CONNECTION_STARTED'], MarketingSocialAccount: socialAccountActions, MarketingMedia: mediaActions,
+  MarketingCampaign: postActions, MarketingDelivery: publicationActions } as const;
+type Social = typeof social;
+// The actor is absent when the provider caused the change.
+export async function recordSocial<T extends keyof Social>(ctx: { tx: Prisma.TransactionClient; scopeId: string; actorId: string | null }, entityType: T, entityId: string,
+  action: Social[T][number]) {
+  await ctx.tx.marketingAuditLog.create({ data: { actorId: ctx.actorId, scopeId: ctx.scopeId, action, entityType, entityId,
+    changes: auditMetadata({ ownership: ctx.scopeId === 'company' ? 'COMPANY' : 'DEALER' }) } });
+}
+
 export async function listAudit(ctx: Context, query: z.output<typeof auditQuery>) {
   if (!ctx.permissions.includes('MARKETING_VIEW_AUDIT')) throw failure('PERMISSION_DENIED');
   const scopeId = await requireScope(ctx, query.scopeId);
@@ -84,6 +95,8 @@ export async function listAudit(ctx: Context, query: z.output<typeof auditQuery>
           Object.entries(library).map(([entityType, actions]) => ({ entityType, action: { in: [...actions] } })) : []),
         ...(query.includeEmail || query.action?.startsWith('EMAIL_') ?
           Object.entries(mail).map(([entityType, actions]) => ({ entityType, action: { in: [...actions] } })) : []),
+        ...(query.includeSocial || query.action?.startsWith('SOCIAL_') ?
+          Object.entries(social).map(([entityType, actions]) => ({ entityType, action: { in: [...actions] } })) : []),
       ],
       createdAt: { gte: from ? new Date(from) : undefined, lte: to ? new Date(to) : undefined },
     },

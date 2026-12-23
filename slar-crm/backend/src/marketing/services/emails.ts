@@ -39,7 +39,8 @@ const include = { approvalRecords: approvals, audience: { select: { id: true, na
 } satisfies Prisma.MarketingCampaignInclude;
 type Row = Prisma.MarketingCampaignGetPayload<{ include: typeof include }>;
 
-function stageOf(row: Row): typeof stages[number] {
+type Staged = { status: string; cancelledAt: Date | null; approvalRecords: { status: string }[]; contentRecords: { status: string; approvalRecords: { status: string }[] }[] };
+export function stageOf(row: Staged): typeof stages[number] {
   const [content] = row.contentRecords;
   const decisions = [row.approvalRecords[0]?.status, content.approvalRecords[0]?.status];
   if (row.status === 'CANCELLED' || row.cancelledAt) return 'CANCELLED';
@@ -76,18 +77,20 @@ export async function listEmails(ctx: Context, q: z.output<typeof emailQuery>) {
   await requireScope(ctx, q.scopeId);
   const contains = q.search?.replace(/[\\%_]/g, '\\$&');
   const mail = { channel: 'EMAIL' as const };
+  const where: Prisma.MarketingCampaignWhereInput = { AND: [{ scopeId: ctx.scopeId, contentRecords: { some: mail } }, q.stage ? stageWhere(mail, q.stage) : {},
+    contains ? { OR: [{ name: { contains, mode: 'insensitive' } }, { description: { contains, mode: 'insensitive' } }] } : {}] };
+  const total = await ctx.tx.marketingCampaign.count({ where });
+  const rows = await ctx.tx.marketingCampaign.findMany({ where, include, orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }], skip: (q.page - 1) * 20, take: 20 });
+  return { total, page: q.page, items: rows.map(present) };
+}
+export function stageWhere(mail: Prisma.MarketingContentWhereInput, stage: typeof stages[number]): Prisma.MarketingCampaignWhereInput {
   const rejected: Prisma.MarketingCampaignWhereInput = { OR: [{ approvalRecords: { some: { status: 'REJECTED' } } },
     { contentRecords: { some: { ...mail, approvalRecords: { some: { status: 'REJECTED' } } } } }] };
   const active: Prisma.MarketingCampaignWhereInput = { status: { not: 'CANCELLED' } };
   const submitted: Prisma.MarketingCampaignWhereInput = { OR: [{ approvalRecords: { some: {} } }, { contentRecords: { some: { ...mail, approvalRecords: { some: {} } } } }] };
   const approved: Prisma.MarketingCampaignWhereInput = { status: 'APPROVED', contentRecords: { some: { ...mail, status: 'APPROVED' } } };
-  const byStage: Record<typeof stages[number], Prisma.MarketingCampaignWhereInput> = { CANCELLED: { status: 'CANCELLED' }, REJECTED: { AND: [active, rejected] },
-    DRAFT: { AND: [active, { NOT: submitted }] }, APPROVED: approved, PENDING_APPROVAL: { AND: [active, submitted, { NOT: rejected }, { NOT: approved }] } };
-  const where: Prisma.MarketingCampaignWhereInput = { AND: [{ scopeId: ctx.scopeId, contentRecords: { some: mail } }, q.stage ? byStage[q.stage] : {},
-    contains ? { OR: [{ name: { contains, mode: 'insensitive' } }, { description: { contains, mode: 'insensitive' } }] } : {}] };
-  const total = await ctx.tx.marketingCampaign.count({ where });
-  const rows = await ctx.tx.marketingCampaign.findMany({ where, include, orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }], skip: (q.page - 1) * 20, take: 20 });
-  return { total, page: q.page, items: rows.map(present) };
+  return ({ CANCELLED: { status: 'CANCELLED' }, REJECTED: { AND: [active, rejected] },
+    DRAFT: { AND: [active, { NOT: submitted }] }, APPROVED: approved, PENDING_APPROVAL: { AND: [active, submitted, { NOT: rejected }, { NOT: approved }] } } satisfies Record<typeof stages[number], Prisma.MarketingCampaignWhereInput>)[stage];
 }
 
 // Every linked record is looked up inside the caller's scope.
@@ -95,6 +98,9 @@ async function associations(ctx: Context, v: { eventId: string | null; promotion
   if (v.audienceId) {
     if (!await ctx.tx.marketingAudience.count({ where: { scopeId: ctx.scopeId, id: v.audienceId } })) throw failure('NOT_FOUND');
   } else if (final) throw failure('INVALID_REQUEST', 'audienceId: REQUIRED');
+  await requireLinks(ctx, v, final);
+}
+export async function requireLinks(ctx: Context, v: { eventId: string | null; promotionId: string | null }, final: boolean) {
   if (v.eventId) {
     const event = await findEvent(ctx, ctx.scopeId, v.eventId);
     if (event.status === 'ARCHIVED') throw failure('INVALID_TRANSITION');
@@ -232,7 +238,7 @@ export async function cancelEmail(ctx: Context, id: string, input: unknown) {
   return present(await campaign(ctx, id));
 }
 
-async function ownValues(ctx: Context): Promise<Values> {
+export async function ownValues(ctx: Context): Promise<Values> {
   if (ctx.dealerId) {
     const dealer = await ctx.tx.dealer.findUnique({ where: { id: ctx.dealerId }, select: { companyName: true, phone: true } });
     return { companyName: dealer?.companyName, contactNumber: dealer?.phone };

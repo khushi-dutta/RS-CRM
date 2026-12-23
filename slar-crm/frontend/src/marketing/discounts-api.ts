@@ -23,7 +23,7 @@ export const approval = approvalSummary.extend({
   scopeId: z.string(), submitterName: z.string(), reviewerName: optional,
   target: z.enum(['promotion','campaign','content']), canReview: z.boolean(),
   object: z.object({ id: uid, revision: z.number(), status: z.string(),
-    name: z.string().optional(), subject: optional.optional(), caption: optional.optional(), textBody: optional.optional(),
+    channel: z.string().optional(), name: z.string().optional(), subject: optional.optional(), caption: optional.optional(), textBody: optional.optional(),
     discountType: z.string().optional(), discountValue: money.optional(), currency: z.string().optional(),
     description: optional.optional(), terms: optional.optional(), maxDiscount: optional.optional(), minOrder: optional.optional(),
     minCapacityKw: optional.optional(), maxCapacityKw: optional.optional(), locations: z.array(z.string()).optional(),

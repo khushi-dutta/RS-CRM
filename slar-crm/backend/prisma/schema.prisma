@@ -312,6 +312,7 @@ model User {
   marketingTemplateCreatedBy MarketingTemplate[] @relation("MarketingTemplateCreatedBy")
   marketingAudienceCreatedBy MarketingAudience[] @relation("MarketingAudienceCreatedBy")
   marketingSocialAccountConnectedBy MarketingSocialAccount[] @relation("MarketingSocialAccountConnectedBy")
+  marketingOAuthAttempts MarketingOAuthAttempt[]
   marketingMediaCreatedBy MarketingMedia[] @relation("MarketingMediaCreatedBy")
   marketingApprovalSubmittedBy MarketingApproval[] @relation("MarketingApprovalSubmittedBy")
   marketingReviewer MarketingApproval[] @relation("MarketingReviewer")
@@ -1278,6 +1279,7 @@ model MarketingScope {
   recipientRecords MarketingRecipient[]
   consentRecords MarketingConsent[]
   socialAccountRecords MarketingSocialAccount[]
+  oauthAttemptRecords MarketingOAuthAttempt[]
   mediaRecords MarketingMedia[]
   deliveryRecords MarketingDelivery[]
   approvalRecords MarketingApproval[]
@@ -1401,11 +1403,14 @@ model MarketingContent {
   campaign MarketingCampaign @relation(fields: [scopeId, campaignId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict)
   mediaId String?
   media MarketingMedia? @relation(fields: [scopeId, mediaId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict)
+  socialAccountId String?
+  socialAccount MarketingSocialAccount? @relation(fields: [scopeId, socialAccountId, channel], references: [scopeId, id, platform], onDelete: Restrict, onUpdate: Restrict)
   deliveryRecords MarketingDelivery[]
   approvalRecords MarketingApproval[]
   @@unique([scopeId, id, revision])
   @@unique([scopeId, id, campaignId, channel])
   @@unique([campaignId, channel, language, revision])
+  @@index([socialAccountId])
 }
 
 model MarketingTemplate {
@@ -1513,14 +1518,54 @@ model MarketingSocialAccount {
   connectedAt DateTime? @db.Timestamptz(3)
   disconnectedAt DateTime? @db.Timestamptz(3)
   disconnectReason String?
+  isSynthetic Boolean @default(false)
+  accountType String?
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   connectedByUser User @relation("MarketingSocialAccountConnectedBy", fields: [connectedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
   deliveryRecords MarketingDelivery[]
+  contentRecords MarketingContent[]
+  credentialRecord MarketingSocialCredential?
   @@unique([scopeId, platform, providerAccountId])
   @@unique([scopeId, id, platform])
 }
 
+model MarketingSocialCredential {
+  id String @id @default(uuid())
+  scopeId String
+  socialAccountId String
+  platform MarketingChannel
+  socialAccount MarketingSocialAccount @relation(fields: [scopeId, socialAccountId, platform], references: [scopeId, id, platform], onDelete: Restrict, onUpdate: Restrict)
+  providerUserId String
+  keyId String
+  nonce Bytes
+  authTag Bytes
+  ciphertext Bytes
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  @@unique([scopeId, socialAccountId, platform])
+  @@unique([keyId, nonce])
+  @@index([providerUserId])
+}
+model MarketingOAuthAttempt {
+  id String @id @default(uuid())
+  scopeId String
+  scope MarketingScope @relation(fields: [scopeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  provider String
+  stateHash String @unique
+  redirectUri String
+  expiresAt DateTime @db.Timestamptz(3)
+  consumedAt DateTime? @db.Timestamptz(3)
+  completedAt DateTime? @db.Timestamptz(3)
+  keyId String?
+  nonce Bytes?
+  authTag Bytes?
+  ciphertext Bytes?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  @@index([scopeId, userId, expiresAt])
+}
 model MarketingMedia {
   id String @id @default(uuid())
   scopeId String
@@ -1557,6 +1602,9 @@ model MarketingDelivery {
   errorCode String?
   failureReason String?
   completedAt DateTime? @db.Timestamptz(3)
+  containerId String?
+  containerExpiresAt DateTime? @db.Timestamptz(3)
+  publishStartedAt DateTime? @db.Timestamptz(3)
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   campaignId String

@@ -2,7 +2,7 @@
 // Usage: dealer.cjs <suffix>, with a new suffix for each run. It calls the built services, because the fixture has only one dealer administrator and nobody may approve their own request.
 const {PrismaClient}=require('@prisma/client');const {randomUUID}=require('node:crypto'),db=new PrismaClient(),T=process.argv[2]||'A',M='../../../backend/dist/marketing/services/';
 const {authorized}=require(M+'access'),{createEmail,prepareRecipients,submitEmail,dryRunEmail,getEmail}=require(M+'emails'),{decide}=require(M+'approvals');
-(async()=>{if(!/@127\.0\.0\.1:55439\/rs_crm_phase8_dashboard_test$/.test(process.env.DATABASE_URL??''))throw Error('Isolated Phase 8 environment required');
+(async()=>{if(!/@127\.0\.0\.1:55439\/rs_crm_phase[89]_dashboard_test$/.test(process.env.DATABASE_URL??''))throw Error('Isolated test environment required');
  const admin=await db.user.findUniqueOrThrow({where:{email:'dealer_admin@example.invalid'}}),{dealerId}=admin,scopeId='dealer:'+dealerId;Object.assign(process.env,{MARKETING_ENABLED:'true',MARKETING_EMAIL_ENABLED:'true',MARKETING_DRY_RUN:'true',MARKETING_DEALER_IDS:dealerId});
  const second=await db.user.upsert({where:{email:'dealer_reviewer@example.invalid'},update:{},create:{email:'dealer_reviewer@example.invalid',name:'Test DEALER REVIEWER',role:'DEALER_ADMIN',dealerId,password:randomUUID()}});
  await db.marketingScope.upsert({where:{id:scopeId},create:{id:scopeId,dealerId},update:{}});
