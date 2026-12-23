@@ -2,7 +2,7 @@ import { MarketingConsent, MarketingConsentStatus, Prisma } from '@prisma/client
 import { z } from 'zod';
 import { Context } from './access';
 import { nextTime } from './discounts';
-import { recordLibrary } from './audit';
+import { recordLibrary, recordSystem } from './audit';
 import { channel, consentActions, email, pageNumber, text, timestamp, validateFields } from '../validation/common';
 import { failure } from '../utils/errors';
 
@@ -18,7 +18,8 @@ const searchFields = z.object({ page: pageNumber, search: text(254).optional(), 
 
 const entry = z.object({ operation: z.string(), status: z.nativeEnum(MarketingConsentStatus), source: z.string(),
   evidence: z.string().nullable(), actorId: z.string().nullable(), at: z.string() }).strict();
-const metadata = z.object({ verification: z.literal('MANUAL_ASSERTION'), history: z.array(entry) }).strict();
+const verifications = ['MANUAL_ASSERTION','RECIPIENT_ACTION','PROVIDER_EVENT'] as const;
+const metadata = z.object({ verification: z.enum(verifications), history: z.array(entry) }).strict();
 type Entry = z.infer<typeof entry>;
 
 function history(row: MarketingConsent): Entry[] {
@@ -30,8 +31,12 @@ function history(row: MarketingConsent): Entry[] {
 const present = (row: MarketingConsent) => ({ id: row.id, scopeId: row.scopeId, email: row.email, channel: row.channel,
   status: row.status, source: row.source, grantedAt: row.grantedAt, withdrawnAt: row.withdrawnAt,
   suppressionReason: row.suppressionReason, createdAt: row.createdAt, updatedAt: row.updatedAt,
-  // No external verification exists yet. Every recorded grant is an administrator's assertion.
-  verification: metadata.safeParse(row.auditMetadata).success ? 'MANUAL_ASSERTION' as const : 'UNSPECIFIED' as const });
+  // Every recorded grant is an administrator's assertion. An opt-out can also come from the recipient or the provider.
+  verification: verified(row) });
+function verified(row: MarketingConsent) {
+  const parsed = metadata.safeParse(row.auditMetadata);
+  return parsed.success ? parsed.data.verification : 'UNSPECIFIED' as const;
+}
 
 export async function listConsents(ctx: Context, input: unknown) {
   const q = validateFields(searchFields, input);
@@ -96,4 +101,26 @@ export async function changeConsent(ctx: Context, input: unknown) {
     await ctx.tx.marketingConsent.create({ data: { ...values, scopeId: ctx.scopeId, email: v.email, channel: 'EMAIL' } });
   await recordLibrary(ctx, 'MarketingConsent', result.id, action);
   return present(result);
+}
+
+// Opt-outs from an unsubscribe link or a verified provider event. This can only restrict: there is no path to a grant.
+export async function recordOptOut(tx: Prisma.TransactionClient, scopeId: string, address: string, v: { operation: 'UNSUBSCRIBE' | 'SUPPRESS';
+  source: 'UNSUBSCRIBE_LINK' | 'PROVIDER_EVENT'; evidence: string; verification: 'RECIPIENT_ACTION' | 'PROVIDER_EVENT'; at: Date }) {
+  await tx.$queryRaw`SELECT id FROM "MarketingConsent" WHERE "scopeId" = ${scopeId} AND email = ${address} AND channel = 'EMAIL' FOR UPDATE`;
+  const row = await tx.marketingConsent.findUnique({ where: { scopeId_email_channel: { scopeId, email: address, channel: 'EMAIL' } } });
+  const blocked = row?.status === 'SUPPRESSED' || !!row?.suppressionReason;
+  if (row && (v.operation === 'SUPPRESS' ? blocked : row.status === 'UNSUBSCRIBED' || (blocked && row.withdrawnAt))) return false;
+  // A decision made after a delayed event stays as it is. The provider suppression still blocks the address.
+  // Provider times have whole seconds, so a decision within the same second does not count as later.
+  if (row && v.source === 'PROVIDER_EVENT' && row.updatedAt.getTime() >= v.at.getTime() + 1000) return false;
+  const now = row ? nextTime(row) : new Date();
+  const data = v.operation === 'SUPPRESS' ? { status: 'SUPPRESSED' as const, suppressionReason: v.evidence } :
+    { status: blocked ? 'SUPPRESSED' as const : 'UNSUBSCRIBED' as const, withdrawnAt: row?.grantedAt && row.grantedAt > now ? row.grantedAt : now };
+  const auditMetadata = { verification: v.verification, history: [...(row ? history(row) : []), { operation: v.operation, status: data.status,
+    source: v.source, evidence: v.evidence, actorId: null, at: now.toISOString() }] };
+  const values = { ...data, source: v.source, auditMetadata };
+  const result = row ? await tx.marketingConsent.update({ where: { id: row.id }, data: { ...values, updatedAt: now } }) :
+    await tx.marketingConsent.create({ data: { ...values, scopeId, email: address, channel: 'EMAIL' } });
+  await recordSystem(tx, scopeId, 'MarketingConsent', result.id, v.operation === 'SUPPRESS' ? 'SUPPRESSION_CHANGED' : 'CONSENT_WITHDRAWN');
+  return true;
 }

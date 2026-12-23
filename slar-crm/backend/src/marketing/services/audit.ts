@@ -1,6 +1,7 @@
+import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { Context, requireScope } from './access';
-import { auditQuery, eventActions, discountActions, approvalActions, audienceActions, consentActions, templateActions, uuid } from '../validation/common';
+import { auditQuery, eventActions, discountActions, approvalActions, audienceActions, consentActions, templateActions, campaignActions, deliveryActions, uuid } from '../validation/common';
 import { failure } from '../utils/errors';
 
 // Add an explicit action and a matching safe projection with each future operation.
@@ -51,6 +52,18 @@ export async function recordLibrary<T extends keyof Library>(ctx: Context, entit
     action, entityType, entityId, changes: auditMetadata({ ownership: ctx.dealerId ? 'DEALER' : 'COMPANY' }) } });
 }
 
+const mail = { MarketingCampaign: campaignActions, MarketingDelivery: deliveryActions } as const;
+export async function recordEmail(ctx: Context, entityId: string, action: typeof campaignActions[number]) {
+  await ctx.tx.marketingAuditLog.create({ data: { actorId: ctx.actorId, scopeId: ctx.scopeId,
+    action, entityType: 'MarketingCampaign', entityId, changes: auditMetadata({ ownership: ctx.dealerId ? 'DEALER' : 'COMPANY' }) } });
+}
+// Recipient and provider actions have no signed-in user, so they carry no actor.
+export async function recordSystem(tx: Prisma.TransactionClient, scopeId: string, entityType: 'MarketingConsent' | 'MarketingDelivery',
+  entityId: string, action: typeof consentActions[number] | typeof deliveryActions[number]) {
+  await tx.marketingAuditLog.create({ data: { actorId: null, scopeId, action, entityType, entityId,
+    changes: auditMetadata({ ownership: scopeId === 'company' ? 'COMPANY' : 'DEALER' }) } });
+}
+
 export async function listAudit(ctx: Context, query: z.output<typeof auditQuery>) {
   if (!ctx.permissions.includes('MARKETING_VIEW_AUDIT')) throw failure('PERMISSION_DENIED');
   const scopeId = await requireScope(ctx, query.scopeId);
@@ -69,6 +82,8 @@ export async function listAudit(ctx: Context, query: z.output<typeof auditQuery>
         ] : []),
         ...(query.includeLibrary || /^(AUDIENCE|CONSENT|SUPPRESSION|TEMPLATE)_/.test(query.action ?? '') ?
           Object.entries(library).map(([entityType, actions]) => ({ entityType, action: { in: [...actions] } })) : []),
+        ...(query.includeEmail || query.action?.startsWith('EMAIL_') ?
+          Object.entries(mail).map(([entityType, actions]) => ({ entityType, action: { in: [...actions] } })) : []),
       ],
       createdAt: { gte: from ? new Date(from) : undefined, lte: to ? new Date(to) : undefined },
     },

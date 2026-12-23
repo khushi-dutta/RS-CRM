@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { Context, requireScope } from './access';
 import { channel, email, scopeKey, validate } from '../validation/common';
 import { failure } from '../utils/errors';
+import { emailConfig } from '../config/email';
 
 const batch = z.object({ scopeId: scopeKey, channel, emails: z.array(email).min(1).max(500) }).strict();
 
@@ -14,11 +15,16 @@ export async function evaluateConsent(ctx: Context, input: z.input<typeof batch>
     select: { email: true, status: true, grantedAt: true, withdrawnAt: true, suppressionReason: true },
   });
   const byEmail = new Map(rows.map(row => [row.email, row]));
+  // A bounce or complaint blocks the address for every owner that sends through the same provider account.
+  // No consent change here can lift it.
+  const { accountKey } = emailConfig();
+  const blocked = new Set(parsed.channel === 'EMAIL' && accountKey ? (await ctx.tx.marketingProviderSuppression.findMany({
+    where: { provider: 'SENDGRID', accountKey, email: { in: [...new Set(parsed.emails)] } }, select: { email: true } })).map(row => row.email) : []);
   const now = new Date();
   return parsed.emails.map(address => {
     const row = byEmail.get(address);
-    const suppressed = !!row && (row.status === 'SUPPRESSED' || row.status === 'UNSUBSCRIBED' ||
-      row.status === 'WITHDRAWN' || !!row.withdrawnAt || !!row.suppressionReason);
+    const suppressed = blocked.has(address) || (!!row && (row.status === 'SUPPRESSED' || row.status === 'UNSUBSCRIBED' ||
+      row.status === 'WITHDRAWN' || !!row.withdrawnAt || !!row.suppressionReason));
     const allowed = !!(row?.status === 'GRANTED' && row.grantedAt && row.grantedAt <= now && !suppressed);
     return { allowed, status: row?.status ?? 'MISSING', suppressed };
   });

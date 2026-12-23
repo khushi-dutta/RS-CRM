@@ -8,6 +8,7 @@ import { Approvals } from './Approvals';
 import { useMetrics } from './discounts-api';
 import { Audiences } from './Audiences';
 import { Templates } from './Templates';
+import { Emails, EmailStatus } from './Emails';
 import { useScoped } from './library-api';
 import { z } from 'zod';
 import { CheckCheck, Clock, FileText, Mail, Megaphone, Percent, Share2, Settings, ShieldCheck, Users } from 'lucide-react';
@@ -113,6 +114,7 @@ function Workspace({ access, slug }: { access: Access; slug: string }) {
       <Card>{missing}</Card> : slug === 'discounts' ? owner ? <Discounts owner={owner} access={access} /> : <Card>{missing}</Card>
       : slug === 'approvals' ? owner ? <Approvals owner={owner} access={access} /> : <Card>{missing}</Card>
       : slug === 'audiences' ? owner ? <Audiences key={owner} owner={owner} access={access} /> : <Card>{missing}</Card>
+      : slug === 'emails' ? owner ? <Emails key={owner} owner={owner} access={access} /> : <Card>{missing}</Card>
       : slug === 'templates' ? owner ? <Templates key={owner} owner={owner} access={access} /> : <Card>{missing}</Card> : phase ? <Card>
       <EmptyState icon={<Icon size={22} />} title={t('phase', { phase })} description={t(slug + 'Info')}
         actionLabel={t('back')} onAction={() => navigate(base)} />
@@ -133,7 +135,8 @@ function Workspace({ access, slug }: { access: Access; slug: string }) {
           </div>
         </Card>
       </div>
-      <Card><p className="text-sm m-0">{t('future')}</p></Card>
+      {owner && <EmailStatus owner={owner} access={access} />}
+      <Card><p className="text-sm m-0">{t('mail.future')}</p></Card>
       <ConfirmModal open={confirm && !owner && canCreate} title={t('create')} description={t('confirm', { owner: label })}
         confirmLabel={t('create')} cancelLabel={t('cancel')} loading={create.isPending}
         onCancel={() => setConfirm(false)} onConfirm={() => create.mutate()} />

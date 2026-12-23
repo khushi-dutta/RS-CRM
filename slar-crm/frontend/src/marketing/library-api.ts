@@ -31,7 +31,7 @@ export const consentStates = ['UNKNOWN','GRANTED','WITHDRAWN','UNSUBSCRIBED','SU
 export const consentSources = ['SIGNED_FORM','WEBSITE_FORM','EMAIL_REQUEST','PHONE_CALL','IN_PERSON','OTHER'] as const;
 export const consent = z.object({ id: uid, scopeId: z.string(), email: z.string(), channel: z.string(), status: z.enum(consentStates),
   source: z.string(), grantedAt: at.nullable(), withdrawnAt: at.nullable(), suppressionReason: z.string().nullable(),
-  createdAt: at, updatedAt: at, verification: z.enum(['MANUAL_ASSERTION','UNSPECIFIED']) });
+  createdAt: at, updatedAt: at, verification: z.enum(['MANUAL_ASSERTION','UNSPECIFIED','RECIPIENT_ACTION','PROVIDER_EVENT']) });
 export type Consent = z.infer<typeof consent>;
 export const consentDetail = consent.extend({ history: z.array(z.object({ operation: z.string(), status: z.enum(consentStates),
   source: z.string(), evidence: z.string().nullable(), actorId: z.string().nullable(), at: z.string() })) });

@@ -147,7 +147,7 @@ function ConsentDrawer({ owner, access, row, close }: Workspace & { row?: Consen
   return <SlideOverDrawer open width={640} title={t(row ? 'consentDetails' : 'recordConsent')} onClose={() => { if (!save.isPending) close(); }}>
     <div className="space-y-4 text-sm">
       {row && <><p className="m-0 font-semibold break-all">{row.email}</p><Badge variant={tone(row.status)}>{t(row.status)}</Badge>
-        <p className="m-0">{t(row.verification)}</p>{row.suppressionReason && <p className="m-0 break-words">{t('suppressionReason')}: {row.suppressionReason}</p>}</>}
+        <p className="m-0">{t(row.verification)}</p>{row.suppressionReason && <p className="m-0 break-words">{t('suppressionReason')}: {t('blocked.' + row.suppressionReason, { defaultValue: row.suppressionReason })}</p>}</>}
       <form className="space-y-4" onChange={() => save.reset()} onSubmit={e => { e.preventDefault(); setConfirm(true); }}>
         {!row && <label className="grid gap-1">{t('email')}<input type="email" required maxLength={254} className={field} value={email} onChange={e => setEmail(e.target.value)} /></label>}
         <Select label={t('change')} value={operation} all={t('choose')} options={allowed.map(v => [v, t('operation.' + v)])} onChange={setOperation} />

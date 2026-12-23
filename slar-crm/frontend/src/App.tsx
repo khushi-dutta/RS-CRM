@@ -16,6 +16,7 @@ import { errorText } from './lib/documents';
 
 const NotificationsPage = lazy(() => import('./pages/notifications/NotificationsPage'));
 const Marketing = lazy(() => import('./marketing/Marketing'));
+const Unsubscribe = lazy(() => import('./marketing/Unsubscribe'));
 const DealerDashboard = lazy(() => import('./pages/dealer/DealerDashboard'));
 const DealerTeam = lazy(() => import('./pages/dealer/DealerTeam'));
 const DealerSettings = lazy(() => import('./pages/dealer/DealerSettings'));
@@ -470,6 +471,8 @@ export default function App() {
           
           {/* Public Proposal Viewer - No Auth Required */}
           <Route path="/proposal/view/:token" element={<ProposalViewer />} />
+          {/* Public opt-out page for marketing email - No Auth Required */}
+          <Route path="/unsubscribe" element={<Unsubscribe />} />
 
           <Route
             path="/dealer"

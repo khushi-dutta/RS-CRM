@@ -27,7 +27,7 @@ async function decide(p,email,operation,evidence){ // from the consent tab
  await p.fill(L.change,value);await p.fill(L.sourceLabel,'SIGNED_FORM');await p.fill(L.evidence,evidence);
  await p.click(L.saveConsent);await p.confirm(M);await p.drawerClosed();
 }
-(async()=>{await seed();const before=await crm();const b=await launch();let p=await b.page('admin');try{
+(async()=>{await seed();const before=await crm(),people=await db.marketingRecipient.count(),sent=await db.marketingDelivery.count();const b=await launch();let p=await b.page('admin');try{
  await p.login('admin');await p.go(B);const kpi=async()=>{await p.until('__n(document.body.innerText).toLowerCase().includes('+JSON.stringify(L.count.audiences.toLowerCase())+')','audience count');await sleep(800);return p.ev("__n(document.querySelector('main').innerText)")};
  const actual=await db.marketingAudience.count({where:{scopeId:'company'}});const overview=await kpi();
  check('Overview shows the stored audience count',new RegExp(L.count.audiences+' '+actual+'\\b','i').test(overview),overview.match(new RegExp(L.count.audiences+'.{0,8}','i'))?.[0]);
@@ -60,7 +60,7 @@ async function decide(p,email,operation,evidence){ // from the consent tab
  await p.fill(L.searchAudiences,T+' edited');await sleep(400);await p.idle();await p.click(name+' edited');c=await counts(p);check('Edited filter persists',c.LEAD===1&&c.matched===9,[c.LEAD,c.matched]);await p.click('Close drawer');await p.drawerClosed();
  await p.click(L.newAudience);await sleep(400);await p.fill(L.name,'invalid');await p.fill(L.locations,'x'.repeat(81));await p.click(L.saveAudience);t=await alertText(p);check('Invalid location names the field',t===L.locations+': '+L.reason.INVALID,t);await p.click('Close drawer');await p.drawerClosed();
  await p.go(B+'/audit-logs');t=await p.text();check('Audit history lists audience and consent changes',[M.AUDIENCE_UPDATED,M.SUPPRESSION_CHANGED].every(x=>t.includes(x))&&!t.includes('@example.invalid'));
- check('Previews leave CRM records, recipients and deliveries unchanged',await crm()===before&&await db.marketingRecipient.count()===0&&await db.marketingDelivery.count()===0);
+ check('Previews leave CRM records, recipients and deliveries unchanged',await crm()===before&&await db.marketingRecipient.count()===people&&await db.marketingDelivery.count()===sent);
  // The same browser after a change of user, then dealer isolation
  await p.logout();await p.login('dealer_admin');await p.go('/dealer/marketing/audiences');t=await p.text();check('Dealer sees no company audience',!t.includes(name));
  await tab(p,L.consentTab);check('Dealer sees no company consent',!(await p.text()).includes('.'+T.toLowerCase()+'@'));

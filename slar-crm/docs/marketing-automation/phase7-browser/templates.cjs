@@ -6,7 +6,7 @@ const close=async p=>{await p.click('Close drawer');await p.drawerClosed()};
 const alertText=p=>p.until("__n([...__root().querySelectorAll('[role=alert]')].at(-1)?.innerText)",'alert');
 const preview=async p=>{await p.click(L.showPreview);await p.until("!!__root().querySelector('[role=region]')||!!__root().querySelector('[role=alert]')",'preview');await sleep(400)};
 const pick=async(p,label,text)=>{const v=await p.until("[...(__field("+JSON.stringify(label)+")?.options??[])].find(o=>o.text.startsWith("+JSON.stringify(text)+"))?.value",'option '+text);await p.fill(label,v)};
-(async()=>{const b=await launch();const p=await b.page('reviewer');try{
+(async()=>{const b=await launch(),sent=await db.marketingDelivery.count();const p=await b.page('reviewer');try{
  await p.login('reviewer');await p.go(B+'/templates');await p.click(L.newTemplate);await sleep(500);
  await p.fill(L.name,name);await p.fill(L.subject,'Happy ');await p.click(L.variable.festivalName);
  check('Variable is inserted at the cursor',await p.ev('__field('+JSON.stringify(L.subject)+').value')==='Happy {{festivalName}}');
@@ -40,5 +40,5 @@ const pick=async(p,label,text)=>{const v=await p.until("[...(__field("+JSON.stri
  await p.go(B+'/audit-logs');t=await p.text();check('Audit history lists template changes',[M.TEMPLATE_CREATED,M.TEMPLATE_REVISED,M.TEMPLATE_DUPLICATED,M.TEMPLATE_ARCHIVED].every(x=>t.includes(x))&&!t.includes('Second version'));
  await p.go(B);await p.until('__n(document.body.innerText).toLowerCase().includes('+JSON.stringify(L.count.templates.toLowerCase())+')','template count');await sleep(800);const n=await db.$queryRaw`SELECT count(*)::int n FROM (SELECT DISTINCT ON (name,channel,language) status FROM "MarketingTemplate" WHERE "scopeId"='company' ORDER BY name,channel,language,version DESC) x WHERE status='ACTIVE'`;t=await p.text();check('Overview shows the stored template count',new RegExp(L.count.templates+' '+n[0].n+'\\b','i').test(t),n[0].n);
  await p.logout();await p.login('dealer_admin');await p.go('/dealer/marketing/templates');check('Dealer sees no company template',!(await p.text()).includes('7 social '+T)&&(await p.text()).includes(L.newTemplate));
- check('No script ran and no delivery exists',await p.ev('window.hacked===undefined')&&await db.marketingDelivery.count()===0);
+ check('No script ran and no delivery exists',await p.ev('window.hacked===undefined')&&await db.marketingDelivery.count()===sent);
 }catch(e){check('run',false,e.stack)}finally{await b.close();await db.$disconnect();console.log(results.filter(x=>x.ok).length+'/'+results.length,'external',external,[...new Set(p.console.filter(x=>!/vite.svg/.test(x)))],[...new Set(p.bad)])}})();

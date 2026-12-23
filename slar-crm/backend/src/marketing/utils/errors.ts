@@ -14,6 +14,14 @@ const errors = {
   STALE_REVISION: [409, 'Revision is stale'],
   PROMOTION_EXPIRED: [409, 'Promotion is outside its validity period'],
   DATABASE_CONFLICT: [409, 'Conflicting operation'],
+  EMAIL_DISABLED: [503, 'Marketing email is disabled'],
+  LIVE_DISABLED: [503, 'Live delivery is not available'],
+  RECIPIENTS_REQUIRED: [409, 'Prepare current recipients first'],
+  EVENT_UNVERIFIED: [409, 'The event date is not verified'],
+  NOT_CONFIGURED: [503, 'Not configured'],
+  INVALID_TOKEN: [400, 'This link is not valid'],
+  INVALID_SIGNATURE: [401, 'Invalid signature'],
+  PAYLOAD_TOO_LARGE: [413, 'Request is too large'],
 } as const;
 
 export function failure(code: keyof typeof errors, detail?: string) {

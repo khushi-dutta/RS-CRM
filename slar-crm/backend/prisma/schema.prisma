@@ -1567,6 +1567,8 @@ model MarketingDelivery {
   recipient MarketingRecipient? @relation(fields: [scopeId, recipientId, campaignId], references: [scopeId, id, campaignId], onDelete: Restrict, onUpdate: Restrict)
   socialAccountId String?
   socialAccount MarketingSocialAccount? @relation(fields: [scopeId, socialAccountId, channel], references: [scopeId, id, platform], onDelete: Restrict, onUpdate: Restrict)
+  providerEvents MarketingProviderEvent[]
+  @@unique([scopeId, id])
   @@unique([scopeId, mode, executionKey])
   @@unique([contentId, recipientId, mode])
   @@unique([contentId, socialAccountId, mode])
@@ -1615,4 +1617,36 @@ model MarketingAuditLog {
   actor User? @relation("MarketingActor", fields: [actorId], references: [id], onDelete: SetNull, onUpdate: Restrict)
   @@index([scopeId, entityType, entityId, createdAt])
   @@index([scopeId, createdAt])
+}
+
+model MarketingProviderEvent {
+  id String @id @default(uuid())
+  provider String
+  accountKey String
+  eventKey String
+  scopeId String
+  deliveryId String
+  delivery MarketingDelivery @relation(fields: [scopeId, deliveryId], references: [scopeId, id], onDelete: Restrict, onUpdate: Restrict)
+  type String
+  occurredAt DateTime @db.Timestamptz(3)
+  receivedAt DateTime @default(now()) @db.Timestamptz(3)
+  suppressions MarketingProviderSuppression[]
+  @@unique([provider, accountKey, eventKey])
+  @@unique([id, provider, accountKey])
+  @@index([scopeId, deliveryId, occurredAt])
+}
+
+model MarketingProviderSuppression {
+  id String @id @default(uuid())
+  provider String
+  accountKey String
+  email String
+  reason String
+  sourceEventId String
+  sourceEvent MarketingProviderEvent @relation(fields: [sourceEventId, provider, accountKey], references: [id, provider, accountKey], onDelete: Restrict, onUpdate: Restrict)
+  occurredAt DateTime @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  @@unique([provider, accountKey, email])
+  @@index([sourceEventId])
 }

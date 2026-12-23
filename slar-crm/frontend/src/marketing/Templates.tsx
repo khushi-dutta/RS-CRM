@@ -1,7 +1,6 @@
 import { useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import DOMPurify from 'dompurify';
 import { Badge, Button, Card, ConfirmModal, SlideOverDrawer } from '../components/ui';
 import { Language6 } from './Discounts';
 import { localTime, useDiscountList } from './discounts-api';
@@ -9,14 +8,9 @@ import { field, useEvents, type Workspace } from './events';
 import { channels, content, pageOf, template, templateCategories, templateDetail, templatePreview, useRefresh, useScoped, variables, write,
   type Content, type Template } from './library-api';
 import { Failure, Loading, Pager, Select, link } from './library-ui';
+import { frame } from './preview-frame';
 
 const languages = [['en','English'],['hi','हिन्दी']] as const;
-// Three independent barriers: sanitized markup without any attribute, a sandbox without scripts,
-// and a policy that refuses every network request.
-const frame = (html: string) => `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
-<style>body{font:15px/1.5 system-ui,sans-serif;color:#1d1d1f;background:#fff;margin:16px;overflow-wrap:anywhere}a{color:#0062c4;text-decoration:underline}</style>` +
-  DOMPurify.sanitize(html, { ALLOWED_TAGS: ['p','h1','h2','h3','strong','em','u','ul','ol','li','blockquote','br','hr','a'], ALLOWED_ATTR: [], ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false });
-
 function Preview({ owner, access, draft }: Workspace & { draft: Content }) {
   const { t } = useTranslation(undefined, { keyPrefix: 'marketing.library' });
   const [eventId, setEvent] = useState('');

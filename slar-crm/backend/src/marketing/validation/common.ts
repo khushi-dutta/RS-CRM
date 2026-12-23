@@ -28,13 +28,16 @@ export const approvalActions = ['APPROVAL_SUBMITTED','APPROVAL_APPROVED','APPROV
 export const audienceActions = ['AUDIENCE_CREATED','AUDIENCE_UPDATED'] as const;
 export const consentActions = ['CONSENT_RECORDED','CONSENT_WITHDRAWN','SUPPRESSION_CHANGED'] as const;
 export const templateActions = ['TEMPLATE_CREATED','TEMPLATE_REVISED','TEMPLATE_DUPLICATED','TEMPLATE_ARCHIVED'] as const;
+export const campaignActions = ['EMAIL_CAMPAIGN_CREATED','EMAIL_CAMPAIGN_EDITED','EMAIL_CAMPAIGN_CANCELLED','EMAIL_RECIPIENTS_PREPARED',
+  'EMAIL_TEST_PREPARED','EMAIL_DRY_RUN_EXECUTED'] as const;
+export const deliveryActions = ['EMAIL_DELIVERY_FAILED','EMAIL_EVENT_PROCESSED'] as const;
 export const auditAction = z.enum(['SCOPE_PROVISIONED', ...eventActions, ...discountActions, ...approvalActions,
-  ...audienceActions, ...consentActions, ...templateActions]);
+  ...audienceActions, ...consentActions, ...templateActions, ...campaignActions, ...deliveryActions]);
 export const pageNumber = z.union([z.string(), z.number()]).default('1').pipe(z.coerce.number().int().min(1).max(10000));
 export const auditQuery = z.object({
   scopeId: scopeKey, page: positive(10000).default('1'), limit: positive(100).default('20'),
   action: auditAction.optional(), includeEvents: z.literal('true').optional(), includeDiscounts: z.literal('true').optional(),
-  includeLibrary: z.literal('true').optional(),
+  includeLibrary: z.literal('true').optional(), includeEmail: z.literal('true').optional(),
   from: timestamp.optional(), to: timestamp.optional(),
 }).strict().refine(q => !q.from || !q.to || Date.parse(q.from) <= Date.parse(q.to));
 

@@ -172,8 +172,8 @@ export async function resolveAudience(ctx: Context, target: { audienceId: string
 
 // Rows a later campaign may store as MarketingRecipient. Nothing is written here, and consent must be
 // evaluated again immediately before any delivery.
-export async function recipientSnapshots(ctx: Context, audienceId: string, campaignId: string) {
-  const { destinations } = await resolveAudience(ctx, { audienceId });
+export async function recipientSnapshots(ctx: Context, audienceId: string, campaignId: string, resolved = resolveAudience(ctx, { audienceId })) {
+  const { destinations } = await resolved;
   const eligible = destinations.filter(d => d.outcome === 'ELIGIBLE');
   const ids = new Map<string, string>();
   for (let i = 0; i < eligible.length; i += 500)
@@ -184,7 +184,7 @@ export async function recipientSnapshots(ctx: Context, audienceId: string, campa
     eligibility: 'ELIGIBLE' as const, consentId: ids.get(d.email)!, [link[d.source.type]]: d.source.id }));
 }
 
-const mask = (address: string) => address[0] + '***' + address.slice(address.lastIndexOf('@'));
+export const mask = (address: string) => address[0] + '***' + address.slice(address.lastIndexOf('@'));
 export async function previewAudience(ctx: Context, q: z.output<typeof audiencePreviewQuery>, target: { audienceId: string } | { filters: unknown }) {
   const { destinations, counts } = await resolveAudience(ctx, target);
   const rows = destinations.filter(d => !q.outcome || d.outcome === q.outcome);

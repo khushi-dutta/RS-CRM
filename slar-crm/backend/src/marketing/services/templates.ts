@@ -39,7 +39,7 @@ const checked = (v: Content & { channel: MarketingChannel }, ctx: z.RefinementCt
   if (v.ctaUrl && !v.ctaText || mail && v.ctaText && !v.ctaUrl) reject(v.ctaUrl ? 'ctaText' : 'ctaUrl', 'REQUIRED');
 };
 const templateFields = contentShape.extend(identity).strict().superRefine(checked);
-const contentFields = contentShape.extend({ channel: identity.channel, language: identity.language }).strict().superRefine(checked);
+export const contentFields = contentShape.extend({ channel: identity.channel, language: identity.language }).strict().superRefine(checked);
 
 export const templateQuery = z.object({ scopeId: scopeKey, page: pageNumber, search: search.optional(),
   channel: z.nativeEnum(MarketingChannel).optional(), language: z.enum(templateLanguages).optional(),
@@ -138,7 +138,7 @@ export async function duplicateTemplate(ctx: Context, id: string, input: unknown
   return present(row);
 }
 
-const synthetic: Record<typeof templateLanguages[number], Values> = {
+export const synthetic: Record<typeof templateLanguages[number], Values> = {
   en: { customerName: 'Sample Customer', companyName: 'Sample Solar Company', festivalName: 'Sample Festival', eventName: 'Sample Event',
     discount: '[sample discount]', offerCode: 'SAMPLE', validUntil: '[sample date]', contactNumber: '00000 00000',
     website: 'https://example.invalid/', bookingLink: 'https://example.invalid/book' },
@@ -154,6 +154,16 @@ const amount = (value: string, currency: string, language: string) => new Intl.N
 export async function previewTemplate(ctx: Context, input: unknown) {
   const { template: content, eventId, promotionId, values } = validateFields(previewFields, input);
   const { language } = content;
+  const { known, real, warnings } = await recordValues(ctx, { eventId, promotionId }, language);
+  const samples = Object.fromEntries(Object.entries(synthetic[language]).filter(([name]) => !real.includes(name as keyof Values)));
+  const used = usedVariables(content);
+  return { ...renderTemplate(content, { ...samples, ...known, ...values }), variables: used, warnings,
+    sampled: used.filter(name => name in samples && !(name in values)) };
+}
+
+// Facts from the selected event and offer. The reader's scope decides what can be selected.
+export async function recordValues(ctx: Context, { eventId, promotionId }: { eventId: string | null; promotionId: string | null },
+  language: typeof templateLanguages[number]) {
   const warnings: string[] = [];
   const known: Values = {};
   // A selected record replaces the samples completely: absent facts stay missing.
@@ -175,8 +185,5 @@ export async function previewTemplate(ctx: Context, input: unknown) {
       { timeZone: 'Asia/Kolkata', dateStyle: 'long' });
     if (offer.effectiveStatus !== 'ACTIVE') warnings.push('OFFER_NOT_ACTIVE');
   }
-  const samples = Object.fromEntries(Object.entries(synthetic[language]).filter(([name]) => !real.includes(name as keyof Values)));
-  const used = usedVariables(content);
-  return { ...renderTemplate(content, { ...samples, ...known, ...values }), variables: used, warnings,
-    sampled: used.filter(name => name in samples && !(name in values)) };
+  return { known, real, warnings };
 }

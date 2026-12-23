@@ -14,7 +14,7 @@ async function call(user, method, path, body, expected = 200) {
   return result.data ?? result.error ?? result;
 }
 async function main() {
-  assert.match(process.env.DATABASE_URL ?? '',/@127\.0\.0\.1:55439\/rs_crm_phase[67]_dashboard_test$/);
+  assert.match(process.env.DATABASE_URL ?? '',/@127\.0\.0\.1:55439\/rs_crm_phase[678]_dashboard_test$/);
   const endpoints = { admin:'admin/dashboard',calling_staff:'raw-leads/dashboard-stats',salesperson:'visits/dashboard-stats',
     project_head:'project-head/kanban',documentation:'documentation/my-customers',warehouse:'warehouse/pipeline',
     installation:'installation/my-customers',accountant:'accounts/summary',dealer_admin:'dealer/dashboard',dealer_staff:'dealer/dashboard' };
@@ -34,7 +34,7 @@ async function main() {
     proposals:await prisma.solarProposal.findMany({orderBy:{id:'asc'},select:{id:true,systemSizeKw:true,totalCost:true,subsidyAmount:true,netCost:true}}),
     invoices:await prisma.invoice.findMany({orderBy:{id:'asc'},select:{id:true,totalAmount:true,paidAmount:true,status:true}}),
   });
-  const before = await snapshot();
+  const before = await snapshot(), deliveries = await prisma.marketingDelivery.count();
   const today = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kolkata'}).format(new Date());
   const end = new Date(Date.parse(today)+7*86400000).toISOString().slice(0,10);
   const event = await call('admin','POST','marketing/events'+company,{name:'Fixture solar showcase',category:'PROMOTION',eventDate:today},201);
@@ -74,7 +74,7 @@ async function main() {
   console.log('Scoped metrics',metrics.active,metrics.pending);
   assert.deepEqual(await snapshot(),before);
   console.log('Financial snapshot unchanged');
-  assert.equal(await prisma.marketingDelivery.count(),0);
+  assert.equal(await prisma.marketingDelivery.count(),deliveries);
   for(const [user,session] of sessions) await call(user,'POST','auth/logout',{refreshToken:session.refreshToken});
 }
 main().catch(error=>{console.error(error.message);process.exitCode=1;}).finally(()=>prisma.$disconnect());
