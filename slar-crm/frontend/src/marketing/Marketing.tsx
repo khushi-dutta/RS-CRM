@@ -6,7 +6,11 @@ import { Calendar, Upcoming } from './Calendar';
 import { Discounts } from './Discounts';
 import { Approvals } from './Approvals';
 import { useMetrics } from './discounts-api';
-import { CheckCheck, Clock, Mail, Megaphone, Percent, Share2, Settings } from 'lucide-react';
+import { Audiences } from './Audiences';
+import { Templates } from './Templates';
+import { useScoped } from './library-api';
+import { z } from 'zod';
+import { CheckCheck, Clock, FileText, Mail, Megaphone, Percent, Share2, Settings, ShieldCheck, Users } from 'lucide-react';
 import { isAxiosError } from 'axios';
 import { Badge, Button, Card, ConfirmModal, EmptyState, KpiCard, PageHeaderRow, usePageHeader } from '../components/ui';
 import { type Access, provision, useAccess } from './api';
@@ -17,6 +21,16 @@ const metrics = [
   ['total', Megaphone], ['scheduled', Clock], ['active', Percent],
   ['pending', CheckCheck], ['sent', Mail], ['published', Share2],
 ] as const;
+
+const libraryCounts = z.object({ audiences: z.number(), templates: z.number(), consents: z.number() });
+function LibraryCounts(props: { owner: string; access: Access }) {
+  const { t } = useTranslation(undefined, { keyPrefix: 'marketing' });
+  const { data } = useScoped(props, 'library/metrics', libraryCounts);
+  return <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+    {([['audiences', Users], ['templates', FileText], ['consents', ShieldCheck]] as const).map(([key, Icon]) =>
+      <KpiCard key={key} label={t('library.count.' + key)} value={data?.[key] ?? '—'} icon={<Icon size={17} />} hint={data ? undefined : t('unavailable')} />)}
+  </div>;
+}
 
 function Capabilities({ access }: { access: Access }) {
   const { t } = useTranslation(undefined, { keyPrefix: 'marketing' });
@@ -97,7 +111,9 @@ function Workspace({ access, slug }: { access: Access; slug: string }) {
     {slug === 'calendar' || slug === 'promotions' ? owner ?
       <Calendar key={owner} access={access} owner={owner} promotions={slug === 'promotions'} /> :
       <Card>{missing}</Card> : slug === 'discounts' ? owner ? <Discounts owner={owner} access={access} /> : <Card>{missing}</Card>
-      : slug === 'approvals' ? owner ? <Approvals owner={owner} access={access} /> : <Card>{missing}</Card> : phase ? <Card>
+      : slug === 'approvals' ? owner ? <Approvals owner={owner} access={access} /> : <Card>{missing}</Card>
+      : slug === 'audiences' ? owner ? <Audiences key={owner} owner={owner} access={access} /> : <Card>{missing}</Card>
+      : slug === 'templates' ? owner ? <Templates key={owner} owner={owner} access={access} /> : <Card>{missing}</Card> : phase ? <Card>
       <EmptyState icon={<Icon size={22} />} title={t('phase', { phase })} description={t(slug + 'Info')}
         actionLabel={t('back')} onAction={() => navigate(base)} />
     </Card> : slug === 'settings' ? <>
@@ -128,6 +144,7 @@ function Workspace({ access, slug }: { access: Access; slug: string }) {
           value={key === 'active' ? promotionMetrics.data?.active ?? '—' : key === 'pending' ? promotionMetrics.data?.pending ?? '—' : '—'}
           icon={<Symbol size={17} />} hint={['active','pending'].includes(key) && promotionMetrics.data ? undefined : t('unavailable')} />)}
       </div>
+      {owner && <LibraryCounts owner={owner} access={access} />}
       {owner && <div className="flex gap-2"><Button onClick={() => navigate(base + '/discounts')}>{t('discounts')}</Button>
         <Button onClick={() => navigate(base + '/approvals')}>{t('approvals')}</Button></div>}
       <div className="grid gap-4 lg:grid-cols-2">

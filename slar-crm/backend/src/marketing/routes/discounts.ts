@@ -8,8 +8,8 @@ import { archiveDiscount, createDiscount, editDiscount, getDiscount, listDiscoun
 import { approvalDetail, decide, queue, queueQuery, submit } from '../services/approvals';
 
 export const discountRoutes = Router();
-const scope = z.object({ scopeId: scopeKey }).strict();
-function route<T extends z.ZodTypeAny>(schema: T, permission: Permission, write: boolean,
+export const scope = z.object({ scopeId: scopeKey }).strict();
+export function route<T extends z.ZodTypeAny>(schema: T, permission: Permission, write: boolean,
   fn: (ctx: Context, query: z.output<T>, id: string, body: unknown) => Promise<unknown>, status = 200): RequestHandler {
   return async (req: AuthenticatedRequest, res, next) => {
     try {

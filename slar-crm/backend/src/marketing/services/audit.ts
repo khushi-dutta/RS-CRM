@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { Context, requireScope } from './access';
-import { auditQuery, eventActions, discountActions, approvalActions, uuid } from '../validation/common';
+import { auditQuery, eventActions, discountActions, approvalActions, audienceActions, consentActions, templateActions, uuid } from '../validation/common';
 import { failure } from '../utils/errors';
 
 // Add an explicit action and a matching safe projection with each future operation.
@@ -44,6 +44,13 @@ export async function recordApproval(ctx: Context, entityId: string, action: typ
     action, entityType: 'MarketingApproval', entityId, changes: auditMetadata({ ownership: ctx.dealerId ? 'DEALER' : 'COMPANY' }) } });
 }
 
+const library = { MarketingAudience: audienceActions, MarketingConsent: consentActions, MarketingTemplate: templateActions } as const;
+type Library = typeof library;
+export async function recordLibrary<T extends keyof Library>(ctx: Context, entityType: T, entityId: string, action: Library[T][number]) {
+  await ctx.tx.marketingAuditLog.create({ data: { actorId: ctx.actorId, scopeId: ctx.scopeId,
+    action, entityType, entityId, changes: auditMetadata({ ownership: ctx.dealerId ? 'DEALER' : 'COMPANY' }) } });
+}
+
 export async function listAudit(ctx: Context, query: z.output<typeof auditQuery>) {
   if (!ctx.permissions.includes('MARKETING_VIEW_AUDIT')) throw failure('PERMISSION_DENIED');
   const scopeId = await requireScope(ctx, query.scopeId);
@@ -60,6 +67,8 @@ export async function listAudit(ctx: Context, query: z.output<typeof auditQuery>
           { entityType: 'MarketingPromotion', action: { in: [...discountActions] } },
           { entityType: 'MarketingApproval', action: { in: [...approvalActions] } },
         ] : []),
+        ...(query.includeLibrary || /^(AUDIENCE|CONSENT|SUPPRESSION|TEMPLATE)_/.test(query.action ?? '') ?
+          Object.entries(library).map(([entityType, actions]) => ({ entityType, action: { in: [...actions] } })) : []),
       ],
       createdAt: { gte: from ? new Date(from) : undefined, lte: to ? new Date(to) : undefined },
     },

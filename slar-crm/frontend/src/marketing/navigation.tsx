@@ -9,7 +9,7 @@ export const pages = [
   ['overview', LayoutDashboard, 0], ['calendar', CalendarDays, 0], ['promotions', Megaphone, 0],
   ['discounts', Percent, 0], ['campaigns', Clock, 10], ['emails', Mail, 8],
   ['social-posts', Share2, 9], ['content-studio', GalleryHorizontal, 11],
-  ['templates', FileText, 7], ['audiences', Users, 7], ['approvals', CheckCheck, 0],
+  ['templates', FileText, 0], ['audiences', Users, 0], ['approvals', CheckCheck, 0],
   ['analytics', BarChart3, 11], ['settings', Settings, 0], ['audit-logs', Activity, 0],
 ] as const;
 

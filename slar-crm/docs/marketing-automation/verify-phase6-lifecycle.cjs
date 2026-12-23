@@ -15,7 +15,7 @@ async function call(role, method, path, body, expected = 200) {
   return result.data ?? result.error ?? result;
 }
 async function main() {
-  assert.ok(process.env.DATABASE_URL?.endsWith('@127.0.0.1:55439/rs_crm_phase6_dashboard_test'));
+  assert.match(process.env.DATABASE_URL ?? '',/@127\.0\.0\.1:55439\/rs_crm_phase[67]_dashboard_test$/);
   assert.ok(process.env.PHASE6_FIXTURE_PASSWORD);
   const roles = ['ADMIN','CALLING_STAFF','SALESPERSON','PROJECT_HEAD','DOCUMENTATION','WAREHOUSE','INSTALLATION','ACCOUNTANT','DEALER_ADMIN','DEALER_STAFF'];
   const users = {};

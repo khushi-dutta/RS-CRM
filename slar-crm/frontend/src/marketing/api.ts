@@ -18,10 +18,13 @@ const profile = z.object({
 export const actions = ['SCOPE_PROVISIONED', 'EVENT_CREATED', 'EVENT_UPDATED', 'EVENT_ARCHIVED', 'EVENT_RESTORED',
   'EVENT_VERIFICATION_CHANGED', 'EVENT_RECURRENCE_CHANGED','DISCOUNT_CREATED','DISCOUNT_EDITED','DISCOUNT_SUBMITTED',
   'DISCOUNT_APPROVED','DISCOUNT_REJECTED','DISCOUNT_ARCHIVED','DISCOUNT_EVENT_CHANGED','DISCOUNT_REVISION_CHANGED',
-  'APPROVAL_SUBMITTED','APPROVAL_APPROVED','APPROVAL_REJECTED'] as const;
+  'APPROVAL_SUBMITTED','APPROVAL_APPROVED','APPROVAL_REJECTED',
+  'AUDIENCE_CREATED','AUDIENCE_UPDATED','CONSENT_RECORDED','CONSENT_WITHDRAWN','SUPPRESSION_CHANGED',
+  'TEMPLATE_CREATED','TEMPLATE_REVISED','TEMPLATE_DUPLICATED','TEMPLATE_ARCHIVED'] as const;
 const audit = z.object({
   id: uuid, actorId: uuid.nullable(), action: z.enum(actions),
-  entityType: z.enum(['MarketingScope','MarketingEvent','MarketingPromotion','MarketingApproval']), entityId: z.string(), createdAt: z.string().datetime(),
+  entityType: z.enum(['MarketingScope','MarketingEvent','MarketingPromotion','MarketingApproval',
+    'MarketingAudience','MarketingConsent','MarketingTemplate']), entityId: z.string(), createdAt: z.string().datetime(),
   changes: z.object({ ownership: z.enum(['COMPANY', 'DEALER']).optional() }).strict(),
 }).strict();
 export type Audit = z.infer<typeof audit>;
@@ -79,7 +82,7 @@ export async function provision(expected: string) {
 export async function historyPage(scopeId: string, filters: Filters, signal: AbortSignal) {
   const result = await request('audit-logs', z.object({
     page: z.literal(filters.page), limit: z.literal(filters.limit), items: z.array(audit).max(filters.limit),
-  }).strict(), signal, { scopeId, includeEvents: true, includeDiscounts: true, ...filters });
+  }).strict(), signal, { scopeId, includeEvents: true, includeDiscounts: true, includeLibrary: true, ...filters });
   if (result.items.some(row => row.entityType === 'MarketingScope' ? row.entityId !== scopeId : !uuid.safeParse(row.entityId).success)) throw new Error('Unexpected owner');
   return result.items;
 }

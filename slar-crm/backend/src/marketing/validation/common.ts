@@ -25,10 +25,16 @@ export const eventActions = ['EVENT_CREATED', 'EVENT_UPDATED', 'EVENT_ARCHIVED',
 export const discountActions = ['DISCOUNT_CREATED','DISCOUNT_EDITED','DISCOUNT_SUBMITTED','DISCOUNT_APPROVED',
   'DISCOUNT_REJECTED','DISCOUNT_ARCHIVED','DISCOUNT_EVENT_CHANGED','DISCOUNT_REVISION_CHANGED'] as const;
 export const approvalActions = ['APPROVAL_SUBMITTED','APPROVAL_APPROVED','APPROVAL_REJECTED'] as const;
-export const auditAction = z.enum(['SCOPE_PROVISIONED', ...eventActions, ...discountActions, ...approvalActions]);
+export const audienceActions = ['AUDIENCE_CREATED','AUDIENCE_UPDATED'] as const;
+export const consentActions = ['CONSENT_RECORDED','CONSENT_WITHDRAWN','SUPPRESSION_CHANGED'] as const;
+export const templateActions = ['TEMPLATE_CREATED','TEMPLATE_REVISED','TEMPLATE_DUPLICATED','TEMPLATE_ARCHIVED'] as const;
+export const auditAction = z.enum(['SCOPE_PROVISIONED', ...eventActions, ...discountActions, ...approvalActions,
+  ...audienceActions, ...consentActions, ...templateActions]);
+export const pageNumber = z.union([z.string(), z.number()]).default('1').pipe(z.coerce.number().int().min(1).max(10000));
 export const auditQuery = z.object({
   scopeId: scopeKey, page: positive(10000).default('1'), limit: positive(100).default('20'),
   action: auditAction.optional(), includeEvents: z.literal('true').optional(), includeDiscounts: z.literal('true').optional(),
+  includeLibrary: z.literal('true').optional(),
   from: timestamp.optional(), to: timestamp.optional(),
 }).strict().refine(q => !q.from || !q.to || Date.parse(q.from) <= Date.parse(q.to));
 
@@ -36,4 +42,14 @@ export function validate<T extends z.ZodTypeAny>(schema: T, input: unknown): z.o
   const result = schema.safeParse(input);
   if (!result.success) throw failure('INVALID_REQUEST');
   return result.data;
+}
+
+// Names the first invalid field and a reason code. Submitted values are never echoed.
+export function validateFields<T extends z.ZodTypeAny>(schema: T, input: unknown): z.output<T> {
+  const result = schema.safeParse(input);
+  if (result.success) return result.data;
+  const issue = result.error.issues[0];
+  const field = issue.path.filter(key => typeof key === 'string' && !['audience','template'].includes(key))[0];
+  throw failure('INVALID_REQUEST', field === undefined ? undefined :
+    field + ': ' + (/^[A-Z_]+$/.test(issue.message) ? issue.message : 'INVALID'));
 }
