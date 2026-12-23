@@ -20,9 +20,12 @@ export const timezone = z.string().max(64).refine(v => {
 });
 export const empty = z.object({}).strict();
 const positive = (max: number) => z.string().regex(/^[1-9]\d{0,4}$/).transform(Number).pipe(z.number().max(max));
+export const eventActions = ['EVENT_CREATED', 'EVENT_UPDATED', 'EVENT_ARCHIVED', 'EVENT_RESTORED',
+  'EVENT_VERIFICATION_CHANGED', 'EVENT_RECURRENCE_CHANGED'] as const;
+export const auditAction = z.enum(['SCOPE_PROVISIONED', ...eventActions]);
 export const auditQuery = z.object({
   scopeId: scopeKey, page: positive(10000).default('1'), limit: positive(100).default('20'),
-  action: z.literal('SCOPE_PROVISIONED').optional(),
+  action: auditAction.optional(), includeEvents: z.literal('true').optional(),
   from: timestamp.optional(), to: timestamp.optional(),
 }).strict().refine(q => !q.from || !q.to || Date.parse(q.from) <= Date.parse(q.to));
 

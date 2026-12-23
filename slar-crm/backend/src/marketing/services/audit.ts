@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { Context, requireScope } from './access';
-import { auditQuery, uuid } from '../validation/common';
+import { auditQuery, eventActions, uuid } from '../validation/common';
 import { failure } from '../utils/errors';
 
 // Add an explicit action and a matching safe projection with each future operation.
@@ -28,13 +28,26 @@ async function recordProvision(ctx: Context) {
   });
 }
 
+export async function recordEvent(ctx: Context, entityId: string, action: typeof eventActions[number]) {
+  await ctx.tx.marketingAuditLog.create({ data: {
+    actorId: ctx.actorId, scopeId: ctx.scopeId, action, entityType: 'MarketingEvent', entityId,
+    changes: auditMetadata({ ownership: ctx.dealerId ? 'DEALER' : 'COMPANY' }),
+  } });
+}
+
 export async function listAudit(ctx: Context, query: z.output<typeof auditQuery>) {
   if (!ctx.permissions.includes('MARKETING_VIEW_AUDIT')) throw failure('PERMISSION_DENIED');
   const scopeId = await requireScope(ctx, query.scopeId);
   const { page, limit, from, to } = query;
   const rows = await ctx.tx.marketingAuditLog.findMany({
     where: {
-      scopeId, entityType: 'MarketingScope', entityId: scopeId, action: 'SCOPE_PROVISIONED',
+      scopeId, action: query.action,
+      OR: [
+        { entityType: 'MarketingScope', entityId: scopeId, action: 'SCOPE_PROVISIONED' },
+        ...(query.includeEvents || query.action?.startsWith('EVENT_') ? [
+          { entityType: 'MarketingEvent', action: { in: [...eventActions] } },
+        ] : []),
+      ],
       createdAt: { gte: from ? new Date(from) : undefined, lte: to ? new Date(to) : undefined },
     },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: (page - 1) * limit, take: limit,

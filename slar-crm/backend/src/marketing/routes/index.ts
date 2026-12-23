@@ -5,7 +5,8 @@ import { prisma } from '../../lib/clients';
 import { marketingFlags } from '../config/feature-flags';
 import { authorized, resolveAccess } from '../services/access';
 import { listAudit, provisionScope } from '../services/audit';
-import { auditQuery, empty, scopeKey, uuid, validate } from '../validation/common';
+import { eventRoutes } from './events';
+import { auditAction, auditQuery, empty, scopeKey, uuid, validate } from '../validation/common';
 import { failure, safeError } from '../utils/errors';
 
 const router = Router();
@@ -26,8 +27,8 @@ const profile = z.object({
 const auditPage = z.object({
   page: z.number().int().positive(), limit: z.number().int().positive().max(100),
   items: z.array(z.object({
-    id: uuid, actorId: uuid.nullable(), action: z.literal('SCOPE_PROVISIONED'),
-    entityType: z.literal('MarketingScope'), entityId: scopeKey, createdAt: z.date(),
+    id: uuid, actorId: uuid.nullable(), action: auditAction,
+    entityType: z.enum(['MarketingScope', 'MarketingEvent']), entityId: z.union([scopeKey, uuid]), createdAt: z.date(),
     changes: z.object({ ownership: z.enum(['COMPANY', 'DEALER']).optional() }).strict(),
   }).strict()).max(100),
 }).strict();
@@ -69,6 +70,7 @@ router.post('/scopes', endpoint(empty, scope, identity => authorized(identity, '
 router.get('/audit-logs', endpoint(auditQuery, auditPage, (identity, query) => authorized(identity, 'MARKETING_VIEW_AUDIT',
   ctx => listAudit(ctx, query))));
 
+router.use(eventRoutes);
 export default router;
 
 // Express parses JSON before routing. Never echo parser diagnostics or request fragments.
