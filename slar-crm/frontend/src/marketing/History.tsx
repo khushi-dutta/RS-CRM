@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { isAxiosError } from 'axios';
 import { RefreshCw } from 'lucide-react';
 import { Button, DataTable, EmptyState } from '../components/ui';
-import { historyPage, type Audit, type Filters } from './api';
+import { actions, historyPage, type Audit, type Filters } from './api';
 
 const field = 'rounded-lg border border-current/20 bg-transparent px-2 py-1.5 dark:[color-scheme:dark]';
 
@@ -14,11 +14,12 @@ export function History({ owner, userId, recent = false }: { owner: string; user
   const [limit, setLimit] = useState(10);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
-  const [filtered, setFiltered] = useState(false);
+  const [action, setAction] = useState<Filters['action']>();
+  const label = (a: Audit['action']) => t(a === 'SCOPE_PROVISIONED' ? 'provisioned' : a);
   const client = useQueryClient();
   const iso = (value: string) => value && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : undefined;
   const filters: Filters = { page, limit: recent ? 3 : limit, from: iso(from), to: iso(to),
-    action: filtered ? 'SCOPE_PROVISIONED' : undefined };
+    action };
   const invalid = !!(filters.from && filters.to && filters.from > filters.to);
   const query = useQuery({
     queryKey: ['marketing', userId, 'history', owner, filters],
@@ -38,9 +39,9 @@ export function History({ owner, userId, recent = false }: { owner: string; user
   return <div className="space-y-4 text-sm">
     {!recent && <div className="flex flex-wrap gap-3 items-end">
       <label className="grid gap-1">{t('action')}
-        <select className={field} value={filtered ? 'SCOPE_PROVISIONED' : ''}
-          onChange={e => { setFiltered(!!e.target.value); setPage(1); }}>
-          <option value="">{t('all')}</option><option value="SCOPE_PROVISIONED">{t('provisioned')}</option>
+        <select className={field} value={action ?? ''}
+          onChange={e => { setAction(actions.find(a => a === e.target.value)); setPage(1); }}>
+          <option value="">{t('all')}</option>{actions.map(a => <option key={a} value={a}>{label(a)}</option>)}
         </select>
       </label>
       {(['from', 'to'] as const).map(key => <label key={key} className="grid gap-1 min-w-0">
@@ -56,14 +57,14 @@ export function History({ owner, userId, recent = false }: { owner: string; user
         !rows.length ? <EmptyState title={t('empty')} /> :
         recent ? <ul className="list-none p-0 m-0 divide-y divide-current/10">
           {rows.map(row => <li key={row.id} className="flex flex-wrap justify-between gap-2 py-3">
-            <span>{t('provisioned')}</span><time dateTime={row.createdAt}>{time(row)}</time>
+            <span>{label(row.action)}</span><time dateTime={row.createdAt}>{time(row)}</time>
           </li>)}
         </ul> :
         <DataTable<Audit> rowKey="id" dataSource={rows} pagination={false} columns={[
           { title: t('time'), key: 'time', render: (_, row) => time(row) },
           { title: t('actor'), dataIndex: 'actorId', render: value => <span className="break-all">{value ?? '—'}</span> },
-          { title: t('action'), key: 'action', render: () => t('provisioned') },
-          { title: t('entity'), key: 'entity', render: (_, row) => <span className="break-all">{t('scope')} · {row.entityId}</span> },
+          { title: t('action'), key: 'action', render: (_, row) => label(row.action) },
+          { title: t('entity'), key: 'entity', render: (_, row) => <span className="break-all">{t(row.entityType === 'MarketingScope' ? 'scope' : 'event')} · {row.entityId}</span> },
           { title: t('owner'), key: 'owner', render: (_, row) => row.changes.ownership ? t(row.changes.ownership.toLowerCase()) : '—' },
         ]} />}
     {!recent && !invalid && <div className="flex flex-wrap justify-end items-center gap-3">

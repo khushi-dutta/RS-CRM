@@ -6,7 +6,7 @@ import type { NavGroup } from '../layouts/AppShell';
 import { useAccess } from './api';
 
 export const pages = [
-  ['overview', LayoutDashboard, 0], ['calendar', CalendarDays, 5], ['promotions', Megaphone, 5],
+  ['overview', LayoutDashboard, 0], ['calendar', CalendarDays, 0], ['promotions', Megaphone, 0],
   ['discounts', Percent, 6], ['campaigns', Clock, 10], ['emails', Mail, 8],
   ['social-posts', Share2, 9], ['content-studio', GalleryHorizontal, 11],
   ['templates', FileText, 7], ['audiences', Users, 7], ['approvals', CheckCheck, 6],

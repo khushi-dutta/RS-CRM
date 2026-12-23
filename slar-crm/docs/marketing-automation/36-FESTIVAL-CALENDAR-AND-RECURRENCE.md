@@ -1,0 +1,11 @@
+# Calendar dates and recurrence
+
+MarketingEvent uses PostgreSQL DATE for eventDate and optional startDate/endDate. Dates range from 1900-01-01 to 2200-12-31. The anchor must be inside the inclusive interval. Absent endpoints equal the anchor. Date math uses UTC calendar components, with no browser-local conversion. Business today is derived using Intl and Asia/Kolkata. The event timezone is validated IANA metadata. All-day dates remain identical across zones. Exact timed events require separate instant fields, so none are offered.
+
+One stored series expands virtually at read time. Only years at or after the anchor are eligible. Each boundary keeps its original month and day, including across December. Invalid leap dates skip that year, including 2100. Annual spans must be shorter than 365 days. Overlapping range queries include a series occurrence once per year. Month and week grids show it on each covered day. Ordinary dates never recur automatically.
+
+Fixed annual eligibility covers COMPANY anniversaries and explicitly named FESTIVAL or NATIONAL_HOLIDAY entries matching New Year (01-01), Republic Day (01-26), Independence Day (08-15), Gandhi Jayanti (10-02) or Christmas (12-25), including Hindi equivalents. Movable religious dates require separate manual entries per year. Do not classify a festival as a company anniversary. The server rejects recognized movable names and refuses non-allowlisted recurring festivals. No external calendar feed or festival records are installed.
+
+Managers supply the year, region and date source, then explicitly mark verification. This records an attestation and does not independently validate the source. Never schedule from unverified dates. Editing a series whose period has already started on a previous business day is blocked. Archive it and create an independent future record if dates change. Archive preserves the original dates and removes the series from normal queries. Restore requires verification again.
+
+MarketingEvent has no reminder lead time, delivery timestamp or preparation configuration. A future approved schema addition would need bounded lead days and policy for local date subtraction before displaying a preparation date. No automatic alerts or scheduling are active.

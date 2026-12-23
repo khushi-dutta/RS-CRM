@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { CalendarDays, CheckCheck, Clock, Mail, Megaphone, Percent, Share2, Settings } from 'lucide-react';
+import { Calendar, Upcoming } from './Calendar';
+import { CheckCheck, Clock, Mail, Megaphone, Percent, Share2, Settings } from 'lucide-react';
 import { isAxiosError } from 'axios';
 import { Badge, Button, Card, ConfirmModal, EmptyState, KpiCard, PageHeaderRow, usePageHeader } from '../components/ui';
 import { type Access, provision, useAccess } from './api';
@@ -89,7 +90,9 @@ function Workspace({ access, slug }: { access: Access; slug: string }) {
       <Badge variant={caps.dryRun ? 'info' : 'warning'}>{t('dry')} · {t(caps.dryRun ? 'on' : 'off')}</Badge>
       {slug === 'overview' && (owner || !canCreate) && <div className="sm:ml-auto">{settings}</div>}
     </div>
-    {phase ? <Card>
+    {slug === 'calendar' || slug === 'promotions' ? owner ?
+      <Calendar key={owner} access={access} owner={owner} promotions={slug === 'promotions'} /> :
+      <Card>{missing}</Card> : phase ? <Card>
       <EmptyState icon={<Icon size={22} />} title={t('phase', { phase })} description={t(slug + 'Info')}
         actionLabel={t('back')} onAction={() => navigate(base)} />
     </Card> : slug === 'settings' ? <>
@@ -122,7 +125,7 @@ function Workspace({ access, slug }: { access: Access; slug: string }) {
       <div className="grid gap-4 lg:grid-cols-2">
         <Capabilities access={access} />
         <Card title={t('events')}>
-          <EmptyState icon={<CalendarDays size={21} />} title={t('phase', { phase: 5 })} />
+          {owner ? <Upcoming owner={owner} access={access} /> : <p>{t('missing')}</p>}
         </Card>
       </div>
       {canAudit && owner && <Card title={t('recent')} extra={<Button size="compact"

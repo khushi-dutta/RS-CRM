@@ -15,18 +15,20 @@ const profile = z.object({
   userId: uuid, scopeId: z.string(),
   permissions: z.array(z.enum(['MARKETING_VIEW', 'MARKETING_MANAGE', 'MARKETING_VIEW_AUDIT'])),
 }).strict();
+export const actions = ['SCOPE_PROVISIONED', 'EVENT_CREATED', 'EVENT_UPDATED', 'EVENT_ARCHIVED', 'EVENT_RESTORED',
+  'EVENT_VERIFICATION_CHANGED', 'EVENT_RECURRENCE_CHANGED'] as const;
 const audit = z.object({
-  id: uuid, actorId: uuid.nullable(), action: z.literal('SCOPE_PROVISIONED'),
-  entityType: z.literal('MarketingScope'), entityId: z.string(), createdAt: z.string().datetime(),
+  id: uuid, actorId: uuid.nullable(), action: z.enum(actions),
+  entityType: z.enum(['MarketingScope','MarketingEvent']), entityId: z.string(), createdAt: z.string().datetime(),
   changes: z.object({ ownership: z.enum(['COMPANY', 'DEALER']).optional() }).strict(),
 }).strict();
 export type Audit = z.infer<typeof audit>;
-export type Filters = { page: number; limit: number; from?: string; to?: string; action?: 'SCOPE_PROVISIONED' };
+export type Filters = { page: number; limit: number; from?: string; to?: string; action?: typeof actions[number] };
 
-async function request<T extends z.ZodTypeAny>(path: string, schema: T, signal?: AbortSignal,
-  params?: object, method: 'get' | 'post' = 'get'): Promise<z.output<T>> {
+export async function request<T extends z.ZodTypeAny>(path: string, schema: T, signal?: AbortSignal,
+  params?: object, method: 'get' | 'post' | 'patch' = 'get', body?: object): Promise<z.output<T>> {
   const response = await api.request({ url: '/marketing/' + path, method, params, signal,
-    timeout: 10000, data: method === 'post' ? {} : undefined });
+    timeout: 10000, data: method === 'get' ? undefined : body ?? {} });
   return z.object({ success: z.literal(true), data: schema }).strict().parse(response.data).data;
 }
 
@@ -75,7 +77,7 @@ export async function provision(expected: string) {
 export async function historyPage(scopeId: string, filters: Filters, signal: AbortSignal) {
   const result = await request('audit-logs', z.object({
     page: z.literal(filters.page), limit: z.literal(filters.limit), items: z.array(audit).max(filters.limit),
-  }).strict(), signal, { scopeId, ...filters });
-  if (result.items.some(row => row.entityId !== scopeId)) throw new Error('Unexpected owner');
+  }).strict(), signal, { scopeId, includeEvents: true, ...filters });
+  if (result.items.some(row => row.entityType === 'MarketingScope' ? row.entityId !== scopeId : !uuid.safeParse(row.entityId).success)) throw new Error('Unexpected owner');
   return result.items;
 }
