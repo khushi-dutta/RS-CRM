@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { isAxiosError } from 'axios';
 import { request, type Access } from './api';
 
-const uid = z.string().uuid();
+const uid = z.guid();
 const money = z.string();
 const optional = z.string().nullable();
 export const offer = z.object({

@@ -24,7 +24,7 @@ export function verifySignature(publicKey: string, signature: string, timestamp:
 
 const shape = z.object({
   event: z.string().max(40), email, timestamp: z.number().int().positive(), sg_event_id: z.string().min(1).max(1000),
-  delivery_id: z.string().uuid(), type: z.string().max(40).optional(), reason: z.string().max(5000).optional(),
+  delivery_id: z.guid(), type: z.string().max(40).optional(), reason: z.string().max(5000).optional(),
 });
 type Event = z.infer<typeof shape>;
 type Kind = 'PROCESSED'|'DEFERRED'|'DELIVERED'|'BOUNCED'|'BLOCKED'|'DROPPED'|'SPAM_REPORT'|'UNSUBSCRIBED';

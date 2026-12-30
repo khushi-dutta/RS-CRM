@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { api } from '../lib/api';
 import { useAuthStore, type AuthUser } from '../store/authStore';
 
-const uuid = z.string().uuid();
+const uuid = z.guid();
 const scope = z.object({ id: z.string() }).strict();
 const channels = z.object({ email: z.boolean(), social: z.boolean(), ai: z.boolean() }).strict();
 const flags = z.object({
@@ -42,7 +42,8 @@ export async function request<T extends z.ZodTypeAny>(path: string, schema: T, s
   params?: object, method: 'get' | 'post' | 'patch' = 'get', body?: object): Promise<z.output<T>> {
   const response = await api.request({ url: '/marketing/' + path, method, params, signal,
     timeout: 10000, data: method === 'get' ? undefined : body ?? {} });
-  return z.object({ success: z.literal(true), data: schema }).strict().parse(response.data).data;
+  const envelope = z.object({ success: z.literal(true), data: z.unknown() }).strict().parse(response.data);
+  return schema.parse(envelope.data);
 }
 
 async function resolve(user: AuthUser, signal: AbortSignal) {

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { MarketingChannel } from '@prisma/client';
 import { failure } from '../utils/errors';
 
-export const uuid = z.string().uuid();
+export const uuid = z.guid();
 export const scopeKey = z.union([z.literal('company'), z.string().refine(v =>
   v.startsWith('dealer:') && uuid.safeParse(v.slice(7)).success)]);
 export const email = z.string().trim().toLowerCase().max(254).email();
@@ -12,8 +12,15 @@ export const search = text(80);
 export const currency = z.string().regex(/^[A-Z]{3}$/);
 export const decimal = z.string().regex(/^(0|[1-9]\d{0,15})(\.\d{1,2})?$/);
 export const date = z.string().date();
-export const timestamp = z.string().datetime({ offset: true }).refine(v =>
-  Number.isFinite(Date.parse(v)) && !/[+-](?:2[4-9]|[3-9]\d):?\d\d$/.test(v) && !/[+-]\d\d:?[6-9]\d$/.test(v));
+const offsetDateTime = z.iso.datetime({ offset: true });
+export const timestamp = z.string().refine(value =>
+  offsetDateTime.safeParse(value.replace(/([+-]\d{2})(\d{2})$/, '$1:$2')).success &&
+  Number.isFinite(Date.parse(value)));
+export function boundedArray<T extends z.ZodType>(item: T, max: number, min = 0) {
+  // Check the container before validating individual elements.
+  return z.custom<z.input<T>[]>(value => Array.isArray(value) && value.length >= min && value.length <= max)
+    .pipe(z.array(item));
+}
 export const timezone = z.string().max(64).refine(v => {
   if (v !== 'UTC' && !v.includes('/')) return false;
   try { new Intl.DateTimeFormat('en', { timeZone: v }); return true; } catch { return false; }
@@ -44,9 +51,9 @@ export const controlActions = ['SCHEDULE_AUTOMATION_STOPPED','SCHEDULE_AUTOMATIO
 export const auditAction = z.enum(['SCOPE_PROVISIONED', ...eventActions, ...discountActions, ...approvalActions,
   ...audienceActions, ...consentActions, ...templateActions, ...campaignActions, ...deliveryActions,
   ...socialAccountActions, ...mediaActions, ...postActions, ...publicationActions, ...scheduleActions, ...reminderActions, ...controlActions]);
-export const pageNumber = z.union([z.string(), z.number()]).default('1').pipe(z.coerce.number().int().min(1).max(10000));
+export const pageNumber = z.union([z.string(), z.number()]).default('1').pipe(z.coerce.number<string | number>().int().min(1).max(10000));
 export const auditQuery = z.object({
-  scopeId: scopeKey, page: positive(10000).default('1'), limit: positive(100).default('20'),
+  scopeId: scopeKey, page: positive(10000).prefault('1'), limit: positive(100).prefault('20'),
   action: auditAction.optional(), includeEvents: z.literal('true').optional(), includeDiscounts: z.literal('true').optional(),
   includeLibrary: z.literal('true').optional(), includeEmail: z.literal('true').optional(),
   includeSocial: z.literal('true').optional(), includeSchedules: z.literal('true').optional(),
@@ -64,7 +71,7 @@ export function validateFields<T extends z.ZodTypeAny>(schema: T, input: unknown
   const result = schema.safeParse(input);
   if (result.success) return result.data;
   const issue = result.error.issues[0];
-  const field = issue.path.filter(key => typeof key === 'string' && !['audience','template'].includes(key))[0];
+  const field = issue.path.find((key): key is string => typeof key === 'string' && !['audience','template'].includes(key));
   throw failure('INVALID_REQUEST', field === undefined ? undefined :
     field + ': ' + (/^[A-Z_]+$/.test(issue.message) ? issue.message : 'INVALID'));
 }

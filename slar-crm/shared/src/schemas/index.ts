@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { UserRole, ProjectStatus } from '../types';
 
 export const UserSchema = z.object({
-  id: z.string().uuid(),
+  id: z.guid(),
   email: z.string().email(),
   name: z.string().min(2),
   role: z.nativeEnum(UserRole),
@@ -11,9 +11,9 @@ export const UserSchema = z.object({
 });
 
 export const ProjectSchema = z.object({
-  id: z.string().uuid(),
+  id: z.guid(),
   title: z.string().min(2),
-  customerId: z.string().uuid(),
+  customerId: z.guid(),
   status: z.nativeEnum(ProjectStatus),
   systemSize: z.number().positive().optional(),
   address: z.string().optional(),

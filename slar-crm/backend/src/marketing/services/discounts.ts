@@ -12,7 +12,7 @@ import { recordDiscount } from './audit';
 export const statuses = ['DRAFT','PENDING_APPROVAL','APPROVED','ACTIVE','EXPIRED','ARCHIVED'] as const;
 const pageNumber = z.string().regex(/^[1-9]\d{0,3}$/).transform(Number);
 export const listQuery = z.object({
-  scopeId: scopeKey, page: pageNumber.default('1'), search: search.optional(),
+  scopeId: scopeKey, page: pageNumber.prefault('1'), search: search.optional(),
   status: z.enum([...statuses,'REJECTED']).optional(), validity: z.enum(['current','future','expired']).optional(),
   projectCategory: z.enum(['RESIDENTIAL','COMMERCIAL']).optional(), location: search.optional(), eventId: uuid.optional(),
 }).strict();

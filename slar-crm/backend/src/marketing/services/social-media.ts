@@ -10,7 +10,7 @@ import type { Run } from './emails';
 import { imageProblems, maxImageBytes, readImage } from './social-image';
 
 export const mediaQuery = z.object({ scopeId: scopeKey, page: pageNumber }).strict();
-const details = z.object({ altText: z.string().trim().transform(v => v || null).pipe(text(1000).nullable()).default('') }).strict();
+const details = z.object({ altText: z.string().trim().transform(v => v || null).pipe(text(1000).nullable()).prefault('') }).strict();
 const folder = 'marketing-media/';
 
 export const presentMedia = (row: MarketingMedia) => ({ id: row.id, filename: row.originalFilename, mimeType: row.mimeType, sizeBytes: Number(row.sizeBytes),

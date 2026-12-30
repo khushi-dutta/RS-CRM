@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { request, type Access } from './api';
 import type { Workspace } from './events';
 
-const uid = z.string().uuid();
+const uid = z.guid();
 const at = z.string().datetime();
 export const statusSets = {
   rawLeadStatuses: ['NEW','CALLED','FOLLOW_UP','INTERESTED','NOT_INTERESTED','CALL_NOT_RECEIVED','WRONG_NUMBER','CONVERTED','DUPLICATE'],

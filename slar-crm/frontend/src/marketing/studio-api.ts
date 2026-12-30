@@ -3,10 +3,10 @@ import { channels, content, templatePreview } from './library-api';
 import { media } from './social-api';
 import { states as scheduleStates } from './schedule-api';
 
-const id = z.string().uuid();
+const id = z.guid();
 const nullable = z.string().nullable();
 const count = z.number().int().nonnegative();
-const counts = z.record(count);
+const counts = z.record(z.string(), count);
 const mode = z.enum(['DRY_RUN', 'LIVE']);
 
 export const studioBrand = z.object({

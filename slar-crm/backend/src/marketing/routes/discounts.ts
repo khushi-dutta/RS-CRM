@@ -2,14 +2,14 @@ import { Router, RequestHandler } from 'express';
 import { z } from 'zod';
 import { AuthenticatedRequest } from '../../middlewares/auth';
 import { authorized, Context, Permission, requireScope } from '../services/access';
-import { empty, scopeKey, uuid, validate } from '../validation/common';
+import { empty, scopeKey, timestamp, uuid, validate } from '../validation/common';
 import { failure, safeError } from '../utils/errors';
 import { archiveDiscount, createDiscount, editDiscount, getDiscount, listDiscounts, listQuery, metrics, preview } from '../services/discounts';
 import { approvalDetail, decide, queue, queueQuery, submit } from '../services/approvals';
 
 export const discountRoutes = Router();
 export const scope = z.object({ scopeId: scopeKey }).strict();
-export function route<T extends z.ZodTypeAny>(schema: T, permission: Permission, write: boolean,
+export function route<T extends z.ZodType<{ scopeId: string }>>(schema: T, permission: Permission, write: boolean,
   fn: (ctx: Context, query: z.output<T>, id: string, body: unknown) => Promise<unknown>, status = 200): RequestHandler {
   return async (req: AuthenticatedRequest, res, next) => {
     try {
@@ -41,7 +41,7 @@ discountRoutes.post('/discounts/:id/replace', route(scope, 'MARKETING_MANAGE', t
 discountRoutes.post('/discounts/:id/archive', route(scope, 'MARKETING_MANAGE', true, (ctx, _q, id, body) => archiveDiscount(ctx, id, body)));
 discountRoutes.post('/discounts/:id/preview', route(scope, 'MARKETING_VIEW', true, (ctx, _q, id, body) => preview(ctx, body, id)));
 discountRoutes.post('/discounts/:id/submit', route(scope, 'MARKETING_MANAGE', true, (ctx, _q, id, body) => {
-  const v = validate(z.object({ revision: z.number().int().positive(), updatedAt: z.string().datetime({ offset: true }) }).strict(), body);
+  const v = validate(z.object({ revision: z.number().int().positive(), updatedAt: timestamp }).strict(), body);
   return submit(ctx, { ...v, target: 'promotion', targetId: id });
 }));
 discountRoutes.get('/approvals', route(queueQuery, 'MARKETING_VIEW', false, queue));

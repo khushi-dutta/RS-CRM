@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { callbackPath, graphVersion, socialBlockers, socialConfig } from '../config/social';
 import { marketingFlags } from '../config/feature-flags';
 import { failure } from '../utils/errors';
-import { text, uuid, validateFields } from '../validation/common';
+import { boundedArray, text, uuid, validateFields } from '../validation/common';
 import { Context } from './access';
 import { recordSocial } from './audit';
 import { nextTime } from './discounts';
@@ -99,7 +99,7 @@ export async function finishSignIn(run: Run, input: unknown, meta: SocialProvide
     accounts: grant.accounts.map(({ platform, id, name, accountType, missing }) => ({ platform, providerAccountId: id, name, accountType, missing })) };
 }
 
-const choice = z.object({ attemptId: uuid, accounts: z.array(z.object({ platform: z.enum(['FACEBOOK','INSTAGRAM']), providerAccountId: z.string().max(200) }).strict()).min(1).max(20) }).strict();
+const choice = z.object({ attemptId: uuid, accounts: boundedArray(z.object({ platform: z.enum(['FACEBOOK','INSTAGRAM']), providerAccountId: z.string().max(200) }).strict(), 20, 1) }).strict();
 // Only accounts from the provider's own answer can be chosen. The browser never supplies a credential.
 export async function connectAccounts(ctx: Context, input: unknown, meta: SocialProvider = new MetaProvider()) {
   const v = validateFields(choice, input);

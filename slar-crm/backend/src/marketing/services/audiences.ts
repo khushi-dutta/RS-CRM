@@ -4,14 +4,14 @@ import { Context, requireScope } from './access';
 import { evaluateConsent } from './consent';
 import { nextTime } from './discounts';
 import { recordLibrary } from './audit';
-import { email, pageNumber, scopeKey, search, text, timestamp, uuid, validate, validateFields } from '../validation/common';
+import { boundedArray, email, pageNumber, scopeKey, search, text, timestamp, uuid, validate, validateFields } from '../validation/common';
 import { failure } from '../utils/errors';
 
 const unique = <T>(values: T[]) => [...new Set(values)];
-const statuses = <T extends z.EnumLike>(values: T) => z.array(z.nativeEnum(values)).max(20).default([]).transform(unique);
+const statuses = <T extends Record<string, string>>(values: T) => boundedArray(z.enum(values), 20).default([]).transform(unique);
 const shape = z.object({
-  sources: z.array(z.nativeEnum(MarketingSource)).min(1).max(3).transform(unique),
-  locations: z.array(text(80)).max(50).default([]).transform(list =>
+  sources: boundedArray(z.enum(MarketingSource), 3, 1).transform(unique),
+  locations: boundedArray(text(80), 50).default([]).transform(list =>
     list.filter((v, i) => list.findIndex(o => o.toLowerCase() === v.toLowerCase()) === i)),
   rawLeadStatuses: statuses(RawLeadStatus), leadStatuses: statuses(LeadStatus), customerStatuses: statuses(CustomerStatus),
 }).strict();

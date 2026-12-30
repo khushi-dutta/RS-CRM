@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { Workspace } from './events';
 import { channels } from './library-api';
 
-const uid = z.string().uuid();
+const uid = z.guid();
 const at = z.string().datetime();
 const day = z.string().date();
 const text = z.string().nullable();

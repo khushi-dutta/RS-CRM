@@ -84,7 +84,7 @@ export function ContentStudio(props: Workspace) {
     },
   });
   const submit = useMutation({
-    mutationFn: (revision: Revision) => write(owner, 'studio/' + revision.id + '/submit', z.object({ id: z.string().uuid(), status: z.string() }),
+    mutationFn: (revision: Revision) => write(owner, 'studio/' + revision.id + '/submit', z.object({ id: z.guid(), status: z.string() }),
       { channel: values.channel, revision: revision.revision, updatedAt: revision.updatedAt }),
     onSuccess: () => void refresh(),
   });

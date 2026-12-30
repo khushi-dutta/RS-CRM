@@ -2,7 +2,7 @@ import { isAxiosError } from 'axios';
 import { z } from 'zod';
 import { outcomes, audiencePreview, variables } from './library-api';
 
-const uid = z.string().uuid();
+const uid = z.guid();
 const at = z.string().datetime();
 const count = z.number().int().nonnegative();
 const text = z.string().nullable();

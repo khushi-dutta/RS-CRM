@@ -5,7 +5,7 @@ import { api } from '../lib/api';
 import type { Workspace } from './events';
 import { stages } from './email-api';
 
-const uid = z.string().uuid();
+const uid = z.guid();
 const at = z.string().datetime();
 const count = z.number().int().nonnegative();
 const text = z.string().nullable();

@@ -6,7 +6,7 @@ export const categories = ['FESTIVAL','NATIONAL_HOLIDAY','COMPANY','PROMOTION','
 export const statuses = ['DRAFT','VERIFIED','ARCHIVED'] as const;
 const day = z.string().date();
 const event = z.object({
-  id: z.string().uuid(), scopeId: z.string(), name: z.string(), description: z.string().nullable(),
+  id: z.guid(), scopeId: z.string(), name: z.string(), description: z.string().nullable(),
   category: z.enum(categories), status: z.enum(statuses), eventDate: day, year: z.number().int(),
   startDate: day.nullable(), endDate: day.nullable(), region: z.string().nullable(), timezone: z.string(),
   fixedAnnual: z.boolean(), dateSource: z.string().nullable(), verifiedAt: z.string().nullable(),
@@ -41,7 +41,7 @@ export function useDetail({ owner, access }: Workspace, id: string) {
   return useQuery({
     queryKey: ['marketing', access.me.userId, 'events', owner, 'detail', id],
     queryFn: async ({ signal }) => {
-      const row = await request('events/' + z.string().uuid().parse(id), event, signal, { scopeId: owner });
+      const row = await request('events/' + z.guid().parse(id), event, signal, { scopeId: owner });
       if (row.id !== id || row.scopeId !== owner) throw new Error('Invalid event');
       return row;
     },
@@ -51,7 +51,7 @@ export function useDetail({ owner, access }: Workspace, id: string) {
 
 export type Operation = 'create' | 'edit' | 'archive' | 'restore';
 export async function save(owner: string, operation: Operation, body: object, entry?: Entry) {
-  const suffix = operation === 'create' ? '' : '/' + z.string().uuid().parse(entry?.id)
+  const suffix = operation === 'create' ? '' : '/' + z.guid().parse(entry?.id)
     + (operation === 'edit' ? '' : '/' + operation);
   const data = operation === 'create' ? body : { ...body, updatedAt: entry?.updatedAt };
   const row = await request('events' + suffix, event, undefined, { scopeId: owner }, operation === 'edit' ? 'patch' : 'post', data);

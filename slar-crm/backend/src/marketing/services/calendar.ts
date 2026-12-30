@@ -12,15 +12,20 @@ const fixed = new Map([
   ['गांधी जयंती', '10-02'], ['christmas', '12-25'], ['क्रिसमस', '12-25'],
 ]);
 const movable = /diwali|deepavali|holi|dussehra|raksha\s*bandhan|janmashtami|ganesh\s*chaturthi|navratri|\beid\b|दिवाली|दीपावली|होली|दशहरा|रक्षाबंधन|जन्माष्टमी|गणेश चतुर्थी|नवरात्रि|ईद/i;
-const fields = z.object({
-  name: text(120), category, description: text(1000).nullable().default(null),
-  region: text(80).nullable().default(null), timezone: timezone.default('Asia/Kolkata'),
-  eventDate: day, startDate: day.nullable().default(null), endDate: day.nullable().default(null),
-  fixedAnnual: z.boolean().default(false), dateSource: text(240).nullable().default(null),
-  verify: z.boolean().default(false),
+const eventFields = z.object({
+  name: text(120), category, description: text(1000).nullable(),
+  region: text(80).nullable(), timezone,
+  eventDate: day, startDate: day.nullable(), endDate: day.nullable(),
+  fixedAnnual: z.boolean(), dateSource: text(240).nullable(), verify: z.boolean(),
 }).strict();
 export const version = z.object({ updatedAt: timestamp }).strict();
-export const edit = fields.partial().extend(version.shape).strict().refine(v => Object.keys(v).length > 1);
+export const edit = eventFields.partial().extend(version.shape).strict().refine(v => Object.keys(v).length > 1);
+const fields = eventFields.extend({
+  description: eventFields.shape.description.default(null), region: eventFields.shape.region.default(null),
+  timezone: timezone.default('Asia/Kolkata'), startDate: eventFields.shape.startDate.default(null),
+  endDate: eventFields.shape.endDate.default(null), fixedAnnual: eventFields.shape.fixedAnnual.default(false),
+  dateSource: eventFields.shape.dateSource.default(null), verify: eventFields.shape.verify.default(false),
+});
 const ms = 86400000;
 export const eventInput = fields.refine(v => {
   const start = v.startDate ?? v.eventDate;
@@ -36,7 +41,7 @@ const integer = (max: number) => z.string().regex(/^[1-9]\d{0,4}$/).transform(Nu
 export const filters = ownerQuery.extend({
   from: day.optional(), to: day.optional(), category: category.optional(), region: text(80).optional(),
   status: z.nativeEnum(MarketingEventStatus).optional(), search: search.optional(),
-  page: integer(10000).default('1'), limit: integer(100).default('30'), sort: z.enum(['asc','desc']).default('asc'),
+  page: integer(10000).prefault('1'), limit: integer(100).prefault('30'), sort: z.enum(['asc','desc']).default('asc'),
 }).strict();
 
 export const iso = (d: Date) => d.toISOString().slice(0, 10);

@@ -3,16 +3,16 @@ import { z } from 'zod';
 import { Context } from './access';
 import { checkVersion, discount, nextTime } from './discounts';
 import { recordDiscount, recordApproval } from './audit';
-import { scopeKey, text, uuid, validate } from '../validation/common';
+import { scopeKey, text, timestamp, uuid, validate } from '../validation/common';
 import { failure } from '../utils/errors';
 
 export const targetKind = z.enum(['promotion','campaign','content']);
 type Kind = z.infer<typeof targetKind>;
 const submission = z.object({ target: targetKind, targetId: uuid, revision: z.number().int().positive(),
-  updatedAt: z.string().datetime({ offset: true }) }).strict();
+  updatedAt: timestamp }).strict();
 const decision = z.object({ revision: z.number().int().positive(), action: z.enum(['approve','reject']),
   comments: text(1000).optional() }).strict().refine(v => v.action !== 'reject' || !!v.comments);
-export const queueQuery = z.object({ scopeId: scopeKey, page: z.string().regex(/^[1-9]\d{0,3}$/).transform(Number).default('1'),
+export const queueQuery = z.object({ scopeId: scopeKey, page: z.string().regex(/^[1-9]\d{0,3}$/).transform(Number).prefault('1'),
   status: z.enum(['PENDING','APPROVED','REJECTED','CANCELLED']).optional() }).strict();
 const targetWhere = (kind: Kind, id: string) => kind === 'promotion' ? { promotionId: id } :
   kind === 'campaign' ? { campaignId: id } : { contentId: id };

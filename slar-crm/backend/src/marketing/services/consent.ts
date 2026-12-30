@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import { Context, requireScope } from './access';
-import { channel, email, scopeKey, validate } from '../validation/common';
+import { boundedArray, channel, email, scopeKey, validate } from '../validation/common';
 import { failure } from '../utils/errors';
 import { emailConfig } from '../config/email';
 
-const batch = z.object({ scopeId: scopeKey, channel, emails: z.array(email).min(1).max(500) }).strict();
+const batch = z.object({ scopeId: scopeKey, channel, emails: boundedArray(email, 500, 1) }).strict();
 
 // Always read current state. No lead, recipient snapshot or cached grant is authoritative.
 export async function evaluateConsent(ctx: Context, input: z.input<typeof batch>) {

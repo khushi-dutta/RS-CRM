@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
-import { currency, date, decimal, text, timestamp, uuid } from '../validation/common';
+import { boundedArray, currency, date, decimal, text, timestamp, uuid } from '../validation/common';
 import { failure } from '../utils/errors';
 
 const money = decimal;
@@ -12,8 +12,8 @@ const offerShape = z.object({
   discountType: z.enum(['FIXED', 'PERCENTAGE']), discountValue: money,
   currency: currency.default('INR'), maxDiscount: optionalMoney, minOrder: optionalMoney,
   minCapacityKw: capacity.nullable().default(null), maxCapacityKw: capacity.nullable().default(null),
-  projectCategories: z.array(z.enum(['RESIDENTIAL', 'COMMERCIAL'])).max(2).default([]),
-  locations: z.array(text(80).transform(v => v.toLowerCase())).max(50).default([]),
+  projectCategories: boundedArray(z.enum(['RESIDENTIAL', 'COMMERCIAL']), 2).default([]),
+  locations: boundedArray(text(80).transform(v => v.toLowerCase()), 50).default([]),
   startsAt: timestamp, expiresAt: timestamp, terms: text(2000).nullable().default(null),
   eventId: uuid.nullable().default(null), eventOccurrenceOn: date.nullable().default(null),
 }).strict();
@@ -39,7 +39,7 @@ const help: Partial<Record<string, string>> = {
 export function validateOffer<T extends z.ZodTypeAny>(schema: T, input: unknown): z.output<T> {
   const result = schema.safeParse(input);
   if (result.success) return result.data;
-  const field = result.error.issues.flatMap(issue => issue.path).find(key => key in offerShape.shape);
+  const field = result.error.issues.flatMap(issue => issue.path).find((key): key is string => typeof key === 'string' && Object.hasOwn(offerShape.shape, key));
   throw failure('INVALID_REQUEST', field === undefined ? undefined : field + ': ' + (help[field] ?? 'invalid value'));
 }
 export const customerFields = z.object({
