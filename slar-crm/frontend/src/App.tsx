@@ -288,7 +288,7 @@ export default function App() {
   return (
     <ConfigProvider theme={appTheme}>
       <PageHeaderProvider>
-      <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <BrowserRouter>
         <SocketProvider>
         <Suspense
           fallback={
