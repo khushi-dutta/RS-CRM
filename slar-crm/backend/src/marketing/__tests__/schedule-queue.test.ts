@@ -18,7 +18,8 @@ const until = async (check: () => Promise<boolean> | boolean, ms = 20000) => {
 
 db('Schedule queue on a real Redis', () => {
   // Every run has its own names, inside the part of Redis that the test user can reach.
-  const prefix = 'rscrm-p10:t' + randomUUID().slice(0, 8);
+  const namespace = process.env.TEST_MARKETING_QUEUE_PREFIX || 'rscrm-p10';
+  const prefix = namespace + ':t' + randomUUID().slice(0, 8);
   const options = { redisUrl, prefix };
   const close: (() => Promise<unknown>)[] = [];
   const open = () => { const queue = new ScheduleQueue(options); close.push(() => queue.close()); return queue; };
@@ -128,7 +129,7 @@ db('Schedule queue on a real Redis', () => {
     expect(Date.now() - closing).toBeLessThan(5000);
   });
   test('the process starts, reports itself, executes and stops cleanly', async () => {
-    s.on({ MARKETING_REDIS_URL: redisUrl, MARKETING_QUEUE_PREFIX: 'rscrm-p10' });
+    s.on({ MARKETING_REDIS_URL: redisUrl, MARKETING_QUEUE_PREFIX: namespace });
     const row = await s.email(['a']);
     const plan = await s.schedule(row);
     await s.due(plan.id);
