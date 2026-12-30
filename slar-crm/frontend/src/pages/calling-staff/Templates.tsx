@@ -1,9 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { Form, Input, Select, message, Popconfirm } from 'antd';
 import { Plus, Edit, Trash2 } from 'lucide-react';
-import DOMPurify from 'dompurify';
-import ReactQuill from 'react-quill';
-import 'react-quill/dist/quill.snow.css';
+import { TemplateRichText } from './TemplateRichText';
+import { sanitizeTemplateHtml } from './template-html';
 import { useTemplates, useCreateTemplate, useUpdateTemplate, useDeleteTemplate } from '../../api/queries';
 import { DataTable } from '../../components/ui/DataTable';
 import { Button } from '../../components/ui/Button';
@@ -34,14 +33,15 @@ const Templates: React.FC = () => {
   const openDrawer = (record?: any) => {
     if (record) {
       setEditingId(record.id);
+      const body = record.type === 'WHATSAPP' ? record.body : sanitizeTemplateHtml(record.body);
       form.setFieldsValue({
         name: record.name,
         type: record.type,
         subject: record.subject,
-        body: record.body,
+        body,
         variables: record.variables,
       });
-      setPreviewBody(record.body);
+      setPreviewBody(body);
       setTemplateType(record.type);
     } else {
       setEditingId(null);
@@ -74,6 +74,7 @@ const Templates: React.FC = () => {
   const handleSave = async () => {
     try {
       const values = await form.validateFields();
+      if (values.type !== 'WHATSAPP') values.body = sanitizeTemplateHtml(values.body);
       if (editingId) {
         await updateTemplate.mutateAsync({ id: editingId, data: values });
         message.success('Template updated');
@@ -240,7 +241,7 @@ const Templates: React.FC = () => {
 
               <Form.Item name="body" label="Message Body" rules={[{ required: true, message: 'Message body is required' }]}>
                 {templateType === 'EMAIL' || templateType === 'BOTH' ? (
-                  <ReactQuill theme="snow" style={{ height: '200px', marginBottom: '44px' }} />
+                  <TemplateRichText />
                 ) : (
                   <TextArea rows={7} placeholder="Hello {{name}}, your appointment is at {{time}}..." />
                 )}
@@ -260,7 +261,7 @@ const Templates: React.FC = () => {
               ) : (
                 <div
                   dangerouslySetInnerHTML={{
-                    __html: DOMPurify.sanitize(
+                    __html: sanitizeTemplateHtml(
                       previewBody.replace(
                         /{{(.*?)}}/g,
                         (_match, varName: string) => {
@@ -269,7 +270,7 @@ const Templates: React.FC = () => {
                             .replace(/</g, '&lt;')
                             .replace(/>/g, '&gt;')
                             .replace(/"/g, '&quot;');
-                          return `<span style="background:#FEF6E7;color:#B45309;padding:1px 4px;border-radius:4px;">{{${escaped}}}</span>`;
+                          return `<span class="rounded bg-[#FEF6E7] px-1 text-[#B45309]">{{${escaped}}}</span>`;
                         }
                       )
                     ),
