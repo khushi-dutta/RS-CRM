@@ -10,7 +10,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const results=[],external=[];
 function check(name,ok,info=''){results.push({name,ok:!!ok,info});console.log((ok?'PASS ':'FAIL ')+name+(info!==''?' :: '+(typeof info==='string'?info:JSON.stringify(info)):''))}
 async function launch(){
- if(!/@127\.0\.0\.1:55439\/rs_crm_phase(?:[6789]|10|11|12)_dashboard_test$/.test(process.env.DATABASE_URL??'')||!process.env.PHASE6_FIXTURE_PASSWORD)throw Error('Isolated Phase 6 environment required');
+ if(!/@127\.0\.0\.1:55439\/rs_crm_phase(?:[6789]|10|11|12b?)_dashboard_test$/.test(process.env.DATABASE_URL??'')||!process.env.PHASE6_FIXTURE_PASSWORD)throw Error('Isolated Phase 6 environment required');
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'p6b-'));
  const proc=spawn('C:/Program Files/Google/Chrome/Application/chrome.exe',['--headless=new','--remote-debugging-port=0','--user-data-dir='+dir,'--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-component-update','--disable-sync','--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1','--window-size=1440,900','about:blank'],{stdio:'ignore'});
  const f=path.join(dir,'DevToolsActivePort');for(let i=0;i<100&&!fs.existsSync(f);i++)await sleep(100);await sleep(200);

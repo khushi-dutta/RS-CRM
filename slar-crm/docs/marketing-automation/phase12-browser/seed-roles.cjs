@@ -57,7 +57,7 @@ async function retire() {
   });
 }
 
-assert.match(process.env.DATABASE_URL || '', /@127\.0\.0\.1:55439\/rs_crm_phase12_dashboard_test$/);
+assert.match(process.env.DATABASE_URL || '', /@127\.0\.0\.1:55439\/rs_crm_phase12b?_dashboard_test$/);
 assert.ok(process.env.PHASE6_FIXTURE_PASSWORD);
 (process.argv[2] === 'retire' ? retire() : provision())
   .then(() => console.log('Phase 12 synthetic roles ready'))

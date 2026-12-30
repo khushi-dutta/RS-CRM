@@ -94,7 +94,7 @@ async function retire() {
   });
 }
 
-if (!/@127\.0\.0\.1:55439\/rs_crm_phase(?:11|12)_dashboard_test$/.test(process.env.DATABASE_URL || '') ||
+if (!/@127\.0\.0\.1:55439\/rs_crm_phase(?:11|12b?)_dashboard_test$/.test(process.env.DATABASE_URL || '') ||
     !tag || !process.env.PHASE6_FIXTURE_PASSWORD) throw Error('Use an isolated Phase 11 browser database and synthetic credentials');
 (process.argv[2] === 'retire' ? retire() : seed())
   .then(() => console.log('Phase 11 synthetic browser fixture ready'))

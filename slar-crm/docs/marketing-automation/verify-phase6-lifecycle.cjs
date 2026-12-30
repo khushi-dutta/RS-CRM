@@ -17,7 +17,7 @@ async function call(role, method, path, body, expected = 200) {
   return result.data ?? result.error ?? result;
 }
 async function main() {
-  assert.match(process.env.DATABASE_URL ?? '',/@127\.0\.0\.1:55439\/rs_crm_phase(?:[6789]|12)_dashboard_test$/);
+  assert.match(process.env.DATABASE_URL ?? '',/@127\.0\.0\.1:55439\/rs_crm_phase(?:[6789]|12b?)_dashboard_test$/);
   assert.ok(process.env.PHASE6_FIXTURE_PASSWORD);
   const roles = ['ADMIN','CALLING_STAFF','SALESPERSON','PROJECT_HEAD','DOCUMENTATION','WAREHOUSE','INSTALLATION','ACCOUNTANT','DEALER_ADMIN','DEALER_STAFF'];
   const users = {};
@@ -35,7 +35,7 @@ async function main() {
   } });
   const suffix = String(process.env.PHASE6_RUN_SUFFIX || '01');
   assert.match(suffix,/^[0-9]{2}$/);
-  const sku = (process.env.DATABASE_URL.includes('phase12_') ? 'PHASE12-PANEL-' + suffix : 'PHASE6-PANEL');
+  const sku = (/phase12b?_/.test(process.env.DATABASE_URL) ? 'PHASE12-PANEL-' + suffix : 'PHASE6-PANEL');
   const fixture = { name:'Phase 6 synthetic lead',phone:'99999006' + suffix,city:'New Delhi',address:'Synthetic site' };
   const raw = await call('CALLING_STAFF','POST','raw-leads',fixture,201);
   await call('CALLING_STAFF','POST','raw-leads',fixture,409);

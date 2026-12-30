@@ -53,6 +53,50 @@ All 30 expected paths were present on disk, individually hashed and matched to t
 | `src/marketing/__tests__/studio.test.ts` | 6 |
 | `src/marketing/__tests__/templates.test.ts` | 69 |
 
+## Phase 12B verification
+
+- Phase 12 evidence checkpoint `8ced2db87b5b4d833897c4c5e2cf52390d21ad2d`.
+- Verified security-remediated application source `54eaeafe5ae8202d5e62417501a89db7b5373ca6`.
+- Solar Studio correction `c15824592516961b305ab9637b978043a2a0e041`.
+- The commit containing this updated manifest is the final local release checkpoint. The [Phase 12B report](78-PHASE-12B-SECURITY-REMEDIATION-REPORT.md) records the release gate and advisory assessment.
+- The final Phase 12B run reconciled the 33 expected paths with 33 executed suites and verified the hashes of all prior suite files. All 669 tests passed, including 665 prior passes and four new Solar Studio persistence tests. There were zero failures, skips, or todo tests.
+
+| Executed suite relative to `slar-crm/backend` | Passed | Baseline |
+|---|---:|---|
+| `src/__tests__/auth.test.ts` | 6 | Phase 12 |
+| `src/__tests__/campaigns.test.ts` | 24 | Phase 12 |
+| `src/__tests__/escalation-log.test.ts` | 7 | Phase 12 |
+| `src/__tests__/geo.test.ts` | 7 | Phase 12 |
+| `src/__tests__/phase1-security.test.ts` | 10 | Phase 12 |
+| `src/__tests__/phase12b-spreadsheet.test.ts` | 3 | Phase 12B |
+| `src/__tests__/phase2-access.test.ts` | 10 | Phase 12 |
+| `src/__tests__/phase3-money.test.ts` | 4 | Phase 12 |
+| `src/__tests__/phase4-workflows.test.ts` | 4 | Phase 12 |
+| `src/__tests__/phase6-lifecycle.test.ts` | 3 | Phase 12 |
+| `src/__tests__/solar-calculator.test.ts` | 57 | Phase 12 |
+| `src/__tests__/solar-studio-persistence.test.ts` | 4 | Solar Studio correction |
+| `src/__tests__/team-hierarchy-integration.test.ts` | 8 | Phase 12 |
+| `src/__tests__/team-hierarchy-simple.test.ts` | 13 | Phase 12 |
+| `src/__tests__/team-hierarchy.test.ts` | 11 | Phase 12 |
+| `src/marketing/__tests__/api-foundation.test.ts` | 44 | Phase 12 |
+| `src/marketing/__tests__/audiences.test.ts` | 19 | Phase 12 |
+| `src/marketing/__tests__/configuration.test.ts` | 26 | Phase 12 |
+| `src/marketing/__tests__/discount-validation.test.ts` | 43 | Phase 12 |
+| `src/marketing/__tests__/discounts.test.ts` | 25 | Phase 12 |
+| `src/marketing/__tests__/email-events.test.ts` | 28 | Phase 12 |
+| `src/marketing/__tests__/emails.test.ts` | 53 | Phase 12 |
+| `src/marketing/__tests__/events.test.ts` | 32 | Phase 12 |
+| `src/marketing/__tests__/foundation.test.ts` | 19 | Phase 12 |
+| `src/marketing/__tests__/phase12-release.test.ts` | 3 | Phase 12 |
+| `src/marketing/__tests__/phase12b-validation.test.ts` | 4 | Phase 12B |
+| `src/marketing/__tests__/schedule-queue.test.ts` | 8 | Phase 12 |
+| `src/marketing/__tests__/scheduling.test.ts` | 48 | Phase 12 |
+| `src/marketing/__tests__/social-units.test.ts` | 26 | Phase 12 |
+| `src/marketing/__tests__/social.test.ts` | 41 | Phase 12 |
+| `src/marketing/__tests__/studio-reporting.test.ts` | 4 | Phase 12 |
+| `src/marketing/__tests__/studio.test.ts` | 6 | Phase 12 |
+| `src/marketing/__tests__/templates.test.ts` | 69 | Phase 12 |
+
 ## Phase 12 incremental scope
 
 Paths are relative to `slar-crm`. Production application code, the fourteen migrations and package manifests/lockfile are identical to the Phase 11 checkpoint.

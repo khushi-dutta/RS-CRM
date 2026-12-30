@@ -82,7 +82,7 @@ async function roleCase(b,role) {
  console.log('ROLE_HTTP',role,JSON.stringify([...new Set(p.bad)].slice(0,35)));
 }
 
-async function layoutCase(b,selected,role='admin') {
+async function layoutCase(b,selected,role='admin',sample) {
  const p=await b.page(role);
  const send=p.s;
  p.s=async (method,params)=>{
@@ -96,15 +96,17 @@ async function layoutCase(b,selected,role='admin') {
  };
  await p.login(role);
  const base=role==='dealer_admin'?'/dealer/marketing/':'/admin/marketing/';
- for(const [slug,title] of selected?[]:Object.entries(market)){
+ for(const [slug,title] of selected>0?[]:Object.entries(market)){
   await p.go(base+slug);
   const content=await textMain(p);
   check('Marketing page '+title,!moreError(content)&&!/(?:available in|coming in) phase \d/i.test(content),await p.ev('location.pathname'));
  }
- // Cover both languages and both themes at every size.
+ if(selected<0)return;
+ // Cover both languages and both themes at every size unless a representative sample was specified.
  const matrix=[[1440,900],[768,1024],[375,812]].flatMap(([w,h])=>
   ['en','hi'].flatMap(lang=>[false,true].map(dark=>[w,h,lang,dark])));
- for(const [w,h,lang,dark] of selected?matrix.filter(row=>row[0]===selected):matrix){
+ for(const [w,h,lang,dark] of matrix.filter(([width,,language,theme])=>
+  (!selected||width===selected)&&(!sample||sample===language+'-'+(theme?'dark':'light')))){
   await p.ev("localStorage.setItem('i18nextLng',"+j(lang)+");localStorage.setItem('theme-storage',JSON.stringify({state:{isDarkMode:"+j(dark)+"},version:0}))");
   await p.view(w,h,w<1000);
   const copy=lang==='en'?EN:HI;
@@ -162,7 +164,7 @@ async function flagCase(b,kind){
   if(mode==='roles'){
    const group=process.argv[3].split(',');
    await Promise.all(group.map(role=>roleCase(b,role)));
-  }else if(mode==='layout')await layoutCase(b,Number(process.argv[3]),process.argv[4]);
+  }else if(mode==='layout')await layoutCase(b,Number(process.argv[3]),process.argv[4],process.argv[5]);
   else await flagCase(b,mode);
  }catch(err){check(mode+' scenario',false,err.stack);}
  finally{
