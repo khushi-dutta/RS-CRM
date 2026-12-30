@@ -14,7 +14,8 @@
 | Phase 9 social | `9ff55dbd1387a62d3da301aa379d6387572fee08` |
 | Phase 10 integration | `3f53e65f31e579dd185c289c044f7fb8864eca1a` |
 | Actual Phase 11 starting HEAD | `d8cce48e3ec03f8bed42093429e1a406efad6cec` |
-| Phase 12 release checkpoint | Withheld pending release blockers. See the [verification report](76-PHASE-12-FINAL-VERIFICATION-REPORT.md). |
+| Phase 12 historical verification | The release was withheld at this stage. See the [Phase 12 report](76-PHASE-12-FINAL-VERIFICATION-REPORT.md). |
+| Final Phase 12B local release checkpoint | `7535b23ba77797d32805e85a1abb6d4ff9c257a1` |
 
 ## Explicit executed suite manifest
 
@@ -58,7 +59,7 @@ All 30 expected paths were present on disk, individually hashed and matched to t
 - Phase 12 evidence checkpoint `8ced2db87b5b4d833897c4c5e2cf52390d21ad2d`.
 - Verified security-remediated application source `54eaeafe5ae8202d5e62417501a89db7b5373ca6`.
 - Solar Studio correction `c15824592516961b305ab9637b978043a2a0e041`.
-- The commit containing this updated manifest is the final local release checkpoint. The [Phase 12B report](78-PHASE-12B-SECURITY-REMEDIATION-REPORT.md) records the release gate and advisory assessment.
+- The final locally verified release is `7535b23ba77797d32805e85a1abb6d4ff9c257a1`. The [Phase 12B report](78-PHASE-12B-SECURITY-REMEDIATION-REPORT.md) records the gate and advisory assessment. Production deployment and live provider activation require separate approval. See the [Phase 13A preparation report](79-PHASE-13A-PRODUCTION-PREPARATION-REPORT.md).
 - The final Phase 12B run reconciled the 33 expected paths with 33 executed suites and verified the hashes of all prior suite files. All 669 tests passed, including 665 prior passes and four new Solar Studio persistence tests. There were zero failures, skips, or todo tests.
 
 | Executed suite relative to `slar-crm/backend` | Passed | Baseline |
@@ -97,9 +98,9 @@ All 30 expected paths were present on disk, individually hashed and matched to t
 | `src/marketing/__tests__/studio.test.ts` | 6 | Phase 12 |
 | `src/marketing/__tests__/templates.test.ts` | 69 | Phase 12 |
 
-## Phase 12 incremental scope
+## Historical Phase 12 incremental scope
 
-Paths are relative to `slar-crm`. Production application code, the fourteen migrations and package manifests/lockfile are identical to the Phase 11 checkpoint.
+Paths are relative to `slar-crm`. At the original Phase 12 verification checkpoint, the application source, fourteen migrations and package manifests and lockfile matched Phase 11. Phase 12B subsequently remediated dependencies and corrected Solar Studio while preserving all fourteen migration files.
 
 - `backend/src/marketing/__tests__/phase12-release.test.ts`
 - `docs/marketing-automation/verify-phase6-lifecycle.cjs` and `verify-phase6-marketing.cjs`
@@ -131,4 +132,4 @@ For a future rollout problem, first stop or disable Marketing execution and pres
 | Database and schema | Fourteen migrations, checksum match and no drift |
 | Backup and recovery | 58 public tables matched after restore, authenticated dashboard and Analytics passed on restored data |
 | Toolchain | Production builds, TypeScript, Prisma and exact lint comparison passed |
-| Production activation | Blocked by dependency security findings. No live activity authorized. |
+| Production activation | Conditional. Phase 12B passed local release verification. Hosting, scoped permissions, the approved test account and production activation require separate approval. |
