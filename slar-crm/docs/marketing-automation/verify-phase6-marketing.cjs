@@ -2,7 +2,9 @@
 const assert = require('node:assert/strict');
 const { PrismaClient } = require('@prisma/client');
 const prisma = new PrismaClient();
-const base = 'http://127.0.0.1:4001/api/';
+const port = process.env.BROWSER_API_PORT || '4001';
+assert.match(port,/^\d{4,5}$/);
+const base = 'http://127.0.0.1:' + port + '/api/';
 const sessions = new Map();
 async function call(user, method, path, body, expected = 200) {
   const response = await fetch(base + path, { method, headers:{
@@ -14,7 +16,7 @@ async function call(user, method, path, body, expected = 200) {
   return result.data ?? result.error ?? result;
 }
 async function main() {
-  assert.match(process.env.DATABASE_URL ?? '',/@127\.0\.0\.1:55439\/rs_crm_phase[6789]_dashboard_test$/);
+  assert.match(process.env.DATABASE_URL ?? '',/@127\.0\.0\.1:55439\/rs_crm_phase(?:[6789]|12)_dashboard_test$/);
   const endpoints = { admin:'admin/dashboard',calling_staff:'raw-leads/dashboard-stats',salesperson:'visits/dashboard-stats',
     project_head:'project-head/kanban',documentation:'documentation/my-customers',warehouse:'warehouse/pipeline',
     installation:'installation/my-customers',accountant:'accounts/summary',dealer_admin:'dealer/dashboard',dealer_staff:'dealer/dashboard' };
