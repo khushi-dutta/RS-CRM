@@ -31,7 +31,8 @@ export class ScheduleQueue {
   }
   async ready() {
     if (this.client.status !== 'ready') return false;
-    return this.client.ping().then(() => true, () => false);
+    // PING can succeed when Redis denies access to this queue's namespace.
+    return this.client.exists(this.heartbeatKey).then(() => true, () => false);
   }
   // The same job number is accepted once, so repeating this after a crash adds nothing.
   async add(job: ScheduleJob) { await this.queue.add('run', job, { jobId: jobId(job) }); }
@@ -44,12 +45,17 @@ export class ScheduleQueue {
 }
 
 export function scheduleWorker({ redisUrl, prefix }: Settings, work: (job: ScheduleJob) => Promise<void>, options: { concurrency?: number; lockDuration?: number; stalledInterval?: number } = {}) {
-  const connection = new Redis(redisUrl, { maxRetriesPerRequest: null, retryStrategy: reconnect });
+  let closing = false;
+  // The blocking connection is a BullMQ duplicate and inherits this retry strategy.
+  const connection = new Redis(redisUrl, { maxRetriesPerRequest: null, retryStrategy: times => closing ? null : reconnect(times) });
   connection.on('error', () => {});
-  const worker = new Worker<ScheduleJob>(queueName, job => work(job.data), { connection, prefix, concurrency: 2, ...options });
+  const worker = new Worker<ScheduleJob>(queueName, job => work(job.data), { connection, prefix, concurrency: 2, ...options, autorun: false });
   worker.on('error', () => {});
+  // BullMQ 4 starts its lock timers before the blocking connection is ready.
+  void worker.waitUntilReady().then(() => { if (!closing) return worker.run(); }).catch(() => {});
   return { worker, close: async (force = false) => {
     // A running execution may finish. What is cut off here is recovered from the database.
+    closing = true;
     const online = connection.status === 'ready';
     await within(worker.close(force || !online), online ? 30000 : 2000);
     connection.disconnect();

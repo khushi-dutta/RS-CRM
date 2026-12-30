@@ -598,6 +598,15 @@ db('Scheduling', () => {
       expect(await prisma.marketingCampaign.findUnique({ where: { id: row.id } })).toEqual(before);
       expect(await prisma.marketingSchedule.count({ where: { campaignId: row.id } })).toBe(0);
     });
+    test('skips a reminder when its dealer no longer has Marketing access', async () => {
+      const event = await s.event();
+      const reminder = await make(event.id);
+      await prisma.marketingReminder.update({ where: { id: reminder.id }, data: { dueAt: new Date(Date.now() - 1000) } });
+      s.on({ MARKETING_DEALER_IDS: s.foreign.dealerId! });
+      await dispatch(null);
+      expect((await prisma.marketingReminder.findUniqueOrThrow({ where: { id: reminder.id } })).status).toBe('SKIPPED');
+      expect(await prisma.notification.count({ where: { entityId: event.id } })).toBe(0);
+    });
     test('skips an event whose date is not verified any more, and can be cancelled by its owner only', async () => {
       const event = await s.event();
       const reminder = await make(event.id, { kind: 'REVIEW_DISCOUNTS', daysBefore: 3 });

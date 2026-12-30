@@ -1,8 +1,9 @@
 import { MarketingReminderKind, Prisma } from '@prisma/client';
+import type { UserRole } from '@slar-crm/shared';
 import { z } from 'zod';
 import { failure } from '../utils/errors';
 import { date, pageNumber, scopeKey, uuid, validateFields } from '../validation/common';
-import { Context } from './access';
+import { Context, resolveAccess } from './access';
 import { recordSchedule } from './audit';
 import { toInstant } from './business-time';
 import { iso, today } from './calendar';
@@ -51,8 +52,8 @@ export async function sendReminder(tx: Prisma.TransactionClient, id: string) {
   if (!taken) return;
   const row = await tx.marketingReminder.findUniqueOrThrow({ where: { id }, include: { event: true, createdByUser: true } });
   const { event, createdByUser: user } = row;
-  const inScope = user.isActive && (row.scopeId === 'company' ? user.role === 'ADMIN' && !user.dealerId : user.role === 'DEALER_ADMIN' && 'dealer:' + user.dealerId === row.scopeId);
-  const send = inScope && event.status === 'VERIFIED' && !!occurrenceOn(event, iso(row.occurrenceOn)) && today(event.timezone) <= iso(row.occurrenceOn);
+  const access = await resolveAccess(tx, { id: user.id, role: user.role as UserRole, dealerId: user.dealerId, name: user.name, zoneId: user.zoneId });
+  const send = access?.scopeId === row.scopeId && access.permissions.includes('MARKETING_MANAGE') && event.status === 'VERIFIED' && !!occurrenceOn(event, iso(row.occurrenceOn)) && today(event.timezone) <= iso(row.occurrenceOn);
   if (send) await tx.notification.create({ data: { userId: user.id, type: 'MARKETING_REMINDER', title: 'Marketing reminder: ' + event.name,
     message: event.name + ' is on ' + row.occurrenceOn.toLocaleDateString('en-IN', { timeZone: 'UTC', dateStyle: 'long' }) + '. ' + wording[row.kind], entityType: 'MarketingEvent', entityId: event.id } });
   await tx.marketingReminder.update({ where: { id }, data: { status: send ? 'SENT' : 'SKIPPED', closedAt: new Date() } });

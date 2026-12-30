@@ -2,6 +2,7 @@
 const dist='../../../backend/dist/marketing/services/';
 const {prisma:db}=require('../../../backend/dist/lib/clients'),{authorized}=require(dist+'access'),{decide}=require(dist+'approvals'),emails=require(dist+'emails'),posts=require(dist+'social-posts'),social=require(dist+'social-accounts');
 const {toInstant,localTime}=require(dist+'business-time');
+const {randomUUID}=require('node:crypto');
 const day=86400000,iso=n=>new Date(Date.now()+n*day).toISOString().slice(0,10),scopeId='company';
 const v=r=>({revision:r.revision,updatedAt:new Date(r.updatedAt).toISOString()});
 async function user(name){const u=await db.user.findUniqueOrThrow({where:{email:name+'@example.invalid'}});return{id:u.id,role:u.role,dealerId:u.dealerId,name:u.name,zoneId:u.zoneId}}
@@ -21,7 +22,9 @@ async function make(who,second){
  const account=async platform=>{const find=()=>db.marketingSocialAccount.findFirst({where:{scopeId,platform,status:'CONNECTED',NOT:{accountType:null}}});let a=await find();if(a)return a.id;
   const q=new URL((await as(me,c=>social.startConnection(c,{}))).authorizationUrl,'https://x.invalid').searchParams,t=await social.finishSignIn(w=>as(me,w),{state:q.get('state'),code:q.get('code')});
   await as(me,c=>social.connectAccounts(c,{attemptId:t.attemptId,accounts:t.accounts.filter(x=>!x.missing.length).map(({platform:p,providerAccountId})=>({platform:p,providerAccountId}))}));return(await find()).id};
- const post=async(name,more={})=>{const accountId=await account('FACEBOOK'),row=await as(me,c=>posts.createPost(c,{name,platform:'FACEBOOK',accountId,language:'en',caption:'Synthetic post '+name,...more}));
+ const post=async(name,more={},platform='FACEBOOK')=>{const accountId=await account(platform);
+  const media=platform==='INSTAGRAM'?await db.marketingMedia.create({data:{scopeId,createdBy:me.id,objectKey:'marketing-media/'+randomUUID()+'.jpg',originalFilename:'synthetic.jpg',mimeType:'image/jpeg',sizeBytes:1000,width:1080,height:1080,altText:'Synthetic solar panels'}}):null;
+  const row=await as(me,c=>posts.createPost(c,{name,platform,accountId,language:'en',caption:'Synthetic post '+name,...(media?{mediaId:media.id}:{}),...more}));
   await as(me,c=>posts.submitPost(c,row.id,v(row)));return approve(posts.getPost,row.id)};
  return{me,other,event,email,post};
 }
