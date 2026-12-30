@@ -44,6 +44,15 @@ export async function uploadBase64ToS3(base64DataUrl: string, keyPath: string): 
   return uploadBufferToS3(buffer, keyPath, contentType);
 }
 
+/** Sign an approved Marketing object key. This path does not accept a URL. */
+export function signedMarketingImage(key: string, mime: 'image/jpeg' | 'image/png') {
+  if (!/^marketing-media\/(?:company|dealer-[a-f0-9-]{36})\/[a-f0-9]{64}\.(?:jpg|png)$/.test(key))
+    throw new Error('Invalid Marketing image key');
+  return getSignedUrl(s3Client, new GetObjectCommand({
+    Bucket: BUCKET_NAME, Key: key, ResponseContentType: mime,
+  }), { expiresIn: 600 });
+}
+
 /**
  * A one-hour link to a stored file. The bucket is private, so the address saved at upload does not open by itself.
  * Returns null for files that were never stored.

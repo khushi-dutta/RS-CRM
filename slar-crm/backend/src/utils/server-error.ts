@@ -1,8 +1,7 @@
 import { Response } from 'express';
 
 /**
- * What a caller may be told about an error. The text of anything unexpected (database errors, file paths)
- * stays in the server log.
+ * What a caller may be told about an error. Unexpected error details are private.
  */
 export function publicError(err: any): { status: number; code: string; message: string } {
   const status = Number(err?.statusCode || err?.status);
@@ -24,9 +23,12 @@ export function publicError(err: any): { status: number; code: string; message: 
   return { status: 500, code: 'INTERNAL_ERROR', message: 'Something went wrong on the server. Please try again later.' };
 }
 
-/** Expected refusals are not worth a log entry; everything else is logged in full. */
+/** Keep operational counts without logging exceptions that may carry provider secrets or customer data. */
 export function logServerError(err: any) {
-  if (!err?.statusCode || err.statusCode >= 500) console.error(err);
+  if (!err?.statusCode || err.statusCode >= 500) {
+    const { status } = publicError(err);
+    console.error('Request failed', { status });
+  }
 }
 
 /** For controllers that answer with a plain error text. */

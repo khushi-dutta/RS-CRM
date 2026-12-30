@@ -37,7 +37,7 @@ export function SocialStatus(props: Workspace) {
       {(['app','redirect','encryption','webhook'] as const).map(key => line(key, t(data.configured[key] ? 'config.present' : 'config.absent'), data.configured[key]))}
       {line('apiVersion', data.apiVersion)}{line('review', t('config.notChecked'))}
       {line('simulation', t(data.socialRequested && data.dryRun ? 'config.ready' : 'config.disabled'), data.socialRequested && data.dryRun)}
-      {(['live'] as const).map(key => line(key, t('config.unavailable')))}
+      {line('live', t('pilot.' + (data.liveState === 'READY' && !data.liveAvailable ? 'PERMISSION_DENIED' : data.liveState)), data.liveAvailable)}
     </dl></div>}</Loading></Card>;
 }
 
@@ -89,10 +89,11 @@ export function Accounts({ owner, access }: Workspace) {
     return () => clearTimeout(timer);
   }, [incoming, location.pathname, mutate, navigate]);
   const ready = !!status?.socialRequested && status.dryRun && status.configured.encryption;
+  const connectMeta = !!status?.canConnectMeta;
   return <Card title={t('accounts')}><div className="space-y-4 text-sm">
     <div className="flex flex-wrap items-center justify-between gap-3"><p className="m-0">{t('accountsHelp')}</p>
-      <Button variant="primary" disabled={!ready || !!answer.data} loading={connect.isPending || answer.isPending} onClick={() => { answer.reset(); connect.mutate(); }}>{t('connectMock')}</Button></div>
-    {status && !ready && <p role="note" className="m-0">{t(status.socialRequested && !status.configured.encryption ? 'error.NOT_CONFIGURED' : 'simulationOff')}</p>}
+      <Button variant="primary" disabled={(!ready && !connectMeta) || !!answer.data} loading={connect.isPending || answer.isPending} onClick={() => { answer.reset(); connect.mutate(); }}>{t(connectMeta ? 'pilot.connect' : 'connectMock')}</Button></div>
+    {status && !ready && !connectMeta && <p role="note" className="m-0">{t(status.socialRequested && !status.configured.encryption ? 'error.NOT_CONFIGURED' : 'simulationOff')}</p>}
     <SocialFailure error={connect.error ?? answer.error} />
     {answer.data && <Choose owner={owner} access={access} found={answer.data} close={answer.reset} />}
     <Loading query={query} empty={query.data && !query.data.items.length ? t('noAccounts') : undefined}>

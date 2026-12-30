@@ -20,7 +20,7 @@ export const account = z.object({ id: uid, scopeId: z.string(), platform: z.enum
 export type Account = z.infer<typeof account>;
 export const accountList = z.object({ items: z.array(account) });
 export const usable = (a: Account) => ['CONNECTED','MOCK_CONNECTED'].includes(a.state) && !a.missingPermissions.length;
-export const socialStatus = z.object({ socialRequested: z.boolean(), dryRun: z.boolean(), liveAvailable: z.literal(false), apiVersion: z.string(),
+export const socialStatus = z.object({ socialRequested: z.boolean(), dryRun: z.boolean(), liveAvailable: z.boolean(), liveState: z.enum(['DISABLED', 'NOT_CONFIGURED', 'READY', 'WINDOW_CLOSED']), canConnectMeta: z.boolean(), apiVersion: z.string(),
   configured: z.object({ app: z.boolean(), redirect: z.boolean(), encryption: z.boolean(), webhook: z.boolean() }), queue: z.literal('UNAVAILABLE'), scheduling: z.literal('UNAVAILABLE') });
 export const started = z.object({ provider: z.enum(['MOCK','META']), authorizationUrl: z.string(), expiresAt: at });
 export const signedIn = z.object({ attemptId: uid, provider: z.enum(['MOCK','META']), expiresAt: at,
@@ -43,6 +43,7 @@ export const preview = z.object({ platform: z.enum(platforms), caption: z.string
   problems: z.object({ caption: problems, image: problems, account: problems }), media: media.nullable(), account: z.object({ displayName: z.string(), synthetic: z.boolean() }).nullable() });
 export const metrics = z.object({ drafts: count, pending: count, approved: count, dryRun: z.object({ attempts: count, passed: count, failed: count }),
   live: z.object({ published: count, failed: count, uncertain: count }) });
+export const manualState = z.object({ eligible: z.boolean(), reason: z.string(), canReconcile: z.boolean() });
 export const dryRun = z.object({ simulated: z.literal(true), provider: z.literal('MOCK'), post });
 export const simulations = ['SUCCESS','PROCESSING','UNCERTAIN','INVALID_AUTHORIZATION','MISSING_PERMISSIONS','INVALID_ACCOUNT','UNSUPPORTED_MEDIA','RATE_LIMITED','TRANSIENT','REJECTED'] as const;
 

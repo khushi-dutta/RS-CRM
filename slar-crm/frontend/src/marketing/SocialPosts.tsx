@@ -12,7 +12,7 @@ import { pageOf, template, useRefresh, useScoped, variables, write } from './lib
 import { Loading, Pager, Select, link } from './library-ui';
 import { Picture, PostPreview } from './PostPreview';
 import { AccountState, Accounts, SocialFailure, SocialStatus } from './SocialAccounts';
-import { accountList, dryRun, media, metrics, platformName, platforms, post, simulations, socialStatus, uploadImage, usable, type Media, type Platform, type SocialPost } from './social-api';
+import { accountList, dryRun, manualState, media, metrics, platformName, platforms, post, simulations, socialStatus, uploadImage, usable, type Media, type Platform, type SocialPost } from './social-api';
 
 const stageTone = { DRAFT: 'neutral', PENDING_APPROVAL: 'warning', APPROVED: 'success', REJECTED: 'danger', CANCELLED: 'neutral' } as const;
 const names = variables.filter(v => v !== 'customerName');
@@ -125,7 +125,7 @@ function Composer({ owner, access, row, done }: Workspace & { row?: SocialPost; 
 function Result({ kind, value }: { kind: 'dryRun' | 'live'; value: SocialPost['dryRun'] }) {
   const { t, i18n } = useTranslation(undefined, { keyPrefix: 'marketing.socialPosts' });
   return <div data-result={kind}><h3 className="text-sm font-semibold m-0 mb-1">{t('figures.' + kind)}</h3>{!value ? <p className="m-0">{t('noAttempt')}</p> : <>
-    <p className="m-0"><Badge variant={value.state === 'DRY_RUN_PASSED' ? 'info' : value.state === 'PUBLISHED' ? 'success' : ['FAILED','UNCERTAIN'].includes(value.state) ? 'warning' : 'neutral'}>{t('delivery.' + value.state)}</Badge> {localTime(value.at, i18n.language)}</p>
+    <p className="m-0"><Badge variant={value.state === 'DRY_RUN_PASSED' ? 'info' : value.state === 'PUBLISHED' ? 'success' : ['FAILED','UNCERTAIN'].includes(value.state) ? 'warning' : 'neutral'}>{kind === 'live' && value.state === 'PUBLISHED' ? t('pilot.reported') : t('delivery.' + value.state)}</Badge> {localTime(value.at, i18n.language)}</p>
     {value.code && <p className="m-0 mt-1">{t('code.' + value.code, { defaultValue: t('code.REJECTED') })}</p>}
     {kind === 'live' && value.state === 'UNCERTAIN' && <p className="m-0 mt-1">{t('uncertainHelp')}</p>}
     {kind === 'live' && value.url && <a href={value.url} target="_blank" rel="noopener noreferrer">{t('openPost')}</a>}</>}</div>;
@@ -141,8 +141,15 @@ function Details({ owner, access, id, edit, open }: Workspace & { id: string; ed
   const query = useScoped({ owner, access }, 'social/posts/' + id, post);
   const status = useScoped({ owner, access }, 'social/configuration', socialStatus).data;
   const [mode, setMode] = useState<'copy' | 'cancel' | 'submit'>();
+  const [confirm, setConfirm] = useState<SocialPost>();
   const [text, setText] = useState('');
   const [simulation, setSimulation] = useState<string>('SUCCESS');
+  const manual = useScoped({ owner, access }, 'social/posts/' + id + '/manual', manualState);
+  const publish = useMutation({ retry: false, mutationFn: (selected: SocialPost) => write(owner, 'social/posts/' + id + '/manual', post, {
+    revision: selected.revision, updatedAt: selected.updatedAt, confirmed: true, contentId: selected.content.id,
+    contentRevision: selected.content.revision, accountId: selected.account?.id, mediaId: selected.media?.id ?? null,
+  }), onSettled: async () => { setConfirm(undefined); await refresh(); } });
+  const reconcile = useMutation({ retry: false, mutationFn: () => write(owner, 'social/posts/' + id + '/manual/reconcile', post, {}), onSettled: refresh });
   const row = query.data;
   const act = useMutation({ retry: false, mutationFn: async (action: Action) => {
     const path = 'social/posts/' + id + '/' + action;
@@ -186,8 +193,21 @@ function Details({ owner, access, id, edit, open }: Workspace & { id: string; ed
     {(campaign || content) && <Card title={m('approvals')}><ul className="m-0 p-0 list-none space-y-2">{([['campaign', campaign], ['content', content]] as const).map(([key, v]) => v &&
       <li key={key} data-approval={key}><strong>{m(key)}</strong>: {m(v.status)}{v.reviewedAt && ' · ' + localTime(v.reviewedAt, i18n.language)}{v.comments && <span className="break-words"> · {v.comments}</span>}</li>)}</ul></Card>}
     <PostPreview owner={owner} access={access} id={id} />
-    <Card title={t('liveTitle')}><div className="space-y-3"><p className="m-0">{t('liveHelp')}</p>
-      <div className="flex flex-wrap gap-2"><Button disabled>{t('publish')}</Button><Button disabled>{m('mail.schedule')}</Button></div></div></Card>
+    <Card title={t('liveTitle')}><div className="space-y-3">
+      <p className="m-0">{t('pilot.' + (manual.data?.reason ?? 'CHECKING'), { defaultValue: t('pilot.UNAVAILABLE') })}</p>
+      <div className="flex flex-wrap gap-2">
+        <Button disabled={!manual.data?.eligible || manual.isFetching || publish.isPending} onClick={() => setConfirm(row)}>{t('publish')}</Button>
+        {manual.data?.canReconcile && <Button loading={reconcile.isPending} onClick={() => reconcile.mutate()}>{t('pilot.reconcile')}</Button>}
+      </div>
+      <SocialFailure error={publish.error ?? reconcile.error} />
+    </div></Card>
+    <ConfirmModal open={!!confirm} title={t('pilot.confirmTitle')} confirmLabel={t('publish')} cancelLabel={m('cancel')} loading={publish.isPending}
+      description={confirm && <div className="space-y-2 break-words">
+        <strong className="block">{platformName[confirm.platform]} · {confirm.account?.displayName} · {confirm.account?.providerAccountId}</strong>
+        <span className="block whitespace-pre-wrap">{[confirm.content.caption, confirm.content.callToAction, confirm.content.hashtags.join(' ')].filter(Boolean).join('\n\n')}</span>
+        {confirm.media && <div>{confirm.media.filename}<Picture owner={owner} access={access} id={confirm.media.id} alt={confirm.media.altText ?? confirm.media.filename} className="max-h-40 max-w-full object-contain" /></div>}
+      </div>}
+      onCancel={() => setConfirm(undefined)} onConfirm={() => { if (confirm) publish.mutate(confirm); }} />
     <ConfirmModal open={mode === 'submit'} title={m('submitApproval')} description={t('submitHelp')} confirmLabel={m('confirmAction')} cancelLabel={m('cancel')} loading={act.isPending}
       onCancel={() => setMode(undefined)} onConfirm={() => act.mutate('submit')} />
   </div>;
@@ -226,9 +246,12 @@ export function SocialPosts({ owner, access }: Workspace) {
     const draft = searchParams.get('draft');
     return draft && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(draft) ? { id: draft } : undefined;
   });
+  const status = useScoped({ owner, access }, 'social/configuration', socialStatus).data;
   const query = useScoped({ owner, access }, 'social/posts', pageOf(post), { page, search: search.trim() || undefined, stage: stage || undefined, platform: platform || undefined });
   return <div className="space-y-4">
-    <p role="note" className="m-0 rounded-lg border border-current/20 p-3 text-sm">{t('liveOff')}</p>
+    <p role="note" className="m-0 rounded-lg border border-current/20 p-3 text-sm">
+      {t('pilot.' + (status?.liveState === 'READY' && !status.liveAvailable ? 'PERMISSION_DENIED' : status?.liveState ?? 'CHECKING'))}
+    </p>
     <Metrics owner={owner} access={access} />
     <Card><div className="space-y-4">
       <div className="flex flex-wrap justify-between gap-3"><Language6 /><Button variant="primary" onClick={() => setSelected({})}>{t('newPost')}</Button></div>

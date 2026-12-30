@@ -3,6 +3,7 @@ import { MarketingSocialAccount, Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { callbackPath, graphVersion, socialBlockers, socialConfig } from '../config/social';
 import { marketingFlags } from '../config/feature-flags';
+import { allowedDestination, metaPilot, type MetaPilot } from '../config/meta-pilot';
 import { failure } from '../utils/errors';
 import { boundedArray, text, uuid, validateFields } from '../validation/common';
 import { Context } from './access';
@@ -38,10 +39,14 @@ export async function listAccounts(ctx: Context) {
   return { items: rows.map(presentAccount) };
 }
 // Presence only. No value is returned, and nothing here proves that an app was reviewed.
-export function socialStatus() {
+export function socialStatus(ctx: Context) {
   const c = socialConfig();
   const flags = marketingFlags();
-  return { socialRequested: flags.requested.social, dryRun: flags.dryRun, liveAvailable: false as const, apiVersion: graphVersion,
+  const meta = metaPilot();
+  const pilot = meta.pilot?.scopeId === ctx.scopeId ? meta.pilot : null;
+  return { socialRequested: flags.requested.social, dryRun: flags.dryRun,
+    liveAvailable: !!pilot?.publishers.includes(ctx.actorId), liveState: meta.state,
+    canConnectMeta: !!pilot?.accountManagers.includes(ctx.actorId), apiVersion: graphVersion,
     configured: { app: !!(c.appId && c.appSecret), redirect: !!c.redirectUri, encryption: !!c.keys, webhook: !!c.verifyToken },
     queue: 'UNAVAILABLE' as const, scheduling: 'UNAVAILABLE' as const };
 }
@@ -54,6 +59,16 @@ function connector(ctx: Context, meta: SocialProvider): SocialProvider {
   if (flags.dryRun) return new MockSocialProvider();
   if (!ctx.permissions.includes('MARKETING_MANAGE_ACCOUNTS') || socialBlockers().length) throw failure('LIVE_DISABLED');
   return meta;
+}
+
+// Used only at the social HTTP boundary. Live account management never grants publishing or generic permissions.
+type MetaConnection = Context & { metaPilot?: MetaPilot };
+export function metaConnectionContext(ctx: Context): MetaConnection {
+  if (marketingFlags().dryRun) return ctx;
+  const { pilot } = metaPilot();
+  if (!pilot || pilot.scopeId !== ctx.scopeId || !pilot.accountManagers.includes(ctx.actorId))
+    throw failure('LIVE_DISABLED');
+  return { ...ctx, metaPilot: pilot, permissions: [...ctx.permissions, 'MARKETING_MANAGE_ACCOUNTS'] };
 }
 
 export async function startConnection(ctx: Context, input: unknown, meta: SocialProvider = new MetaProvider()) {
@@ -93,15 +108,21 @@ export async function finishSignIn(run: Run, input: unknown, meta: SocialProvide
     throw failure(error instanceof GraphFailure && error.problem === 'INVALID_AUTHORIZATION' ? 'CONNECTION_DENIED' : 'PROVIDER_FAILED');
   }
   if (grant.accounts.some(a => a.id.startsWith('mock_') !== (provider.name === 'MOCK'))) throw failure('PROVIDER_FAILED');
-  const sealed = seal(JSON.stringify(grant), attemptOwner(attempt));
-  await run(ctx => ctx.tx.marketingOAuthAttempt.update({ where: { id: attempt.id, scopeId: ctx.scopeId, userId: ctx.actorId }, data: sealed }));
+  await run((ctx: MetaConnection) => {
+    const { metaPilot: pilot } = ctx;
+    if (provider.name === 'META' && pilot) {
+      grant.accounts = grant.accounts.filter(account => allowedDestination(pilot, account.platform, account.id));
+    }
+    const sealed = seal(JSON.stringify(grant), attemptOwner(attempt));
+    return ctx.tx.marketingOAuthAttempt.update({ where: { id: attempt.id, scopeId: ctx.scopeId, userId: ctx.actorId }, data: sealed });
+  });
   return { attemptId: attempt.id, provider: provider.name, expiresAt: attempt.expiresAt,
     accounts: grant.accounts.map(({ platform, id, name, accountType, missing }) => ({ platform, providerAccountId: id, name, accountType, missing })) };
 }
 
 const choice = z.object({ attemptId: uuid, accounts: boundedArray(z.object({ platform: z.enum(['FACEBOOK','INSTAGRAM']), providerAccountId: z.string().max(200) }).strict(), 20, 1) }).strict();
 // Only accounts from the provider's own answer can be chosen. The browser never supplies a credential.
-export async function connectAccounts(ctx: Context, input: unknown, meta: SocialProvider = new MetaProvider()) {
+export async function connectAccounts(ctx: MetaConnection, input: unknown, meta: SocialProvider = new MetaProvider()) {
   const v = validateFields(choice, input);
   const provider = connector(ctx, meta);
   await ctx.tx.$queryRaw`SELECT id FROM "MarketingOAuthAttempt" WHERE id = ${v.attemptId} FOR UPDATE`;
@@ -115,6 +136,8 @@ export async function connectAccounts(ctx: Context, input: unknown, meta: Social
     const found = grant.accounts.find(a => a.platform === wanted.platform && a.id === wanted.providerAccountId);
     if (!found) throw failure('NOT_FOUND');
     if (found.missing.length) throw failure('ACCOUNT_UNAVAILABLE');
+    const pilot = ctx.metaPilot;
+    if (provider.name === 'META' && pilot && !allowedDestination(pilot, found.platform, found.id)) throw failure('PILOT_DESTINATION_DENIED');
     const { platform, id: providerAccountId } = found;
     // One owner at a time. The unique index enforces the same for simultaneous requests.
     if (await ctx.tx.marketingSocialAccount.count({ where: { platform, providerAccountId, status: 'CONNECTED', scopeId: { not: ctx.scopeId } } })) throw failure('ACCOUNT_IN_USE');

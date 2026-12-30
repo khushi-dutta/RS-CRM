@@ -16,15 +16,17 @@ export type Post = { deliveryId: string; caption: string; imageUrl: string | nul
 export type GrantedAccount = Account & { name: string; accountType: string; missing: string[] };
 export type Grant = { userId: string; expiresAt: string | null; permissions: string[]; accounts: GrantedAccount[] };
 
+type BeforeWrite = () => Promise<Refusal | null>;
+
 export interface SocialProvider {
   readonly name: 'MOCK' | 'META';
   authorizationUrl(state: string, redirectUri: string): string;
   authorize(code: string, redirectUri: string, scopeId: string): Promise<Grant>;
-  publishFacebook(account: Account, post: Post): Promise<Published>;
+  publishFacebook(account: Account, post: Post, beforeWrite?: BeforeWrite): Promise<Published>;
   // Instagram works in steps. Each step is one short request, and the caller stores the state between them.
-  createContainer(account: Account, post: Post): Promise<Container>;
+  createContainer(account: Account, post: Post, beforeWrite?: BeforeWrite): Promise<Container>;
   containerState(account: Account, containerId: string): Promise<ContainerState>;
-  publishContainer(account: Account, containerId: string): Promise<Published>;
+  publishContainer(account: Account, containerId: string, beforeWrite?: BeforeWrite): Promise<Published>;
 }
 
 export const required: Record<Platform, readonly string[]> = {
@@ -95,7 +97,10 @@ export class MetaProvider implements SocialProvider {
     const { appId, appSecret } = this.settings();
     const { data } = debugShape.parse(await this.call('GET', 'debug_token', { input_token: token }, appId + '|' + appSecret));
     // A token of another app is not ours, whoever presents it.
-    if (!data.is_valid || data.app_id !== appId) throw new GraphFailure('INVALID_AUTHORIZATION');
+    const now = Math.floor(Date.now() / 1000);
+    if (!data.is_valid || data.app_id !== appId ||
+        [data.expires_at, data.data_access_expires_at].some(value => value && value <= now))
+      throw new GraphFailure('INVALID_AUTHORIZATION');
     return data;
   }
   async authorize(code: string, redirectUri: string): Promise<Grant> {
@@ -122,8 +127,8 @@ export class MetaProvider implements SocialProvider {
       if (!after) break;
     }
     // A long-lived Page token has no end date of its own, but the access to the person's data has one.
-    const ends = info.data_access_expires_at || info.expires_at;
-    return { userId: info.user_id, expiresAt: ends ? new Date(ends * 1000).toISOString() : null, permissions: info.scopes, accounts };
+    const ends = Math.min(info.data_access_expires_at || Infinity, info.expires_at || Infinity);
+    return { userId: info.user_id, expiresAt: Number.isFinite(ends) ? new Date(ends * 1000).toISOString() : null, permissions: info.scopes, accounts };
   }
 
   // Checked immediately before every publication, because permissions can be withdrawn at any time.
@@ -137,9 +142,11 @@ export class MetaProvider implements SocialProvider {
     if (publishing && error.problem === 'TRANSIENT') return { outcome: 'UNCERTAIN', code: 'PROVIDER_ERROR' };
     return { outcome: 'REJECTED', code: error.problem };
   }
-  async publishFacebook(account: Account, post: Post): Promise<Published> {
+  async publishFacebook(account: Account, post: Post, beforeWrite?: BeforeWrite): Promise<Published> {
     if (socialBlockers().length) return { outcome: 'REJECTED', code: 'LIVE_DISABLED' };
     try { const problem = await this.ready(account); if (problem) return problem; } catch (error) { return MetaProvider.refusal(error, false); }
+    const refused = await beforeWrite?.();
+    if (refused) return refused;
     try {
       const body = post.imageUrl ?
         await this.call('POST', numeric.parse(account.id) + '/photos', { url: post.imageUrl, caption: post.caption, ...(post.altText ? { alt_text_custom: post.altText } : {}) }, account.token) :
@@ -147,16 +154,18 @@ export class MetaProvider implements SocialProvider {
       const answer = z.object({ id: z.string().max(100), post_id: z.string().max(100).optional() }).safeParse(body);
       const id = answer.success ? post.imageUrl ? answer.data.post_id : answer.data.id : undefined;
       // Without the number of the post there is no proof of what happened.
-      if (!id || !/^\d+_\d+$/.test(id)) return { outcome: 'UNCERTAIN', code: 'NO_POST_ID' };
+      if (!id || !/^\d+_\d+$/.test(id) || (beforeWrite && !id.startsWith(account.id + '_'))) return { outcome: 'UNCERTAIN', code: 'NO_POST_ID' };
       return { outcome: 'PUBLISHED', id, url: 'https://www.facebook.com/' + id };
     } catch (error) { return MetaProvider.refusal(error, true); }
   }
-  async createContainer(account: Account, post: Post): Promise<Container> {
+  async createContainer(account: Account, post: Post, beforeWrite?: BeforeWrite): Promise<Container> {
     if (socialBlockers().length) return { outcome: 'REJECTED', code: 'LIVE_DISABLED' };
     if (!post.imageUrl) return { outcome: 'REJECTED', code: 'UNSUPPORTED_MEDIA' };
     try {
       const problem = await this.ready(account);
       if (problem) return problem;
+      const refused = await beforeWrite?.();
+      if (refused) return refused;
       const body = await this.call('POST', numeric.parse(account.id) + '/media', { image_url: post.imageUrl, caption: post.caption,
         ...(post.altText ? { alt_text: post.altText } : {}) }, account.token);
       const answer = z.object({ id: numeric }).safeParse(body);
@@ -170,8 +179,13 @@ export class MetaProvider implements SocialProvider {
       return answer.success ? answer.data.status_code : 'UNKNOWN';
     } catch { return 'UNKNOWN'; }
   }
-  async publishContainer(account: Account, containerId: string): Promise<Published> {
+  async publishContainer(account: Account, containerId: string, beforeWrite?: BeforeWrite): Promise<Published> {
     if (socialBlockers().length) return { outcome: 'REJECTED', code: 'LIVE_DISABLED' };
+    if (beforeWrite) {
+      try { const problem = await this.ready(account); if (problem) return problem; } catch (error) { return MetaProvider.refusal(error, false); }
+      const refused = await beforeWrite();
+      if (refused) return refused;
+    }
     try {
       const body = await this.call('POST', numeric.parse(account.id) + '/media_publish', { creation_id: numeric.parse(containerId) }, account.token);
       const answer = z.object({ id: numeric }).safeParse(body);

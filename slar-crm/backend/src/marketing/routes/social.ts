@@ -3,11 +3,11 @@ import multer from 'multer';
 import { AuthenticatedRequest } from '../../middlewares/auth';
 import { authorized, Permission, requireScope } from '../services/access';
 import type { Run } from '../services/emails';
-import { connectAccounts, disconnectAccount, finishSignIn, listAccounts, socialStatus, startConnection } from '../services/social-accounts';
+import { connectAccounts, disconnectAccount, finishSignIn, listAccounts, metaConnectionContext, socialStatus, startConnection } from '../services/social-accounts';
 import { maxImageBytes } from '../services/social-image';
 import { addMedia, getMedia, listMedia, mediaBytes, mediaQuery } from '../services/social-media';
 import { cancelPost, createPost, duplicatePost, editPost, getPost, listPosts, postMetrics, postQuery, previewPost, submitPost } from '../services/social-posts';
-import { dryRunPost } from '../services/social-publishing';
+import { dryRunPost, manualEligibility, manualPublication, reconcileManual } from '../services/social-publishing';
 import { challenge, receiveNotice } from '../services/social-webhook';
 import { failure, safeError } from '../utils/errors';
 import { uuid, validate } from '../validation/common';
@@ -34,11 +34,11 @@ const receive: RequestHandler = (req: AuthenticatedRequest, res, next) => {
 };
 
 export const socialRoutes = Router();
-socialRoutes.get('/social/configuration', route(scope, 'MARKETING_VIEW', false, async () => socialStatus()));
+socialRoutes.get('/social/configuration', route(scope, 'MARKETING_VIEW', false, async ctx => socialStatus(ctx)));
 socialRoutes.get('/social/accounts', route(scope, 'MARKETING_VIEW', false, listAccounts));
-socialRoutes.post('/social/accounts/connect', route(scope, 'MARKETING_MANAGE', true, (ctx, _q, _id, body) => startConnection(ctx, body), 201));
-socialRoutes.post('/social/accounts/callback', steps('MARKETING_MANAGE', (run, req) => finishSignIn(run, req.body)));
-socialRoutes.post('/social/accounts', route(scope, 'MARKETING_MANAGE', true, (ctx, _q, _id, body) => connectAccounts(ctx, body), 201));
+socialRoutes.post('/social/accounts/connect', route(scope, 'MARKETING_MANAGE', true, (ctx, _q, _id, body) => startConnection(metaConnectionContext(ctx), body), 201));
+socialRoutes.post('/social/accounts/callback', steps('MARKETING_MANAGE', (run, req) => finishSignIn(work => run(ctx => work(metaConnectionContext(ctx))), req.body)));
+socialRoutes.post('/social/accounts', route(scope, 'MARKETING_MANAGE', true, (ctx, _q, _id, body) => connectAccounts(metaConnectionContext(ctx), body), 201));
 socialRoutes.post('/social/accounts/:id/disconnect', route(scope, 'MARKETING_MANAGE', true, (ctx, _q, id, body) => disconnectAccount(ctx, id, body)));
 
 socialRoutes.get('/social/media', route(mediaQuery, 'MARKETING_VIEW', false, listMedia));
@@ -64,7 +64,10 @@ socialRoutes.post('/social/posts/:id/duplicate', route(scope, 'MARKETING_MANAGE'
 socialRoutes.get('/social/posts/:id/preview', route(scope, 'MARKETING_VIEW', false, (ctx, _q, id) => previewPost(ctx, id)));
 socialRoutes.post('/social/posts/:id/submit', route(scope, 'MARKETING_MANAGE', true, (ctx, _q, id, body) => submitPost(ctx, id, body)));
 socialRoutes.post('/social/posts/:id/cancel', route(scope, 'MARKETING_MANAGE', true, (ctx, _q, id, body) => cancelPost(ctx, id, body)));
-// There is no address for a real publication. This one always uses the synthetic provider.
+socialRoutes.get('/social/posts/:id/manual', route(scope, 'MARKETING_VIEW', false, (ctx, _q, id) => manualEligibility(ctx, id)));
+socialRoutes.post('/social/posts/:id/manual', steps('MARKETING_MANAGE', (run, req) => manualPublication(run, validate(uuid, req.params.id), req.body)));
+socialRoutes.post('/social/posts/:id/manual/reconcile', steps('MARKETING_MANAGE', (run, req) => reconcileManual(run, validate(uuid, req.params.id), req.body)));
+// Simulation always uses the synthetic provider.
 socialRoutes.post('/social/posts/:id/dry-run', steps('MARKETING_MANAGE', (run, req) => dryRunPost(run, validate(uuid, req.params.id), req.body)));
 
 export const publicSocialRoutes = Router();

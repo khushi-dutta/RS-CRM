@@ -10,13 +10,14 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const results=[],external=[];
 function check(name,ok,info=''){results.push({name,ok:!!ok,info});console.log((ok?'PASS ':'FAIL ')+name+(info!==''?' :: '+(typeof info==='string'?info:JSON.stringify(info)):''))}
 async function launch(){
- if(!/@127\.0\.0\.1:55439\/rs_crm_phase(?:[6789]|10|11|12b?)_dashboard_test$/.test(process.env.DATABASE_URL??'')||!process.env.PHASE6_FIXTURE_PASSWORD)throw Error('Isolated Phase 6 environment required');
+ if(!/@127\.0\.0\.1:55439\/rs_crm_phase(?:[6789]|10|11|12b?|13b)_dashboard_test$/.test(process.env.DATABASE_URL??'')||!process.env.PHASE6_FIXTURE_PASSWORD)throw Error('Isolated Phase 6 environment required');
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'p6b-'));
  const proc=spawn('C:/Program Files/Google/Chrome/Application/chrome.exe',['--headless=new','--remote-debugging-port=0','--user-data-dir='+dir,'--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-component-update','--disable-sync','--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1','--window-size=1440,900','about:blank'],{stdio:'ignore'});
  const f=path.join(dir,'DevToolsActivePort');for(let i=0;i<100&&!fs.existsSync(f);i++)await sleep(100);await sleep(200);
  const [port,p]=fs.readFileSync(f,'utf8').split('\n');
  const ws=new WebSocket('ws://127.0.0.1:'+port+p.trim());await new Promise((r,j)=>{ws.onopen=r;ws.onerror=j});
  let n=0;const wait=new Map(),pages=new Map();
+ ws.onclose=()=>{for(const pending of wait.values())pending[1](Error('Chrome closed'));wait.clear()};
  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id){const w=wait.get(m.id);wait.delete(m.id);m.error?w[1](Error(m.error.message)):w[0](m.result)}else pages.get(m.sessionId)?.on(m.method,m.params)};
  const send=(method,params={},sessionId)=>new Promise((r,j)=>{const id=++n;wait.set(id,[r,j]);ws.send(JSON.stringify({id,method,params,sessionId}))});
  async function page(name){
@@ -29,7 +30,7 @@ async function launch(){
   await P.s('Emulation.setLocaleOverride',{locale:'en-IN'}).catch(()=>{});
   await P.view(1440,900);return P;
  }
- return {page,close:async()=>{try{await send('Browser.close')}catch{}await sleep(500);try{proc.kill()}catch{}try{fs.rmSync(dir,{recursive:true,force:true})}catch{}}};
+ return {page,close:async()=>{try{await Promise.race([send('Browser.close'),sleep(2000)])}catch{}await sleep(500);try{proc.kill()}catch{}try{fs.rmSync(dir,{recursive:true,force:true})}catch{}}};
 }
 const helpers=`(()=>{const vis=e=>{const r=e.getBoundingClientRect(),c=getComputedStyle(e);return r.width>0&&r.height>0&&c.visibility!=='hidden'&&c.display!=='none'&&!e.closest('.ant-drawer-content-wrapper-hidden')};
 const norm=s=>(s||'').replace(/\\s+/g,' ').trim();
