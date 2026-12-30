@@ -5,6 +5,25 @@ import { sanitizeTemplateHtml } from './template-html';
 
 type Props = { id?: string; value?: string; onChange?: (html: string) => void };
 
+function snapshotHtml(root: HTMLElement) {
+  const snapshot = root.cloneNode(true) as HTMLElement;
+  snapshot.querySelectorAll('.ql-ui').forEach(element => element.remove());
+  for (const list of snapshot.querySelectorAll('ol:has(> li[data-list])')) {
+    let group: HTMLOListElement | HTMLUListElement | undefined;
+    for (const item of Array.from(list.children)) {
+      const tag = item.getAttribute('data-list') === 'bullet' ? 'ul' : 'ol';
+      if (group?.tagName.toLowerCase() !== tag) {
+        group = document.createElement(tag);
+        list.before(group);
+      }
+      item.removeAttribute('data-list');
+      group.append(item);
+    }
+    list.remove();
+  }
+  return sanitizeTemplateHtml(snapshot.innerHTML);
+}
+
 export function TemplateRichText({ id, value = '', onChange }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const instance = useRef<Quill | null>(null);
@@ -30,7 +49,7 @@ export function TemplateRichText({ id, value = '', onChange }: Props) {
     if (id) editor.root.id = id;
 
     const change = () => {
-      const html = editor.getLength() === 1 ? '' : sanitizeTemplateHtml(editor.getSemanticHTML());
+      const html = editor.getLength() === 1 ? '' : snapshotHtml(editor.root);
       currentValue.current = html;
       notify.current?.(html);
     };
