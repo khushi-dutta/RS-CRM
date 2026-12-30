@@ -7,27 +7,35 @@ export const saveProject = async (req: Request, res: Response) => {
     const userId = (req as any).user?.id;
     if (!userId) return res.status(401).json({ success: false, error: { message: 'Unauthorized' } });
 
-    const { id, name, lat, lng, designData } = req.body;
+    const { id, draftId, name, lat, lng, designData } = req.body;
 
     // Validate
-    if (!lat || !lng || !designData) {
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || !designData) {
       return res.status(400).json({ success: false, error: { message: 'lat, lng, and designData are required' } });
     }
 
-    let project;
+    if (id != null && typeof id !== 'string') {
+      return res.status(400).json({ success: false, error: { message: 'Invalid project ID' } });
+    }
 
-    if (id) {
-      // Update existing project
-      const existing = await prisma.solarProject.findUnique({ where: { id } });
-      if (!existing) {
-        return res.status(404).json({ success: false, error: { message: 'Project not found' } });
-      }
+    // A client-generated draft ID lets a retry find a project created before a response was lost.
+    if (draftId !== undefined && (typeof draftId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(draftId))) {
+      return res.status(400).json({ success: false, error: { message: 'Invalid draft ID' } });
+    }
+    const projectId = id || draftId;
+    const existing = projectId ? await prisma.solarProject.findUnique({ where: { id: projectId } }) : null;
+    if (id && !existing) {
+      return res.status(404).json({ success: false, error: { message: 'Project not found' } });
+    }
+
+    let project;
+    if (existing) {
       if (existing.createdById !== userId) {
         return res.status(403).json({ success: false, error: { message: 'Forbidden: You do not own this project' } });
       }
 
       project = await prisma.solarProject.update({
-        where: { id },
+        where: { id: existing.id },
         data: {
           name: name || existing.name,
           lat,
@@ -39,6 +47,7 @@ export const saveProject = async (req: Request, res: Response) => {
       // Create new project
       project = await prisma.solarProject.create({
         data: {
+          ...(draftId ? { id: draftId } : {}),
           name: name || `Untitled Project - ${new Date().toLocaleDateString()}`,
           lat,
           lng,

@@ -3,6 +3,8 @@
 // =============================================================================
 
 import { create } from 'zustand';
+import { api } from '../../../lib/api';
+import { useAuthStore } from '../../../store/authStore';
 import { message } from 'antd';
 import type {
   ToolType, ViewMode, DesignRoof, DesignObstruction, DesignSubArray,
@@ -125,6 +127,9 @@ interface DesignStoreState {
   // Auto-save
   isDirty: boolean;
   lastSaved: string | null;
+  isSaving: boolean;
+  saveError: string | null;
+  draftId?: string;
 
   // Solar access
   solarAccessRun: boolean;
@@ -288,7 +293,7 @@ interface DesignStoreState {
 
   // Save/Load
   saveDesign: () => Promise<void>;
-  loadDesign: (designId: string) => Promise<void>;
+  loadDesign: (designId: string, signal?: AbortSignal) => Promise<boolean>;
   duplicateElement?: () => void;
   exportJSON: () => string;
   exportPVsystLayout: () => string;
@@ -309,6 +314,19 @@ function getDesignData(state: DesignStoreState): DesignData {
     elevationMarkers: state.elevationMarkers,
   };
 }
+
+type SavedDesignData = DesignData & {
+  projectConfig?: DesignStoreState['projectConfig'];
+  site?: { address: string; elevation: number } | null;
+};
+
+type ProjectResponse = {
+  success: boolean;
+  data: { project: { id: string; name: string; lat: number; lng: number; designData: SavedDesignData } };
+};
+
+let persistenceVersion = 0;
+let activeSave: AbortController | undefined;
 
 // ─── Create Store ────────────────────────────────────────────────────────────
 
@@ -361,6 +379,9 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
   // Auto-save
   isDirty: false,
   lastSaved: null,
+  isSaving: false,
+  saveError: null,
+  draftId: undefined,
 
   // Solar access
   solarAccessRun: false,
@@ -795,7 +816,12 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
   // ─── Location ────────────────────────────────────────────────────────────
 
   setLocationData: (data) => {
-    set({ locationData: data, projectOrigin: data ? { lat: data.lat, lng: data.lng, alt: data.elevation } : null });
+    set(s => ({
+      locationData: data,
+      projectOrigin: data ? { lat: data.lat, lng: data.lng, alt: data.elevation } : null,
+      isDirty: s.isDirty || !!s.projectId,
+      saveError: null,
+    }));
     get().pushHistory();
   },
   setProjectOrigin: (origin) => {
@@ -803,7 +829,7 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
     get().pushHistory();
   },
   setProjectConfig: (config) => {
-    set({ projectConfig: config });
+    set(s => ({ projectConfig: config, isDirty: s.isDirty || !!s.projectId }));
   },
 
   // ─── Sun simulation ──────────────────────────────────────────────────────
@@ -995,75 +1021,86 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
 
   saveDesign: async () => {
     const s = get();
-    const data = getDesignData(s);
+    if (s.isSaving) return;
+    const ownerId = useAuthStore.getState().user?.id;
+    const lat = s.locationData?.lat ?? s.lat;
+    const lng = s.locationData?.lng ?? s.lng;
+    if (lat === undefined || lng === undefined) {
+      set({ saveError: 'Select a site location before saving.' });
+      return;
+    }
+
+    const version = persistenceVersion;
+    const stillCurrent = () => version === persistenceVersion && ownerId === useAuthStore.getState().user?.id;
+    const draftId = s.projectId ? undefined : s.draftId ?? crypto.randomUUID();
+    const designData: SavedDesignData = {
+      ...getDesignData(s),
+      projectConfig: s.projectConfig,
+      site: s.locationData && { address: s.locationData.address, elevation: s.locationData.elevation },
+    };
+    const controller = new AbortController();
+    activeSave = controller;
+    set({ isSaving: true, saveError: null, draftId });
     try {
-      const authHeader = {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${localStorage.getItem('token') || ''}`
-      };
-      const res = await fetch((import.meta.env.VITE_API_URL || 'http://localhost:4000/api') + '/solar-projects', {
-        method: 'POST',
-        headers: authHeader,
-        body: JSON.stringify({
-          id: s.projectId,
-          name: s.projectName,
-          lat: s.lat,
-          lng: s.lng,
-          designData: data
-        })
-      });
-      const json = await res.json();
-      if (json.success) {
-        set({
-          projectId: json.data.project.id,
-          projectName: json.data.project.name,
-          isDirty: false,
-          lastSaved: new Date().toISOString()
-        });
-      }
-    } catch (e) {
-      console.error('Failed to save project to cloud', e);
-      const key = 'solar_design_fallback';
-      localStorage.setItem(key, JSON.stringify(data));
-      set({ isDirty: false, lastSaved: new Date().toISOString() });
+      const { data } = await api.post<ProjectResponse>('/solar-projects', {
+        id: s.projectId, draftId, name: s.projectName, lat, lng, designData,
+      }, { signal: controller.signal });
+      if (!data.success) throw new Error('Save rejected');
+      if (!stillCurrent()) return;
+
+      const project = data.data.project;
+      const current = get();
+      // Keep any edits made while the server was saving the previous snapshot.
+      const currentDesign = getDesignData(current);
+      const changed = (Object.keys(currentDesign) as (keyof DesignData)[]).some(key => currentDesign[key] !== designData[key])
+        || current.projectConfig !== s.projectConfig || current.locationData !== s.locationData;
+      set({ projectId: project.id, projectName: project.name, draftId: undefined, isDirty: changed, lastSaved: new Date().toISOString() });
+    } catch {
+      if (stillCurrent()) set({ saveError: 'The design could not be saved. Check your connection or sign in again, then retry.' });
+    } finally {
+      if (activeSave === controller) activeSave = undefined;
+      if (version === persistenceVersion) set({ isSaving: false });
     }
   },
 
-  loadDesign: async (designId) => {
+  loadDesign: async (designId, signal) => {
+    const ownerId = useAuthStore.getState().user?.id;
     try {
-      const authHeader = { 'Authorization': `Bearer ${localStorage.getItem('token') || ''}` };
-      const res = await fetch((import.meta.env.VITE_API_URL || 'http://localhost:4000/api') + `/solar-projects/${designId}`, {
-        headers: authHeader
+      const { data } = await api.get<ProjectResponse>('/solar-projects/' + encodeURIComponent(designId), { signal });
+      if (!data.success || signal?.aborted || ownerId !== useAuthStore.getState().user?.id) return false;
+
+      const project = data.data.project;
+      const design = project.designData;
+      const elevation = design.site?.elevation ?? 0;
+      const address = design.site?.address ?? '';
+      persistenceVersion++;
+      set({
+        ...getDesignData({ ...useDesignStore.getInitialState(), ...design }),
+        projectId: project.id,
+        projectName: project.name,
+        projectConfig: design.projectConfig ?? null,
+        lat: project.lat,
+        lng: project.lng,
+        locationData: { address, lat: project.lat, lng: project.lng, elevation, imageUrl: '' },
+        projectOrigin: { lat: project.lat, lng: project.lng, alt: elevation },
+        isDirty: false,
+        lastSaved: null,
+        isSaving: false,
+        saveError: null,
+        draftId: undefined,
+        selectedIds: [],
+        selectedType: null,
+        drawingVertices: [],
+        isDrawing: false,
+        history: [],
+        historyIndex: -1,
       });
-      const json = await res.json();
-      if (json.success) {
-        const p = json.data.project;
-        const data: DesignData = p.designData;
-        set({
-          ...data,
-          projectId: p.id,
-          projectName: p.name,
-          lat: p.lat,
-          lng: p.lng,
-          isDirty: false,
-          history: [],
-          historyIndex: -1,
-        });
-      }
-    } catch (e) {
-      console.error('Failed to load project from cloud', e);
-      const key = 'solar_design_' + designId;
-      const raw = localStorage.getItem(key);
-      if (raw) {
-         set({
-            ...JSON.parse(raw),
-            isDirty: false,
-            history: [],
-            historyIndex: -1
-         });
-      }
+      return true;
+    } catch {
+      return false;
     }
   },
+
 
   exportJSON: () => {
     const s = get();
@@ -1122,3 +1159,15 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
     }
   },
 }));
+
+// Keep a draft across navigation for the same user, but never expose it to another session.
+let studioOwnerId = useAuthStore.getState().user?.id;
+useAuthStore.subscribe(({ user }) => {
+  if (user?.id !== studioOwnerId) activeSave?.abort();
+  if (!user || user.id === studioOwnerId) return;
+  if (studioOwnerId) {
+    persistenceVersion++;
+    useDesignStore.setState(useDesignStore.getInitialState());
+  }
+  studioOwnerId = user.id;
+});

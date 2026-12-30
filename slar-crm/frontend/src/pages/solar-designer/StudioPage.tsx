@@ -3,7 +3,7 @@
 // =============================================================================
 
 import { useEffect, lazy, Suspense, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { useDesignStore } from '../../components/solar-studio/store/designStore';
 import { useKeyboardShortcuts } from '../../components/solar-studio/hooks/useKeyboardShortcuts';
 import TopBar from '../../components/solar-studio/toolbar/TopBar';
@@ -22,33 +22,47 @@ const ThreeJSView = lazy(() => import('../../components/solar-studio/views/Three
 export default function StudioPage() {
   const { designId } = useParams<{ designId: string }>();
   const store = useDesignStore();
+  const { projectId, isDirty, isSaving, saveError, saveDesign, loadDesign } = store;
+  const navigate = useNavigate();
   const [showLocationSelector, setShowLocationSelector] = useState(false);
+  const [failedLoad, setFailedLoad] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const openingDesign = !!designId && designId !== projectId;
 
   // Keyboard shortcuts
   useKeyboardShortcuts();
 
-  // Load design on mount
   useEffect(() => {
-    if (designId) {
-      store.loadDesign(designId);
-    } else {
-      store.setLocationData(null);
-    }
-    
-    if (!useDesignStore.getState().locationData) {
-      setShowLocationSelector(true);
-    }
-  }, [designId]);
+    if (!designId || !openingDesign) return;
+    const controller = new AbortController();
+    setFailedLoad(null);
+    void loadDesign(designId, controller.signal).then(loaded => {
+      if (!loaded && !controller.signal.aborted) setFailedLoad(designId);
+    });
+    return () => controller.abort();
+  }, [designId, openingDesign, loadDesign, loadAttempt]);
 
-  // Auto-save debounce
   useEffect(() => {
-    if (!store.isDirty) return;
-    const timer = setTimeout(() => {
-      store.saveDesign();
-    }, 3000);
+    if (!designId && projectId) navigate('/studio/' + projectId, { replace: true });
+    if (!designId && !projectId && !useDesignStore.getState().locationData) setShowLocationSelector(true);
+  }, [designId, projectId, navigate]);
+
+  useEffect(() => {
+    if (!isDirty || isSaving || saveError || openingDesign) return;
+    const timer = setTimeout(() => void saveDesign(), 3000);
     return () => clearTimeout(timer);
-  }, [store.isDirty, store.roofs, store.obstructions, store.subArrays,
-      store.inverters, store.dimensions, store.textBlocks]);
+  }, [isDirty, isSaving, saveError, openingDesign, saveDesign, store.roofs, store.obstructions, store.subArrays,
+    store.inverters, store.dimensions, store.textBlocks, store.locationData, store.projectConfig]);
+
+  useEffect(() => {
+    if (!isDirty && !isSaving) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [isDirty, isSaving]);
 
   const handleLocationSelect = (data: { address: string; lat: number; lng: number; elevation: number; imageUrl: string }) => {
     console.log('Location selected:', data);
@@ -57,9 +71,22 @@ export default function StudioPage() {
     setShowLocationSelector(false);
   };
 
+  if (openingDesign) {
+    return (
+      <div className="p-6" role={failedLoad === designId ? 'alert' : 'status'}>
+        {failedLoad === designId ? (
+          <>
+            <p>The design could not be opened. Check your connection or project access.</p>
+            <button type="button" onClick={() => setLoadAttempt(attempt => attempt + 1)}>Retry</button>
+          </>
+        ) : 'Opening design…'}
+      </div>
+    );
+  }
+
   return (
     <div className="studio-container">
-      {!store.projectConfig && <ProjectSetupWizard />}
+      {!store.projectConfig && !projectId && <ProjectSetupWizard />}
       
       {store.projectConfig && showLocationSelector && (
         <LocationSelector

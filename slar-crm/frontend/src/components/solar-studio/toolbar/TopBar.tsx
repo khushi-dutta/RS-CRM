@@ -136,9 +136,12 @@ export default function TopBar({ onOpenLocationSelector }: { onOpenLocationSelec
             </span>
           </>
         )}
+        {store.isSaving && <span role="status">Saving…</span>}
+        {store.saveError && <span role="alert">{store.saveError}</span>}
         {store.isDirty && (
           <span style={{ color: '#f59e0b', fontSize: 10 }}>● unsaved</span>
         )}
+        {store.lastSaved && !store.isDirty && !store.isSaving && !store.saveError && <span role="status">Saved</span>}
       </div>
 
       <div className="studio-topbar-center">
@@ -209,6 +212,7 @@ export default function TopBar({ onOpenLocationSelector }: { onOpenLocationSelec
         <button
           className="topbar-action-btn save-btn"
           onClick={() => store.saveDesign()}
+          disabled={store.isSaving}
           title="Save Design (Ctrl+S)"
         >
            Save

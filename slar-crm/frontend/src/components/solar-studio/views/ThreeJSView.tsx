@@ -4,7 +4,7 @@
 
 import { useMemo, useState, Suspense, useRef, useEffect } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { OrbitControls, PerspectiveCamera, Sky, Environment, Text as DreiText, Line as DreiLine } from '@react-three/drei';
+import { OrbitControls, PerspectiveCamera, Sky, Text as DreiText, Line as DreiLine } from '@react-three/drei';
 import * as THREE from 'three';
 import earcut from 'earcut';
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
@@ -209,7 +209,6 @@ export default function ThreeJSView() {
       <Canvas shadows dpr={[1, 2]}
         gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping }}>
         <Suspense fallback={null}>
-          <Environment preset="city" />
           <Sky sunPosition={[-1, 0, 1]} inclination={0.2} azimuth={0.25} />
           <PerspectiveCamera makeDefault fov={45} position={[20, 25, 30]} />
           <OrbitControls 
