@@ -11,6 +11,8 @@ import { Templates } from './Templates';
 import { Emails, EmailStatus } from './Emails';
 import { Schedules } from './Schedules';
 import { SocialPosts } from './SocialPosts';
+import { ContentStudio } from './ContentStudio';
+import { MarketingAnalytics } from './MarketingAnalytics';
 import { SocialStatus } from './SocialAccounts';
 import { useScoped } from './library-api';
 import { z } from 'zod';
@@ -120,6 +122,8 @@ function Workspace({ access, slug }: { access: Access; slug: string }) {
       : slug === 'emails' ? owner ? <Emails key={owner} owner={owner} access={access} /> : <Card>{missing}</Card>
       : slug === 'campaigns' ? owner ? <Schedules key={owner} owner={owner} access={access} /> : <Card>{missing}</Card>
       : slug === 'social-posts' ? owner ? <SocialPosts key={owner} owner={owner} access={access} /> : <Card>{missing}</Card>
+      : slug === 'content-studio' ? owner ? <ContentStudio key={owner} owner={owner} access={access} /> : <Card>{missing}</Card>
+      : slug === 'analytics' ? owner ? <MarketingAnalytics key={owner} owner={owner} access={access} /> : <Card>{missing}</Card>
       : slug === 'templates' ? owner ? <Templates key={owner} owner={owner} access={access} /> : <Card>{missing}</Card> : phase ? <Card>
       <EmptyState icon={<Icon size={22} />} title={t('phase', { phase })} description={t(slug + 'Info')}
         actionLabel={t('back')} onAction={() => navigate(base)} />

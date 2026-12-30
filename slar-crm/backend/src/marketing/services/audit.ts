@@ -4,6 +4,7 @@ import { Context, requireScope } from './access';
 import { auditQuery, eventActions, discountActions, approvalActions, audienceActions, consentActions, templateActions, campaignActions, deliveryActions, socialAccountActions, mediaActions,
   postActions, publicationActions, scheduleActions, reminderActions, controlActions, uuid } from '../validation/common';
 import { failure } from '../utils/errors';
+import { notifyScheduleEvent, notifyStudioApproval } from './studio-notifications';
 
 // Add an explicit action and a matching safe projection with each future operation.
 export function auditMetadata(input: unknown) {
@@ -42,8 +43,9 @@ export async function recordDiscount(ctx: Context, entityId: string, action: typ
     action, entityType: 'MarketingPromotion', entityId, changes: auditMetadata({ ownership: ctx.dealerId ? 'DEALER' : 'COMPANY' }) } });
 }
 export async function recordApproval(ctx: Context, entityId: string, action: typeof approvalActions[number]) {
-  await ctx.tx.marketingAuditLog.create({ data: { actorId: ctx.actorId, scopeId: ctx.scopeId,
+  const event = await ctx.tx.marketingAuditLog.create({ data: { actorId: ctx.actorId, scopeId: ctx.scopeId,
     action, entityType: 'MarketingApproval', entityId, changes: auditMetadata({ ownership: ctx.dealerId ? 'DEALER' : 'COMPANY' }) } });
+  await notifyStudioApproval(ctx, event);
 }
 
 const library = { MarketingAudience: audienceActions, MarketingConsent: consentActions, MarketingTemplate: templateActions } as const;
@@ -80,7 +82,8 @@ type Automation = typeof automation;
 // The actor is absent when the scheduler caused the change.
 export async function recordSchedule<T extends keyof Automation>(tx: Prisma.TransactionClient, scopeId: string, actorId: string | null, entityType: T, entityId: string,
   action: Automation[T][number]) {
-  await tx.marketingAuditLog.create({ data: { actorId, scopeId, action, entityType, entityId, changes: auditMetadata({ ownership: scopeId === 'company' ? 'COMPANY' : 'DEALER' }) } });
+  const event = await tx.marketingAuditLog.create({ data: { actorId, scopeId, action, entityType, entityId, changes: auditMetadata({ ownership: scopeId === 'company' ? 'COMPANY' : 'DEALER' }) } });
+  await notifyScheduleEvent(tx, event);
 }
 
 export async function listAudit(ctx: Context, query: z.output<typeof auditQuery>) {

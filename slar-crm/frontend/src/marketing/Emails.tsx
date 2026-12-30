@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Badge, Button, Card, ConfirmModal, KpiCard, SlideOverDrawer } from '../components/ui';
 import { Language6 } from './Discounts';
 import { localTime, useDiscountList } from './discounts-api';
@@ -259,7 +259,11 @@ export function Emails({ owner, access }: Workspace) {
   const [search, setSearch] = useState('');
   const [stage, setStage] = useState('');
   const [page, setPage] = useState(1);
-  const [selected, setSelected] = useState<{ id?: string }>();
+  const [searchParams] = useSearchParams();
+  const [selected, setSelected] = useState<{ id?: string } | undefined>(() => {
+    const draft = searchParams.get('draft');
+    return draft && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(draft) ? { id: draft } : undefined;
+  });
   const query = useScoped({ owner, access }, 'emails', pageOf(mail), { page, search: search.trim() || undefined, stage: stage || undefined });
   return <div className="space-y-4">
     <Metrics owner={owner} access={access} />

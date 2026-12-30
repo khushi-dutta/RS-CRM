@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Badge, Button, Card, ConfirmModal, KpiCard, SlideOverDrawer } from '../components/ui';
 import { Language6 } from './Discounts';
 import { localTime, useDiscountList } from './discounts-api';
@@ -221,7 +221,11 @@ export function SocialPosts({ owner, access }: Workspace) {
   const [stage, setStage] = useState('');
   const [platform, setPlatform] = useState('');
   const [page, setPage] = useState(1);
-  const [selected, setSelected] = useState<{ id?: string }>();
+  const [searchParams] = useSearchParams();
+  const [selected, setSelected] = useState<{ id?: string } | undefined>(() => {
+    const draft = searchParams.get('draft');
+    return draft && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(draft) ? { id: draft } : undefined;
+  });
   const query = useScoped({ owner, access }, 'social/posts', pageOf(post), { page, search: search.trim() || undefined, stage: stage || undefined, platform: platform || undefined });
   return <div className="space-y-4">
     <p role="note" className="m-0 rounded-lg border border-current/20 p-3 text-sm">{t('liveOff')}</p>

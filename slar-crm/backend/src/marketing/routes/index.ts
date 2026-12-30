@@ -10,6 +10,7 @@ import { discountRoutes } from './discounts';
 import { libraryRoutes } from './library';
 import { emailRoutes, publicEmailRoutes } from './emails';
 import { scheduleRoutes } from './schedules';
+import { studioRoutes } from './studio';
 import { publicSocialRoutes, socialRoutes } from './social';
 import { auditAction, auditQuery, empty, scopeKey, uuid, validate } from '../validation/common';
 import { failure, safeError } from '../utils/errors';
@@ -86,6 +87,7 @@ router.use(libraryRoutes);
 router.use(emailRoutes);
 router.use(socialRoutes);
 router.use(scheduleRoutes);
+router.use(studioRoutes);
 export default router;
 
 // Express parses JSON before routing. Never echo parser diagnostics or request fragments.
