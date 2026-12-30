@@ -1,0 +1,19 @@
+{
+  "scopeId": "<APPROVED_CRM_SCOPE>",
+  "publishers": [
+    "<NAMED_PUBLISHER_UUID>"
+  ],
+  "accountManagers": [
+    "<NAMED_ACCOUNT_MANAGER_UUID>"
+  ],
+  "destinations": [
+    {
+      "platform": "FACEBOOK",
+      "id": "<APPROVED_FACEBOOK_TEST_PAGE_ID>",
+      "format": "TEXT"
+    }
+  ],
+  "startsAt": "<APPROVED_START_ISO_8601_WITH_OFFSET>",
+  "endsAt": "<APPROVED_END_ISO_8601_WITH_OFFSET>",
+  "maxPublications": 1
+}

@@ -1,0 +1,143 @@
+name: rscrm-staging
+
+x-app-build: &app-build
+  context: ../..
+  dockerfile: deploy/staging/Dockerfile
+  args:
+    STAGING_ORIGIN: ${STAGING_ORIGIN:?Set the exact external HTTPS staging origin}
+    NGINX_IMAGE: ${STAGING_NGINX_IMAGE:-nginx:1.30.9-alpine}
+
+services:
+  postgres:
+    image: ${STAGING_POSTGRES_IMAGE:-postgres:16.16-bookworm}
+    environment:
+      POSTGRES_DB: rscrm_staging
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_bootstrap_password
+    secrets:
+      - postgres_bootstrap_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "rscrm_staging"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: ${STAGING_REDIS_IMAGE:-redis:7.2.17-alpine}
+    command: ["redis-server", "--bind", "0.0.0.0", "--protected-mode", "yes", "--aclfile", "/run/secrets/redis_acl", "--appendonly", "yes", "--appendfsync", "everysec", "--save", "900 1", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    secrets:
+      - redis_acl
+    volumes:
+      - redis_data:/data
+    networks: [data]
+    restart: unless-stopped
+
+  migrate:
+    profiles: [tools]
+    build:
+      <<: *app-build
+      target: verification
+    env_file:
+      - path: ${STAGING_MIGRATION_ENV_FILE:?Set the external migration environment file}
+        format: raw
+    command: ["sh", "-ec", "node deploy/staging/env-check.cjs migrate && exec node node_modules/prisma/build/index.js migrate deploy --schema backend/prisma/schema.prisma"]
+    networks: [data]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  backend:
+    build:
+      <<: *app-build
+      target: backend
+    env_file:
+      - path: ${STAGING_BACKEND_ENV_FILE:?Set the external backend environment file}
+        format: raw
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      FRONTEND_URL: ${STAGING_ORIGIN:?Set the exact external HTTPS staging origin}
+      BACKEND_URL: ${STAGING_ORIGIN:?Set the exact external HTTPS staging origin}
+      TRUST_PROXY: "1"
+      DISABLE_REDIS: "false"
+      AI_VOICE_ENABLED: "false"
+      MARKETING_ENABLED: "true"
+      MARKETING_SOCIAL_ENABLED: "true"
+      MARKETING_DRY_RUN: "true"
+      MARKETING_META_LIVE_ENABLED: "false"
+      MARKETING_META_PILOT: ""
+      MARKETING_META_APP_ID: ""
+      MARKETING_META_APP_SECRET: ""
+      MARKETING_META_REDIRECT_URI: ""
+      MARKETING_META_WEBHOOK_VERIFY_TOKEN: ""
+      MARKETING_SCHEDULER_ENABLED: "false"
+      MARKETING_EMAIL_ENABLED: "false"
+      MARKETING_AI_ENABLED: "false"
+      MARKETING_AI_MOCK: "false"
+      MARKETING_QUEUE_PREFIX: "rscrm-staging"
+      MARKETING_SENDGRID_API_KEY: ""
+      SENDGRID_API_KEY: ""
+      SENDGRID_WEBHOOK_VERIFICATION_KEY: ""
+      MARKETING_SENDGRID_WEBHOOK_KEYS: ""
+      OPENROUTER_API_KEY: ""
+      META_WHATSAPP_TOKEN: ""
+      META_PHONE_NUMBER_ID: ""
+      META_WHATSAPP_APP_SECRET: ""
+      BLAND_AI_API_KEY: ""
+      AWS_EC2_METADATA_DISABLED: "true"
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [upstream, data]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "node", "/app/deploy/staging/readiness.cjs"]
+      interval: 20s
+      timeout: 8s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  proxy:
+    build:
+      <<: *app-build
+      target: frontend
+    ports:
+      - "127.0.0.1:${STAGING_HTTPS_PORT:-8443}:443"
+    secrets:
+      - tls_cert
+      - tls_key
+    networks: [edge, upstream]
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+secrets:
+  postgres_bootstrap_password:
+    file: ${STAGING_POSTGRES_PASSWORD_FILE:?Set the external PostgreSQL bootstrap secret file}
+  redis_acl:
+    file: ${STAGING_REDIS_ACL_FILE:?Set the external Redis ACL file}
+  tls_cert:
+    file: ${STAGING_TLS_CERT_FILE:?Set the TLS certificate chain file}
+  tls_key:
+    file: ${STAGING_TLS_KEY_FILE:?Set the external TLS private key file}
+
+networks:
+  edge: {}
+  upstream:
+    internal: true
+  data:
+    internal: true
+
+volumes:
+  postgres_data:
+  redis_data:
