@@ -55,9 +55,10 @@ export async function findProposalForUser(user: JwtPayload, id: string) {
   return proposal;
 }
 
+/** The sales office sees every visit of its company or dealer; everyone else only the visits they go on themselves. */
 export function visitScope(user: JwtPayload) {
   const where: any = {};
-  if (user.role === UserRole.SALESPERSON || user.role === UserRole.INSTALLATION) where.assignedTo = user.id;
+  if (user.role === UserRole.SALESPERSON || !SALES_ROLES.includes(user.role)) where.assignedTo = user.id;
   if (user.dealerId) {
     where.OR = [{ lead: { dealerId: user.dealerId } }, { customer: { dealerId: user.dealerId } }];
   }

@@ -4,6 +4,7 @@ import { AuthenticatedRequest } from '../middlewares/auth';
 import { HttpError, findSalesperson, parseBookingTime, parsePageParams } from '../utils/access';
 import { nextCode, withUniqueRetry } from '../utils/codes';
 import { startOfIndiaDay } from '../utils/india-time';
+import { notifyLeadAssigned } from '../services/lead-notification.service';
 
 const findRawLeadForUser = async (req: AuthenticatedRequest) => {
   const where: any = { id: req.params.id };
@@ -377,6 +378,7 @@ export const convertToLead = async (req: AuthenticatedRequest, res: Response, ne
         return created;
       }),
     );
+    await notifyLeadAssigned(salesperson.id, req.user!.id, [lead]);
 
     res.status(201).json({ success: true, data: lead });
   } catch (err) { next(err); }

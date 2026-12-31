@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { requestLog } from '../../middlewares/logger';
+import { apiLimiter } from '../../middlewares/rateLimiter';
 import { app } from '../../index';
 import { prisma } from '../../lib/clients';
 import { generateAccessToken } from '../../utils/jwt';
@@ -51,12 +52,15 @@ db('Manual Meta pilot through authenticated HTTP routes and stubbed transport', 
     request(app)[method]('/api/marketing/' + path).set('Authorization', 'Bearer ' + generateAccessToken(actor))
       .set('X-Forwarded-For', '10.211.' + (counter >> 8) + '.' + (counter++ & 255)).query({ scopeId: requestedScope });
   const putConfig = (extra: Record<string, string> = {}) => f.settings({
-    ...liveSocial(), MARKETING_META_LIVE_ENABLED: 'true', MARKETING_META_PILOT: JSON.stringify(config),
+    ...liveSocial(), MARKETING_META_LIVE_ENABLED: 'true', MARKETING_META_MANUAL_PUBLISH_ENABLED: 'true',
+    MARKETING_META_PILOT: JSON.stringify(config),
     ...extra,
   });
   const starts = (ms: number) => new Date(ms).toISOString();
   beforeAll(f.start);
   beforeEach(async () => {
+    // Each case reuses the same fixture users with an independent request budget.
+    for (const actor of [f.admin, f.reviewer, f.foreign]) apiLimiter.resetKey('user:' + actor.id);
     await prisma.marketingDelivery.deleteMany({ where: scope });
     await prisma.marketingAutomationControl.deleteMany({ where: scope });
     clock = Date.now();
@@ -164,7 +168,7 @@ db('Manual Meta pilot through authenticated HTTP routes and stubbed transport', 
   const ready = (row: Awaited<ReturnType<typeof draft>>) => api('get', 'social/posts/' + row.id + '/manual');
 
   test.each([
-    ['dedicated flag', { MARKETING_META_LIVE_ENABLED: 'false' }, 503],
+    ['dedicated flag', { MARKETING_META_MANUAL_PUBLISH_ENABLED: 'false' }, 503],
     ['global flag', { MARKETING_ENABLED: 'false' }, 503],
     ['social flag', { MARKETING_SOCIAL_ENABLED: 'false' }, 503],
     ['dry-run flag', { MARKETING_DRY_RUN: 'true' }, 503],
@@ -215,6 +219,33 @@ db('Manual Meta pilot through authenticated HTTP routes and stubbed transport', 
     expect((await ready(exact).expect(200)).body.data.reason).toBe('PILOT_DESTINATION_DENIED');
     await publish(exact).expect(403);
     expect(graphWrites()).toEqual([]);
+  });
+
+  test.each(['unset', 'false'])('allows connection with publication %s and blocks all provider writes', async setting => {
+    if (setting === 'unset') delete process.env.MARKETING_META_MANUAL_PUBLISH_ENABLED;
+    else putConfig({ MARKETING_META_MANUAL_PUBLISH_ENABLED: setting });
+    const { body } = await api('get', 'social/configuration').expect(200);
+    expect(body.data).toMatchObject({ canConnectMeta: true, liveAvailable: false, liveState: 'DISABLED' });
+    const { facebook, instagram } = await accounts();
+    const text = await approve(await draft(facebook));
+    const image = await approve(await draft(instagram, true, 'INSTAGRAM'));
+    for (const post of [text, image]) {
+      expect((await ready(post).expect(200)).body.data).toMatchObject({ eligible: false, reason: 'DISABLED' });
+      await publish(post).expect(503);
+    }
+    expect(await prisma.marketingDelivery.count({ where: { ...scope, mode: 'LIVE' } })).toBe(0);
+    expect(graphWrites()).toEqual([]);
+  });
+
+  test('allows publishing with an existing account while new connections are disabled', async () => {
+    const { facebook } = await accounts();
+    const post = await approve(await draft(facebook));
+    putConfig({ MARKETING_META_LIVE_ENABLED: 'false' });
+    const { body } = await api('get', 'social/configuration').expect(200);
+    expect(body.data).toMatchObject({ canConnectMeta: false, liveAvailable: true });
+    await api('post', 'social/accounts/connect').send({}).expect(503);
+    await publish(post).expect(200);
+    expect(graphWrites().map(({ endpoint }) => endpoint)).toEqual([facebookId + '/feed']);
   });
 
   test('rejects synthetic and expired accounts before contacting the provider', async () => {
@@ -328,6 +359,8 @@ db('Manual Meta pilot through authenticated HTTP routes and stubbed transport', 
     expect(graphWrites().map(x => x.endpoint)).toEqual([instagramId + '/media', instagramId + '/media_publish']);
     expect(graphWrites()[1].fields.get('creation_id')).toBe('1823451');
     await publish(post).expect(409);
+    putConfig({ MARKETING_META_MANUAL_PUBLISH_ENABLED: 'false' });
+    expect((await ready(post).expect(200)).body.data.canReconcile).toBe(true);
     const reconcile = () => api('post', 'social/posts/' + post.id + '/manual/reconcile').send({});
     expect((await reconcile().expect(200)).body.data.live.state).toBe('UNCERTAIN');
     state = 'PUBLISHED';

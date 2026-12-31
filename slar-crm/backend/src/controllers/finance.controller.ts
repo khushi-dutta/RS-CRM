@@ -87,10 +87,11 @@ export const getReceivables = async (req: AuthenticatedRequest, res: Response) =
   try {
     const dealerFilter = req.user!.dealerId ? { dealerId: req.user!.dealerId } : {};
     
-    const invoices = await prisma.invoice.findMany({
+    const found = await prisma.invoice.findMany({
       where: await owedBy(dealerFilter),
       include: { customer: true }
     });
+    const invoices = found.map(({ customer: { aadhaarNumber: _aadhaar, ...customer }, ...invoice }) => ({ ...invoice, customer }));
 
     const now = new Date();
     const oneWeek = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
@@ -316,7 +317,7 @@ export const exportPayments = async (req: AuthenticatedRequest, res: Response) =
     const flatRecords = payments.map(p => ({
       customer_name: p.customer.name,
       amount: p.amount,
-      milestone: p.milestone,
+      milestone: p.amount < 0 ? 'REFUND' : p.milestone,
       status: p.mode,
       date: p.paymentDate?.toISOString().split('T')[0],
       reference: p.transactionRef

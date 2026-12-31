@@ -19,6 +19,7 @@ import {
   getFinanceSettings,
   requireCompanyProfile,
 } from './settings.service';
+import { cancelBookedLeadVisits, notifyCancelledVisits } from './visit.service';
 import { getPersistedPricing } from '../controllers/solar-config.controller';
 
 // HSN codes per item type
@@ -287,7 +288,7 @@ export async function closeDeal(user: JwtPayload, leadId: string, proposalId: st
     select: { id: true },
   });
 
-  const { customer, invoice } = await withUniqueRetry((attempt) =>
+  const { customer: created, invoice, completedVisits, cancelledVisits } = await withUniqueRetry((attempt) =>
     prisma.$transaction(async (tx) => {
       // This update locks the lead, so when two people close it together the second one stops here.
       const claimed = await tx.lead.updateMany({ where: { id: lead.id, customerId: null }, data: { status: 'WON' } });
@@ -384,9 +385,19 @@ export async function closeDeal(user: JwtPayload, leadId: string, proposalId: st
         ],
       });
 
-      return { customer, invoice };
+      // No sales outcome can be recorded after this, so a visit the salesperson is on ends here and later ones are off
+      const { count: completedVisits } = await tx.visit.updateMany({
+        where: { leadId: lead.id, status: 'CHECKED_IN' },
+        data: { status: 'COMPLETED' },
+      });
+      const cancelledVisits = await cancelBookedLeadVisits(tx, lead.id, userId, 'the deal was closed', now);
+
+      return { customer, invoice, completedVisits, cancelledVisits };
     }, { timeout: 15000 }),
   );
+
+  const { aadhaarNumber: _aadhaar, ...customer } = created;
+  await notifyCancelledVisits(cancelledVisits, userId, lead.name, 'the deal was closed');
 
   // PDFs come after the commit: they are slow, and a storage problem must not undo a closed deal.
   const { customerCode } = customer;
@@ -423,5 +434,5 @@ export async function closeDeal(user: JwtPayload, leadId: string, proposalId: st
   if (!invoicePdfUrl) warnings.push('The invoice PDF could not be saved to storage. You can still download it here.');
   if (!agreementPdfUrl) warnings.push('The agreement PDF could not be saved to storage and has to be made again.');
 
-  return { customer, invoice, invoicePdfUrl, agreementPdfUrl, netPayable, lineItems, warnings };
+  return { customer, invoice, invoicePdfUrl, agreementPdfUrl, netPayable, lineItems, warnings, completedVisits };
 }

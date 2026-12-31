@@ -246,6 +246,11 @@ const mockPrisma: any = {
     findMany: jest.fn(async ({ where, select }: any) => {
       return visits.filter((v) => matchWhere(v, where)).map((v) => pickSelect(v, select));
     }),
+    updateMany: jest.fn(async ({ where, data }: any) => {
+      const found = visits.filter((v) => matchWhere(v, where));
+      found.forEach((v) => Object.assign(v, data));
+      return { count: found.length };
+    }),
   },
   document: {
     create: jest.fn(async ({ data }: any) => {
@@ -626,7 +631,8 @@ describe('Phase 3: Money, Taxes, Subsidies, Overdue, Payroll & Petrol Claims', (
   test('petrol claims enforce one non-rejected claim per day and tag stops against real visits', async () => {
     const salesToken = tokenFor(users.get('sales-1'));
     const today = new Date();
-    const dateStr = today.toISOString().split('T')[0];
+    // The India day: the UTC one is still yesterday until 5:30 in the morning
+    const dateStr = new Date(today.getTime() + 5.5 * 3600_000).toISOString().split('T')[0];
 
     // Seed one checked-in visit at (18.5204, 73.8567) for sales-1 today
     visits.push({

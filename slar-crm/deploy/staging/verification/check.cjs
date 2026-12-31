@@ -53,7 +53,7 @@ function checkSuiteManifest() {
   const files = fs.readdirSync(path.join(backend, 'src'), { recursive: true })
     .map(file => 'src/' + file.split(path.sep).join('/'))
     .filter(file => /(?:^|\/)__tests__\/[^/]+\.test\.ts$/.test(file));
-  assert.equal(suites.length, 34);
+  assert.equal(suites.length, 35);
   assert.deepEqual(files.sort(), [...suites].sort(), 'The discovered files differ from the explicit baseline');
 
   const artifacts = fs.mkdtempSync(path.join(os.tmpdir(), 'rscrm-ci-'));

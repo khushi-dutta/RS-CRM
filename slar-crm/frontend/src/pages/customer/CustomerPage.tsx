@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useLocation, useParams, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Checkbox, Spin, Tooltip, message, Modal, Select, Input, InputNumber, DatePicker, Image, Form } from 'antd';
+import { Alert, Checkbox, Popconfirm, Spin, Tooltip, message, Modal, Select, Input, InputNumber, DatePicker, Image, Form } from 'antd';
 import {
   Phone,
   Pencil,
@@ -34,6 +34,7 @@ import type { ColumnsType } from 'antd/es/table';
 import { api } from '../../lib/api';
 import { ACCEPTED_FILES, errorText, fileProblem, openDocument, saveFile, uploadCustomerFiles } from '../../lib/documents';
 import { PAYMENT_MODES, PAYMENT_STAGES, isFutureDay, paymentDateForServer } from '../../lib/payments';
+import { futureOnly, notInThePast } from '../../lib/schedule';
 import { ScheduleVisitModal } from '../../components/ScheduleVisitModal';
 import { useAuthStore } from '../../store/authStore';
 import { usePageHeader } from '../../components/ui/PageHeaderContext';
@@ -111,6 +112,7 @@ export const CustomerPage: React.FC = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const role = useAuthStore((state) => state.user?.role);
+  const userId = useAuthStore((state) => state.user?.id);
   const location = useLocation();
   // Opened from a link there is no page of the CRM to go back to; the start page is the next best
   const goBack = () => (location.key === 'default' ? navigate('/') : navigate(-1));
@@ -126,6 +128,10 @@ export const CustomerPage: React.FC = () => {
   const [editForm] = Form.useForm();
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelForm] = Form.useForm();
+  const [refundOpen, setRefundOpen] = useState(false);
+  const [refundForm] = Form.useForm();
+  const [movingVisit, setMovingVisit] = useState<any>(null);
+  const [moveForm] = Form.useForm();
 
   const { data: customer, isLoading, error, refetch } = useQuery({
     queryKey: ['customer', id],
@@ -199,6 +205,39 @@ export const CustomerPage: React.FC = () => {
       message.error(errorText(err, 'The payment was not saved. Please try again.'));
       refresh();
     },
+  });
+
+  const refundMutation = useMutation({
+    mutationFn: (values: any) =>
+      api.post('/payments/refund', { customerId: id, ...values, paymentDate: paymentDateForServer(values.paymentDate) }),
+    onSuccess: () => {
+      message.success('Refund recorded');
+      setRefundOpen(false);
+      refresh();
+    },
+    onError: (err) => {
+      message.error(errorText(err, 'The refund was not saved. Please try again.'));
+      refresh();
+    },
+  });
+
+  const moveVisitMutation = useMutation({
+    mutationFn: (values: any) => api.patch(`/visits/${movingVisit.id}`, { scheduledAt: values.scheduledAt.toISOString() }),
+    onSuccess: () => {
+      message.success('Visit moved');
+      setMovingVisit(null);
+      refresh();
+    },
+    onError: (err) => message.error(errorText(err, 'The visit was not moved. Please try again.')),
+  });
+
+  const cancelVisitMutation = useMutation({
+    mutationFn: (visitId: string) => api.delete(`/visits/${visitId}`),
+    onSuccess: () => {
+      message.success('Visit cancelled');
+      refresh();
+    },
+    onError: (err) => message.error(errorText(err, 'The visit was not cancelled. Please try again.')),
   });
 
   const assignMutation = useMutation({
@@ -311,6 +350,15 @@ export const CustomerPage: React.FC = () => {
   const openInvoices = customer.isCancelled ? [] : invoices.filter((i: any) => i.dueAmount > 0);
   const balanceDue = openInvoices.reduce((sum: number, i: any) => sum + i.dueAmount, 0);
   const received = payments.reduce((sum: number, p: any) => sum + p.amount, 0);
+  const refunded = payments.reduce((sum: number, p: any) => sum + (p.amount < 0 ? -p.amount : 0), 0);
+  const refundLeft = Math.round((Number(customer.cancellationInfo?.refundAmount || 0) - refunded) * 100) / 100;
+  const openRefund = () => {
+    refundForm.resetFields();
+    refundForm.setFieldsValue({ amount: refundLeft, paymentDate: dayjs(), mode: 'NEFT' });
+    setRefundOpen(true);
+  };
+  const canChangeVisit = (v: any) =>
+    can.scheduleVisit && !customer.isCancelled && v.status === 'SCHEDULED' && (role !== 'SALESPERSON' || v.assignedTo === userId);
   const payingInvoice = openInvoices.find((i: any) => i.id === paymentInvoiceId);
   const openPayment = () => {
     paymentForm.resetFields();
@@ -472,11 +520,19 @@ export const CustomerPage: React.FC = () => {
           type="error"
           showIcon
           message="Customer Cancelled"
+          action={
+            can.recordPayment && refundLeft > 0 ? (
+              <Button variant="secondary" size="compact" onClick={openRefund}>
+                Record Refund
+              </Button>
+            ) : undefined
+          }
           description={
             <>
               Reason: <strong>{customer.cancellationInfo?.reason || 'Not recorded'}</strong>
               {Number(customer.cancellationInfo?.refundAmount || 0) > 0 &&
-                ` · Planned Refund: ${formatCurrency(Number(customer.cancellationInfo.refundAmount))}`}
+                ` · Approved refund: ${formatCurrency(Number(customer.cancellationInfo.refundAmount))}`}
+              {can.viewFinance && refunded > 0 && ` · Paid back: ${formatCurrency(refunded)}`}
               {customer.cancellationInfo?.returnStock ? ' · Dispatched stock returned to warehouse' : ''}
             </>
           }
@@ -742,14 +798,14 @@ export const CustomerPage: React.FC = () => {
                       <div key={pay.id} className="flex justify-between items-center py-2.5 gap-3">
                         <div className="min-w-0">
                           <div className="text-[13px] font-medium text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
-                            {PAYMENT_STAGES.find((m) => m.value === pay.milestone)?.label || pay.milestone}
+                            {pay.amount < 0 ? 'Refund' : PAYMENT_STAGES.find((m) => m.value === pay.milestone)?.label || pay.milestone}
                           </div>
                           <div className="text-[11.5px] text-[#6E6E73] tabular-nums truncate">
                             {pay.mode} · {formatDate(pay.paymentDate)}
                             {pay.transactionRef ? ` · ${pay.transactionRef}` : ''}
                           </div>
                         </div>
-                        <div className="font-semibold text-[13.5px] text-[#157F3D] tabular-nums shrink-0">
+                        <div className={`font-semibold text-[13.5px] tabular-nums shrink-0 ${pay.amount < 0 ? 'text-[#B91C1C]' : 'text-[#157F3D]'}`}>
                           {formatCurrency(pay.amount)}
                         </div>
                       </div>
@@ -855,6 +911,23 @@ export const CustomerPage: React.FC = () => {
                         {formatDateTime(v.scheduledAt)}{v.assignee?.name ? ` · ${v.assignee.name}` : ''}
                       </div>
                       {v.notes && <div className="text-[12px] text-[#6E6E73] mt-0.5 break-words">{v.notes}</div>}
+                      {canChangeVisit(v) && (
+                        <div className="flex gap-1.5 mt-1.5">
+                          <Button
+                            variant="secondary"
+                            size="compact"
+                            onClick={() => {
+                              moveForm.setFieldsValue({ scheduledAt: dayjs(v.scheduledAt) });
+                              setMovingVisit(v);
+                            }}
+                          >
+                            Change Time
+                          </Button>
+                          <Popconfirm title="Cancel this visit?" okText="Cancel Visit" cancelText="Keep It" onConfirm={() => cancelVisitMutation.mutate(v.id)}>
+                            <Button variant="secondary" size="compact">Cancel Visit</Button>
+                          </Popconfirm>
+                        </div>
+                      )}
                     </div>
                     <StatusBadge status={v.status} label={humanize(v.status)} />
                   </div>
@@ -970,6 +1043,52 @@ export const CustomerPage: React.FC = () => {
               Record Payment
             </Button>
           </div>
+        </Form>
+      </Modal>
+
+      <Modal title="Record Refund" open={refundOpen} onCancel={() => setRefundOpen(false)} footer={null} width={440} forceRender>
+        <Form form={refundForm} layout="vertical" validateTrigger={['onBlur', 'onSubmit']} requiredMark={false} onFinish={(values) => refundMutation.mutate(values)}>
+          <Form.Item
+            name="amount"
+            label="Amount Paid Back (₹)"
+            extra={`${formatCurrency(Math.max(0, refundLeft))} of the approved refund is still to be paid`}
+            rules={[{ required: true, message: 'Enter the amount' }]}
+          >
+            <InputNumber min={0.01} max={Math.max(0.01, refundLeft)} precision={2} className="w-full" />
+          </Form.Item>
+          <Form.Item name="mode" label="Paid By" rules={[{ required: true, message: 'Please choose how it was paid' }]}>
+            <Select options={PAYMENT_MODES} />
+          </Form.Item>
+          <Form.Item name="paymentDate" label="Date Paid" rules={[{ required: true, message: 'Please choose the date' }]}>
+            <DatePicker className="w-full" allowClear={false} disabledDate={isFutureDay} />
+          </Form.Item>
+          <Form.Item name="transactionRef" label="Transaction Reference (Optional)">
+            <Input maxLength={100} placeholder="UTR, UPI or cheque number" className="font-mono" />
+          </Form.Item>
+          <div className="flex justify-end gap-2 pt-3 border-t border-[rgba(0,0,0,0.07)]">
+            <Button variant="secondary" onClick={() => setRefundOpen(false)} disabled={refundMutation.isPending}>
+              Cancel
+            </Button>
+            <Button variant="primary" loading={refundMutation.isPending} onClick={() => refundForm.submit()}>
+              Record Refund
+            </Button>
+          </div>
+        </Form>
+      </Modal>
+
+      <Modal
+        title="Change the time of this visit"
+        open={!!movingVisit}
+        onCancel={() => setMovingVisit(null)}
+        onOk={() => moveForm.submit()}
+        okText="Save"
+        confirmLoading={moveVisitMutation.isPending}
+        forceRender
+      >
+        <Form form={moveForm} layout="vertical" onFinish={(values) => moveVisitMutation.mutate(values)}>
+          <Form.Item name="scheduledAt" label="New date and time" rules={[{ required: true, message: 'Choose a date and time' }, notInThePast]}>
+            <DatePicker showTime={{ minuteStep: 15 }} format="DD MMM YYYY, HH:mm" className="w-full" {...futureOnly} />
+          </Form.Item>
         </Form>
       </Modal>
 

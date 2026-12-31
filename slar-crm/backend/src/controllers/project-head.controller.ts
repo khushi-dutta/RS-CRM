@@ -1,7 +1,7 @@
 import { NextFunction, Response } from 'express';
 import { AuthenticatedRequest } from '../middlewares/auth';
 import { prisma } from '../lib/clients';
-import { HttpError, findCustomerForUser } from '../utils/access';
+import { HttpError, assertNotCancelled, findCustomerForUser } from '../utils/access';
 import { ensureChecklist } from '../services/fulfilment.service';
 import {
   addCustomerNote, getBoard, getOpenEscalations, getRevenue, getTeamStats, resolveCustomerEscalation,
@@ -57,6 +57,7 @@ export const reassignRole = async (req: AuthenticatedRequest, res: Response, nex
     }
 
     const customer = await findCustomerForUser(req.user!, customerId);
+    await assertNotCancelled(customer.id);
     const person = await prisma.user.findFirst({
       where: { id: newUserId, role: assignment.role as any, isActive: true, OR: [{ dealerId: customer.dealerId }, { dealerId: null }] },
     });
@@ -96,6 +97,7 @@ export const reassignRole = async (req: AuthenticatedRequest, res: Response, nex
       return result;
     });
 
-    res.json({ success: true, data: updated });
+    const { aadhaarNumber: _aadhaar, ...data } = updated;
+    res.json({ success: true, data });
   } catch (err) { next(err); }
 };

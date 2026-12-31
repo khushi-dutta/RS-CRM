@@ -47,5 +47,6 @@ docker run --rm --network "container:$pg" \
   -e NODE_ENV=test -e DATABASE_URL="$db_url" -e TEST_DATABASE_URL="$db_url" \
   -e TEST_REDIS_URL=redis://:ci-redis-only@127.0.0.1:6379 -e TEST_MARKETING_QUEUE_PREFIX=rscrm-ci \
   -e AWS_EC2_METADATA_DISABLED=true -e MARKETING_DRY_RUN=true -e MARKETING_META_LIVE_ENABLED=false \
+  -e MARKETING_META_MANUAL_PUBLISH_ENABLED=false \
   -e MARKETING_SCHEDULER_ENABLED=false -e MARKETING_EMAIL_ENABLED=false -e MARKETING_AI_ENABLED=false \
   "$node_image" node deploy/staging/verification/check.cjs

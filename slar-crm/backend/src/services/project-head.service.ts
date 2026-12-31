@@ -260,6 +260,7 @@ export async function getTeamStats(user: JwtPayload) {
 // ─── Money ────────────────────────────────────────────────────────────────────
 
 export async function getRevenue(user: JwtPayload) {
+  const cancelled = await cancelledCustomerIds();
   const [proposals, invoices] = await Promise.all([
     // One proposal for each open lead, the newest, so that alternatives are not added up
     prisma.solarProposal.findMany({
@@ -272,7 +273,8 @@ export async function getRevenue(user: JwtPayload) {
       distinct: ['leadId'],
       select: { netCost: true },
     }),
-    prisma.invoice.aggregate({ where: { customer: customerScope(user) }, _sum: { totalAmount: true, paidAmount: true } }),
+    // A cancelled deal is no revenue any more
+    prisma.invoice.aggregate({ where: { customer: { ...customerScope(user), id: { notIn: cancelled } } }, _sum: { totalAmount: true, paidAmount: true } }),
   ]);
   return {
     proposed: proposals.reduce((sum, p) => sum + p.netCost, 0),

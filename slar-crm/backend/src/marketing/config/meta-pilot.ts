@@ -21,9 +21,17 @@ const pilot = z.object({
   return duration > 0 && duration <= 24 * 3600000;
 });
 
-export function metaPilot(env: NodeJS.ProcessEnv = process.env) {
+export type MetaCapability = 'connection' | 'publication' | 'reconciliation';
+
+export function metaPilot(capability: MetaCapability, env: NodeJS.ProcessEnv = process.env) {
   const flags = marketingFlags(env);
-  if (!flags.enabled || !flags.requested.social || env.MARKETING_META_LIVE_ENABLED !== 'true' || flags.dryRun)
+  const connectionEnabled = env.MARKETING_META_LIVE_ENABLED === 'true';
+  const publicationEnabled = env.MARKETING_META_MANUAL_PUBLISH_ENABLED === 'true';
+  // Authorized reconciliation reads provider outcome state without publishing.
+  const enabled = capability === 'connection' ? connectionEnabled
+    : capability === 'publication' ? publicationEnabled
+    : connectionEnabled || publicationEnabled;
+  if (!flags.enabled || !flags.requested.social || !enabled || flags.dryRun)
     return { state: 'DISABLED', pilot: null } as const;
 
   const raw = env.MARKETING_META_PILOT ?? '';

@@ -1,5 +1,5 @@
 {
-  "expectedTests": 688,
+  "expectedTests": 726,
   "suites": [
     "src/__tests__/auth.test.ts",
     "src/__tests__/campaigns.test.ts",
@@ -11,6 +11,7 @@
     "src/__tests__/phase3-money.test.ts",
     "src/__tests__/phase4-workflows.test.ts",
     "src/__tests__/phase6-lifecycle.test.ts",
+    "src/__tests__/phase7-visits-notifications.test.ts",
     "src/__tests__/solar-calculator.test.ts",
     "src/__tests__/solar-studio-persistence.test.ts",
     "src/__tests__/team-hierarchy-integration.test.ts",

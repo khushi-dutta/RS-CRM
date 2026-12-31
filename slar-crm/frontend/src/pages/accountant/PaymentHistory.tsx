@@ -54,7 +54,7 @@ const PaymentHistory: React.FC = () => {
         p.customer?.name,
         p.customer?.customerCode,
         p.amount,
-        PAYMENT_STAGES.find((m) => m.value === p.milestone)?.label || p.milestone,
+        p.amount < 0 ? 'Refund' : PAYMENT_STAGES.find((m) => m.value === p.milestone)?.label || p.milestone,
         p.mode,
         p.transactionRef,
       ])
@@ -96,15 +96,22 @@ const PaymentHistory: React.FC = () => {
       dataIndex: 'amount',
       key: 'amount',
       align: 'right' as const,
-      render: (val: number) => <span className="font-semibold tabular-nums">₹{Math.round(val || 0).toLocaleString('en-IN')}</span>,
+      render: (val: number) => (
+        <span className={`font-semibold tabular-nums ${val < 0 ? 'text-[#B91C1C]' : ''}`}>
+          {val < 0 ? '−' : ''}₹{Math.round(Math.abs(val || 0)).toLocaleString('en-IN')}
+        </span>
+      ),
     },
     {
       title: 'Milestone',
       dataIndex: 'milestone',
       key: 'milestone',
-      render: (t: string) => (
-        <StatusBadge status={t === 'FINAL' ? 'APPROVED' : 'INFO'} label={(t || '').replace(/_/g, ' ')} />
-      ),
+      render: (t: string, r: any) =>
+        r.amount < 0 ? (
+          <StatusBadge status="REJECTED" label="REFUND" />
+        ) : (
+          <StatusBadge status={t === 'FINAL' ? 'APPROVED' : 'INFO'} label={(t || '').replace(/_/g, ' ')} />
+        ),
     },
     {
       title: 'Mode',

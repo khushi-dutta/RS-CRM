@@ -2,12 +2,12 @@ import { NextFunction, Response } from 'express';
 import { prisma } from '../lib/clients';
 import { sendServerError } from '../utils/server-error';
 import { AuthenticatedRequest } from '../middlewares/auth';
-import { UserRole } from '@slar-crm/shared';
 import { stageOf, cancelCustomer as runCancelCustomer } from '../services/fulfilment.service';
 import {
   HttpError, assertNotCancelled, cancelledCustomerIds, customerPermissions, customerScope, documentScope, findCustomerForUser,
   parsePageParams, requireCustomerPermission,
 } from '../utils/access';
+import { reassignRole } from './project-head.controller';
 import { getAddressCoordinates } from '../utils/geo';
 import { canViewAadhaar, maskAadhaar } from '../utils/aadhaar';
 
@@ -230,50 +230,10 @@ export const updateCustomer = async (req: AuthenticatedRequest, res: Response, n
   } catch (err) { next(err); }
 };
 
-export const assignDocumentation = async (req: AuthenticatedRequest, res: Response) => {
-  try {
-    const customerId = req.params.id;
-    const { documentationOfficerId } = req.body;
-
-    // Must be Admin or Project Head
-    if (!req.user || (req.user.role !== UserRole.ADMIN && req.user.role !== UserRole.PROJECT_HEAD)) {
-      return res.status(403).json({ success: false, error: 'Forbidden' });
-    }
-
-    const customer = await prisma.customer.findUnique({
-      where: { id: customerId }
-    });
-
-    if (!customer) {
-      return res.status(404).json({ success: false, error: 'Customer not found' });
-    }
-
-    // Assign officer
-    const updatedCustomer = await prisma.customer.update({
-      where: { id: customerId },
-      data: { assignedDocumentation: documentationOfficerId }
-    });
-
-    // Also update checklist assignedTo if exists
-    await prisma.documentationChecklist.updateMany({
-      where: { customerId: customerId },
-      data: { assignedTo: documentationOfficerId }
-    });
-    
-    // Log timeline event
-    await prisma.timelineEvent.create({
-      data: {
-        customerId,
-        eventType: 'ASSIGNMENT_CHANGED',
-        description: `Documentation officer manually reassigned.`,
-        performedBy: req.user.id
-      }
-    });
-
-    res.json({ success: true, data: updatedCustomer });
-  } catch (error: any) {
-    sendServerError(res, error);
-  }
+/** The same as reassigning any other role, so it makes the same checks. */
+export const assignDocumentation = (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  req.body = { customerId: req.params.id, roleType: 'assignedDocumentation', newUserId: req.body?.documentationOfficerId };
+  return reassignRole(req, res, next);
 };
 
 export const handleCancelCustomer = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {

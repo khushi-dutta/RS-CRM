@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { checkInVisit, checkInStatus, listVisits, scheduleVisit, getVisit, rescheduleVisit, cancelVisit, getMyRoute, getCalendar, getVisitForm, updateVisitForm, completeVisit, recordVisitOutcome, uploadDocuments, getSalesDashboardStats } from '../controllers/visit.controller';
 import { authenticate, authorize } from '../middlewares/auth';
-import { VISIT_SCHEDULERS } from '../utils/access';
+import { SALES_ROLES, VISIT_SCHEDULERS } from '../utils/access';
 import { validate } from '../middlewares/validate';
 import { UserRole } from '@slar-crm/shared';
 import multer from 'multer';
@@ -19,13 +19,15 @@ const VISITORS = [UserRole.SALESPERSON, UserRole.ADMIN, UserRole.DEALER_ADMIN];
 router.get('/', listVisits);
 router.post('/', authorize(...VISIT_SCHEDULERS), scheduleVisit);
 router.get('/my-route', authorize(UserRole.SALESPERSON, UserRole.ADMIN, UserRole.DEALER_ADMIN), getMyRoute);
-router.get('/dashboard-stats', getSalesDashboardStats);
+// These figures are about leads too, so only the roles that work on leads get them
+router.get('/dashboard-stats', authorize(...SALES_ROLES), getSalesDashboardStats);
 router.get('/calendar', getCalendar);
 
 // Single Visit Operations
 router.get('/:id', getVisit);
-router.patch('/:id', authorize(...VISITORS, UserRole.CALLING_STAFF), rescheduleVisit);
-router.delete('/:id', authorize(...VISITORS, UserRole.CALLING_STAFF), cancelVisit);
+// Whoever may book a visit may also move or cancel it
+router.patch('/:id', authorize(...VISIT_SCHEDULERS), rescheduleVisit);
+router.delete('/:id', authorize(...VISIT_SCHEDULERS), cancelVisit);
 
 // Forms, Completions & Media
 router.get('/:id/form', authorize(...VISITORS), getVisitForm);

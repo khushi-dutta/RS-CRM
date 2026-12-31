@@ -42,11 +42,13 @@ export async function listAccounts(ctx: Context) {
 export function socialStatus(ctx: Context) {
   const c = socialConfig();
   const flags = marketingFlags();
-  const meta = metaPilot();
-  const pilot = meta.pilot?.scopeId === ctx.scopeId ? meta.pilot : null;
+  const connection = metaPilot('connection').pilot;
+  const publication = metaPilot('publication');
+  const publisher = publication.pilot?.scopeId === ctx.scopeId && publication.pilot.publishers.includes(ctx.actorId);
+  const accountManager = connection?.scopeId === ctx.scopeId && connection.accountManagers.includes(ctx.actorId);
   return { socialRequested: flags.requested.social, dryRun: flags.dryRun,
-    liveAvailable: !!pilot?.publishers.includes(ctx.actorId), liveState: meta.state,
-    canConnectMeta: !!pilot?.accountManagers.includes(ctx.actorId), apiVersion: graphVersion,
+    liveAvailable: publisher, liveState: publication.state,
+    canConnectMeta: accountManager, apiVersion: graphVersion,
     configured: { app: !!(c.appId && c.appSecret), redirect: !!c.redirectUri, encryption: !!c.keys, webhook: !!c.verifyToken },
     queue: 'UNAVAILABLE' as const, scheduling: 'UNAVAILABLE' as const };
 }
@@ -65,7 +67,7 @@ function connector(ctx: Context, meta: SocialProvider): SocialProvider {
 type MetaConnection = Context & { metaPilot?: MetaPilot };
 export function metaConnectionContext(ctx: Context): MetaConnection {
   if (marketingFlags().dryRun) return ctx;
-  const { pilot } = metaPilot();
+  const { pilot } = metaPilot('connection');
   if (!pilot || pilot.scopeId !== ctx.scopeId || !pilot.accountManagers.includes(ctx.actorId))
     throw failure('LIVE_DISABLED');
   return { ...ctx, metaPilot: pilot, permissions: [...ctx.permissions, 'MARKETING_MANAGE_ACCOUNTS'] };

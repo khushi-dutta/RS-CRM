@@ -180,6 +180,8 @@ export default function VisitDetail() {
   });
 
   const isLeadVisit = !!visit?.leadId;
+  // Once the deal is closed there is no sales outcome left to record
+  const needsOutcome = isLeadVisit && !visit.lead?.customerId;
   const hasPosition = !!visit?.lat && !!visit?.lng;
 
   const renderCheckInLocker = () => {
@@ -272,7 +274,7 @@ export default function VisitDetail() {
           )}
           <Popconfirm
             title="Cancel this visit?"
-            description={isLeadVisit ? 'The lead goes back to Follow Up when it has no other visit.' : undefined}
+            description={needsOutcome ? 'The lead goes back to Follow Up when it has no other visit.' : undefined}
             okText="Cancel Visit"
             cancelText="Keep It"
             onConfirm={() => cancelMutation.mutate()}
@@ -362,7 +364,7 @@ export default function VisitDetail() {
 
       {(visit.status === 'CHECKED_IN' || (visit.status === 'SCHEDULED' && !hasPosition)) && (
         <div className="fixed bottom-0 left-0 right-0 p-4 bg-apple-cardLight dark:bg-apple-cardDark border-t lg:static lg:bg-transparent lg:p-0 lg:border-0 lg:mt-6 z-50">
-          {isLeadVisit ? (
+          {needsOutcome ? (
             <Button type="primary" size="large" className="w-full h-12 bg-emerald-600 hover:bg-emerald-500" icon={<CheckCircleOutlined />} onClick={() => setOutcomeOpen(true)}>
               Record Outcome & Finish Visit
             </Button>

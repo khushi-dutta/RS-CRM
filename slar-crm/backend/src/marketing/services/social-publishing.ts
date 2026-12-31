@@ -208,7 +208,7 @@ export async function reconcile(run: Run, id: string, provider: SocialProvider, 
     if (manual) {
       const account = await lockAccount(ctx, d.socialAccountId!);
       if (account.isSynthetic || accountState(account) !== 'CONNECTED' ||
-          !allowedDestination(requirePublisher(ctx), account.platform, account.providerAccountId))
+          !allowedDestination(requirePublisher(ctx, 'reconciliation'), account.platform, account.providerAccountId))
         throw failure('PILOT_DESTINATION_DENIED');
     }
     if (publicationState(d) !== 'UNCERTAIN') return null;
@@ -237,17 +237,17 @@ const manualInput = version.extend({
 }).strict();
 type Confirmation = z.output<typeof manualInput>;
 
-function requirePublisher(ctx: Context) {
-  const { pilot } = metaPilot();
+function requirePublisher(ctx: Context, capability: 'publication' | 'reconciliation' = 'publication') {
+  const { pilot } = metaPilot(capability);
   if (!pilot) throw failure('LIVE_DISABLED');
   if (pilot.scopeId !== ctx.scopeId || !pilot.publishers.includes(ctx.actorId)) throw failure('PERMISSION_DENIED');
   return pilot;
 }
 
 // Grant the existing permission only in the manual Meta state machine. Email and scheduling never see it.
-function manualRun(run: Run): Run {
+function manualRun(run: Run, capability: 'publication' | 'reconciliation' = 'publication'): Run {
   return work => run(ctx => {
-    requirePublisher(ctx);
+    requirePublisher(ctx, capability);
     return work({ ...ctx, permissions: [...ctx.permissions, 'MARKETING_PUBLISH'] });
   });
 }
@@ -284,18 +284,20 @@ async function checkManual(ctx: Context, row: PostRow, confirmation?: Confirmati
 }
 
 export async function manualEligibility(ctx: Context, id: string) {
-  const { state } = metaPilot();
-  if (state !== 'READY') return { eligible: false, reason: state, canReconcile: false };
+  const { state } = metaPilot('publication');
+  const { pilot } = metaPilot('reconciliation');
+  const disabled = { eligible: false, reason: state, canReconcile: false };
+  if (state !== 'READY' && (!pilot || pilot.scopeId !== ctx.scopeId || !pilot.publishers.includes(ctx.actorId))) return disabled;
   try {
-    requirePublisher(ctx);
+    requirePublisher(ctx, 'reconciliation');
     const row = await postRow(ctx, id);
     const [content] = row.contentRecords;
     const destination = content.socialAccount;
-    const { pilot } = metaPilot();
     const uncertain = content.deliveryRecords.some(d => d.mode === 'LIVE' && publicationState(d) === 'UNCERTAIN');
     if (uncertain) return { eligible: false, reason: 'PUBLICATION_UNCERTAIN',
       canReconcile: !!(pilot && destination && destination.platform === 'INSTAGRAM' &&
         allowedDestination(pilot, destination.platform, destination.providerAccountId)) };
+    if (state !== 'READY') return disabled;
     const local = { ...ctx, permissions: [...ctx.permissions, 'MARKETING_PUBLISH' as const] };
     const { own } = await checkManual(local, row);
     const eligible = !own || (['PENDING', 'PROCESSING'].includes(own.status) && !own.publishStartedAt && !own.completedAt);
@@ -324,12 +326,12 @@ export async function manualPublication(run: Run, id: string, input: unknown, pr
 
 export async function reconcileManual(run: Run, id: string, input: unknown, provider: SocialProvider = new MetaProvider()) {
   validateFields(z.object({}).strict(), input);
-  const local = manualRun(run);
+  const local = manualRun(run, 'reconciliation');
   const deliveryId = await local(async ctx => {
     const row = await postRow(ctx, id);
     const [content] = row.contentRecords;
     const account = content.socialAccount;
-    const pilot = requirePublisher(ctx);
+    const pilot = requirePublisher(ctx, 'reconciliation');
     if (!account || !allowedDestination(pilot, account.platform, account.providerAccountId)) throw failure('PILOT_DESTINATION_DENIED');
     const delivery = content.deliveryRecords.find(value => value.mode === 'LIVE' && value.socialAccountId === account.id);
     if (!delivery || account.isSynthetic || accountState(account) !== 'CONNECTED') throw failure('ACCOUNT_UNAVAILABLE');

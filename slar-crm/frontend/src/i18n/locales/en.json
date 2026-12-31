@@ -490,7 +490,7 @@
       "synthetic": "Synthetic",
       "noAccounts": "No account is connected",
       "accountType": "Account type",
-      "canPost": "Can post",
+      "canPost": "Provider posting permission",
       "expires": "Access until",
       "yes": "Yes",
       "no": "No",
