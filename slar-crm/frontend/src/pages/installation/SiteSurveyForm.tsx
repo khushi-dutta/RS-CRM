@@ -3,6 +3,7 @@ import { Alert, AutoComplete, Col, Divider, Input, InputNumber, Result, Row, Sel
 import { Camera, Plus, Trash2 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams } from 'react-router-dom';
+import { splitInverterModel } from '@slar-crm/shared';
 import { api } from '../../lib/api';
 import { errorText, fileProblem, uploadCustomerFiles } from '../../lib/documents';
 import { clearDraft, readDraft, saveDraft } from '../../lib/draft';
@@ -52,6 +53,8 @@ const newPart = (part: Partial<Part> = {}): Part => ({
 });
 
 function initialForm({ survey, items, proposal, parts }: any) {
+  const inverter = splitInverterModel(proposal?.inverterModel);
+  const inverterName = [proposal?.inverterBrand, inverter.model].filter(Boolean).join(' ');
   const inStock = (model?: string) => parts.find((p: any) => p.sku.toLowerCase() === model?.trim().toLowerCase())?.sku || '';
   const sold = proposal
     ? [
@@ -63,8 +66,9 @@ function initialForm({ survey, items, proposal, parts }: any) {
         }),
         newPart({
           category: 'INVERTER',
-          itemName: [proposal.inverterBrand, proposal.inverterModel].filter(Boolean).join(' '),
-          sku: inStock(proposal.inverterModel),
+          itemName: inverterName,
+          sku: inStock(inverter.model),
+          quantity: inverter.count,
         }),
       ]
     : [newPart()];
@@ -77,8 +81,8 @@ function initialForm({ survey, items, proposal, parts }: any) {
     shadowArea: roof.shadowArea ?? 0,
     shadowAnalysis: survey?.shadowAnalysis || '',
     panelCount: survey?.panelCount || proposal?.panelCount || null,
-    inverterCount: survey?.inverterCount || 1,
-    inverterModel: survey?.inverterModel || [proposal?.inverterBrand, proposal?.inverterModel].filter(Boolean).join(' '),
+    inverterCount: survey?.inverterCount || inverter.count,
+    inverterModel: survey?.inverterModel || inverterName,
     structureDetails: survey?.structureDetails || '',
     cableLength: survey?.cableLength ?? null,
     earthingRequired: survey?.earthingRequired ?? true,

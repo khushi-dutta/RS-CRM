@@ -20,7 +20,7 @@ function snapToNearestWall(point: {x: number, y: number}, store: any) {
     if (!roof.vertices || roof.vertices.length < 2) continue;
     const verts = roof.vertices.map((v: any) => ({ x: v.x / pxPerMeter, y: v.y / pxPerMeter }));
     const baseHeight = roof.baseHeight || 0;
-    const buildingHeight = roof.height || 3;
+    const buildingHeight = roof.height ?? 3;
     
     const cx = verts.reduce((s: number, p: any) => s + p.x, 0) / verts.length;
     const cy = verts.reduce((s: number, p: any) => s + p.y, 0) / verts.length;
@@ -277,6 +277,8 @@ export default function DesignCanvas() {
   // ─── Click Handler (delegated by tool) ─────────────────────────────────────
 
   const handleStageClick = useCallback((e: Konva.KonvaEventObject<MouseEvent>) => {
+    // Read now, not at the last redraw: quick clicks would lose corners
+    const store = useDesignStore.getState();
     const stage = stageRef.current;
     if (!stage) return;
     const pos = stage.getPointerPosition();
@@ -530,6 +532,7 @@ export default function DesignCanvas() {
 
   useEffect(() => {
     const handler = () => {
+      const store = useDesignStore.getState();
       if (store.isDrawing && store.activeTool.startsWith('model_')) {
         finishRoof();
       } else if (store.isDrawing && store.activeTool.startsWith('obstruction_')) {
@@ -543,12 +546,14 @@ export default function DesignCanvas() {
   // ─── Double-click toggle 3D ────────────────────────────────────────────────
 
   const handleDblClick = useCallback(() => {
+    if (useDesignStore.getState().isDrawing) return;
     store.setViewMode(store.viewMode === '3d' ? '2d' : '3d');
   }, [store.viewMode]);
 
   // ─── Finish Drawing Helpers ────────────────────────────────────────────────
 
   const finishRoof = () => {
+    const store = useDesignStore.getState();
     if (store.drawingVertices.length < 3) return;
     const colorIdx = store.roofs.length % ROOF_COLORS.length;
     
@@ -609,6 +614,7 @@ export default function DesignCanvas() {
   };
 
   const finishObstruction = () => {
+    const store = useDesignStore.getState();
     if (store.drawingVertices.length < 2) return;
     const tool = store.activeTool;
     const p0 = store.drawingVertices[0];
@@ -1454,13 +1460,11 @@ export default function DesignCanvas() {
             return sa.modules.map(mod => {
               const isSelected = store.selectedIds.includes(mod.id);
               const solarPct = store.solarAccess[mod.id];
-              // Panels always show SOLAR ACCESS (shading %). The irradiance map
+              // Panels show SOLAR ACCESS (shading %) once it has run, their string until then. The irradiance map
               // is a separate roof-face overlay and does not recolour panels.
-              const fill = store.layers.stringing && moduleStringColorMap.has(mod.id)
-                ? moduleStringColorMap.get(mod.id)!
-                : store.solarAccessRun && solarPct !== undefined
-                  ? solarAccessColor(solarPct)
-                  : '#1e3a5f';
+              const fill = store.solarAccessRun && solarPct !== undefined
+                ? solarAccessColor(solarPct)
+                : (store.layers.stringing && moduleStringColorMap.get(mod.id)) || '#1e3a5f';
               return (
                 <Rect
                   key={mod.id}

@@ -14,7 +14,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { jsPDF } from 'jspdf';
 import { svg2pdf } from 'svg2pdf.js';
 import { useDesignStore, MODULE_DATABASE, INVERTER_DATABASE } from '../store/designStore';
-import { sizeConductor } from '../../../utils/sld-calculator';
+import { dcSystemVoltage, sizeConductor } from '../../../utils/sld-calculator';
 
 const DC_STRING_RUN_M = 30;
 const DC_MAIN_RUN_M = 15;
@@ -451,7 +451,7 @@ export default function SLDView() {
 
   return (
     <div className="studio-canvas-area" style={{ background: '#0f1117', overflow: 'auto' }}>
-      <div style={{ position: 'absolute', top: 12, right: 12, zIndex: 30, display: 'flex', gap: 8, alignItems: 'center' }}>
+      <div style={{ position: 'absolute', top: 12, right: 12, maxWidth: 'calc(100% - 24px)', zIndex: 30, display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8, alignItems: 'center' }}>
         {data && data.calcs.length > 1 && (
           <div
             style={{
@@ -462,6 +462,8 @@ export default function SLDView() {
               border: '1px solid #334155',
               borderRadius: 6,
               padding: '4px 6px',
+              maxWidth: '100%',
+              boxSizing: 'border-box',
             }}
           >
             <button
@@ -497,6 +499,8 @@ export default function SLDView() {
                 fontSize: 12,
                 padding: '3px 4px',
                 maxWidth: 320,
+                minWidth: 0,
+                flexShrink: 1,
               }}
             >
               {data.calcs.map((calc, i) => {
@@ -659,6 +663,29 @@ function VTag({ x, y, text, size = 12 }: { x: number; y: number; text: string; s
   );
 }
 
+/** A cable label as short lines that end at `y`, for the narrow gaps between two pieces of equipment. */
+function CableTag({ x, y, cable, kind }: { x: number; y: number; cable: string; kind: string }) {
+  const [size, drop] = cable.split(' (');
+  const lines = [size, drop?.replace(')', ''), kind].filter(Boolean) as string[];
+  return (
+    <>
+      {lines.map((line, i) => (
+        <Tag key={i} x={x} y={y - (lines.length - 1 - i) * 13} text={line} size={11} bold />
+      ))}
+    </>
+  );
+}
+
+/** Splits a text near its middle when it is longer than the space for it. */
+function fitLines(text: string, maxChars: number): string[] {
+  if (text.length <= maxChars) return [text];
+  const middle = text.length / 2;
+  const spaces = [...text].flatMap((c, i) => (c === ' ' ? [i] : []));
+  if (!spaces.length) return [text];
+  const at = spaces.reduce((best, i) => (Math.abs(i - middle) < Math.abs(best - middle) ? i : best));
+  return [text.slice(0, at), text.slice(at + 1)];
+}
+
 /** A real photograph with a hairline frame and an italic label above/below. */
 function Photo({ href, x, y, w, h, label, labelPos = 'top', labelSize = 15 }: {
   href: string; x: number; y: number; w: number; h: number;
@@ -746,6 +773,7 @@ function ArrayGroupBlock({ calc, group, index, x, y }: {
   calc: InverterCalc; group: ArrayGroup; index: number; x: number; y: number;
 }) {
   const { modSpec } = calc;
+  const moduleName = `${modSpec.brand} ${modSpec.model}`.toUpperCase();
   const stringCount = group.stringSizes.length;
 
   // Derive per-string rows and the box dimensions from the ACTUAL module counts
@@ -778,9 +806,10 @@ function ArrayGroupBlock({ calc, group, index, x, y }: {
         {panels} PANELS
       </text>
 
-      {/* rotated capacity label on the left flank */}
-      <VTag x={-18} y={boxH / 2} size={15}
-        text={`${panels} PANELS - ${modSpec.brand.toUpperCase()} ${modSpec.model.toUpperCase()} ${modSpec.wattage}W ${(modSpec.cellType || 'MONO').toUpperCase()}`} />
+      {/* Module name inside the box, made smaller when it is long */}
+      <text x="12" y="38" fontSize={Math.min(12, (boxW - 24) / (moduleName.length * 0.64))} fontStyle="italic" fill="#111">
+        {moduleName}
+      </text>
 
       {groupLayout.strings.map((sl, i) => {
         const sy = sl.y;
@@ -820,6 +849,7 @@ function ArrayGroupBlock({ calc, group, index, x, y }: {
 
 function MainDiagram({ data }: { data: SldData }) {
   const { selectedCalc, selectedIndex, arrays, isThree, laRequired } = data;
+  const dcRating = dcSystemVoltage(selectedCalc.invSpec.maxInputVoltage);
 
   // Per-inverter scope descriptor — this sheet depicts ONE inverter's scope.
   // Uses the SAME clamped index that drives the selector ("INVERTER 3 of 66"),
@@ -857,8 +887,8 @@ function MainDiagram({ data }: { data: SldData }) {
           this sheet depicts a SINGLE inverter's scope, using that inverter's OWN
           totals — never the whole-project totals. */}
       <g>
-        <rect x="150" y="70" width="1000" height="46" fill="#ecfdf5" stroke="#16a34a" strokeWidth="1.6" />
-        <text x="166" y="100" fontSize="22" fontWeight="bold" fill="#111">
+        <rect x="150" y="36" width="1000" height="46" fill="#ecfdf5" stroke="#16a34a" strokeWidth="1.6" />
+        <text x="166" y="66" fontSize="22" fontWeight="bold" fill="#111">
           {`SLD FOR ${scope.inverterLabel} — PV Modules: ${scope.modules}, Strings: ${scope.strings}, DC Capacity: ${scope.arrayKwp.toFixed(2)} kWp`}
         </text>
       </g>
@@ -1060,8 +1090,8 @@ function MainDiagram({ data }: { data: SldData }) {
       {laRequired && (
         <g>
           <Photo href={lightningArrestorPhoto} x={laX} y={laY} w={92} h={146} />
-          <Tag x={laX + 150} y={laY + 55} text="LIGHTNING" size={17} bold anchor="start" />
-          <Tag x={laX + 150} y={laY + 77} text="ARRESTOR" size={17} bold anchor="start" />
+          <Tag x={laX + 100} y={laY + 55} text="LIGHTNING" size={15} bold anchor="start" />
+          <Tag x={laX + 100} y={laY + 75} text="ARRESTOR" size={15} bold anchor="start" />
           {/* LA earthing lead — jog right of the DC cable tags, down between
               DCDB and inverter, then left above the bottom row into pit 1 */}
           <Wire d={`M ${laX + 46} ${laY + 146} V 560 H ${invX - 8} V 1040 H 120 V 1385`} color="#16a34a" width={1.4} />
@@ -1090,16 +1120,16 @@ function MainDiagram({ data }: { data: SldData }) {
       <g transform={`translate(${dcdbX}, ${eqY + 200})`}>
         <text x="66" y="0" textAnchor="middle" fontSize="11.5" fontWeight="bold" fill="#1e3a8a">DCDB DETAILS</text>
         <text x="66" y="16" textAnchor="middle" fontSize="10.5" fill="#334155">Enclosure: IP65 Outdoor, UV Resistant</text>
-        <text x="66" y="30" textAnchor="middle" fontSize="10.5" fill="#334155">Fuses: {selectedCalc.stringFuseA}A gPV, 1000V DC (IEC 60269-6)</text>
-        <text x="66" y="44" textAnchor="middle" fontSize="10.5" fill="#334155">MCB: {selectedCalc.dcMainA}A DC, 1000V, C-curve</text>
-        <text x="66" y="58" textAnchor="middle" fontSize="10.5" fill="#334155">SPD: Type II, 1000V DC, 15kA (IEC 61643-31)</text>
-        <text x="66" y="72" textAnchor="middle" fontSize="10.5" fill="#334155">Busbar: 1000V DC, {Math.max(125, selectedCalc.dcIsolatorA)}A Rating</text>
+        <text x="66" y="30" textAnchor="middle" fontSize="10.5" fill="#334155">Fuses: {selectedCalc.stringFuseA}A gPV, {dcRating}V DC (IEC 60269-6)</text>
+        <text x="66" y="44" textAnchor="middle" fontSize="10.5" fill="#334155">MCB: {selectedCalc.dcMainA}A DC, {dcRating}V, C-curve</text>
+        <text x="66" y="58" textAnchor="middle" fontSize="10.5" fill="#334155">SPD: Type II, {dcRating}V DC, 15kA (IEC 61643-31)</text>
+        <text x="66" y="72" textAnchor="middle" fontSize="10.5" fill="#334155">Busbar: {dcRating}V DC, {Math.max(125, selectedCalc.dcIsolatorA)}A Rating</text>
       </g>
 
       {/* DCDB → inverter */}
       <Wire d={`M ${dcdbX + 132} ${eqY + 80} H ${invX}`} color="#dc2626" width={1.4} />
       <Wire d={`M ${dcdbX + 132} ${eqY + 92} H ${invX}`} color="#2563eb" width={1.4} />
-      <Tag x={(dcdbX + 132 + invX) / 2} y={eqY + 50} text={`${selectedCalc.dcMainCable} DC CABLE`} size={13} bold />
+      <CableTag x={(dcdbX + 132 + invX) / 2} y={eqY + 50} cable={selectedCalc.dcMainCable} kind="DC CABLE" />
       <Tag x={(dcdbX + 132 + invX) / 2} y={eqY + 66} text={`VIA ${selectedCalc.dcIsolatorA}A DC ISOLATOR`} size={11} />
 
       {/* ── INVERTER (photo) ───────────────────────────────────────────── */}
@@ -1121,8 +1151,7 @@ function MainDiagram({ data }: { data: SldData }) {
       {acColors.map((c, i) => (
         <Wire key={i} d={`M ${invX + 200} ${eqY + 60 + i * 10} H ${acdbX}`} color={c} width={1.4} />
       ))}
-      <Tag x={(invX + 200 + acdbX) / 2} y={eqY + 44} text={`${selectedCalc.acCable.cores} FLEXI`} size={13} bold />
-      <Tag x={(invX + 200 + acdbX) / 2} y={eqY + 30} text={`${selectedCalc.acCable.size} AC CABLE`} size={13} bold />
+      <CableTag x={(invX + 200 + acdbX) / 2} y={eqY + 48} cable={selectedCalc.acCable.size} kind={`${selectedCalc.acCable.cores} FLEXI`} />
 
       {/* ── ACDB (photo) ───────────────────────────────────────────────── */}
       <Photo
@@ -1212,7 +1241,7 @@ function MainDiagram({ data }: { data: SldData }) {
       {/* PV Array structure body earthing */}
       <Wire d={`M ${a1x - 30} ${a1y + 40} V 1046 H ${laRequired ? 180 : 120}`}
         color="#16a34a" width={1.2} dash="9,5" />
-      <Tag x={a1x - 85} y={a1y + 60} text="STRUCTURE EARTHING" size={9} color="#166534" />
+      <Tag x={34} y={a1y + 98} anchor="start" text="EARTHING" size={9} color="#166534" />
 
       {/* Inverter body earthing */}
       <Wire d={`M ${invX + 100} ${eqY + 182} V 1054 H ${laRequired ? 240 : 180}`}
@@ -1381,7 +1410,9 @@ function TitleStrip({ data, projectName }: { data: SldData; projectName: string 
         return (
           <g key={i}>
             <text x={RX + 14} y={y} fontSize="10.5" fill="#111">{k}</text>
-            <text x={RX + 214} y={y} fontSize="10.5" fill="#111">: {v}</text>
+            {fitLines(`: ${v}`, 29).map((line, n, all) => (
+              <text key={n} x={RX + 214} y={all.length > 1 ? y - 5 + n * 9 : y} fontSize={all.length > 1 ? 8.5 : 10.5} fill="#111">{line}</text>
+            ))}
           </g>
         );
       })}

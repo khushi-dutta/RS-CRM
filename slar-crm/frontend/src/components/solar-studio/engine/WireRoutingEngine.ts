@@ -24,7 +24,7 @@ function getElevationAtPoint(xPx: number, yPx: number, roofs: DesignRoof[]): num
   const pt = { x: xPx, y: yPx };
   const roof = roofs.find(r => r.vertices && isPointInPolygon(pt, r.vertices));
   if (roof) {
-    return (roof.baseHeight || 0) + (roof.height || 3) + 0.2; // Add a tiny offset for the object itself
+    return (roof.baseHeight || 0) + (roof.height ?? 3) + 0.2; // Add a tiny offset for the object itself
   }
   return 0.1; // Ground level
 }

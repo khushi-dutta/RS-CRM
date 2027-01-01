@@ -41,6 +41,7 @@ import { generateUnifiedProjectBOM } from '../engine/UnifiedBOMEngine';
 import { exportLayoutDxf } from '../engine/LayoutDxfExport';
 import { exportDrawingSetDxf } from '../engine/DrawingSetDxf';
 import { buildCalcReportHtml, openPrintableReport } from '../engine/StructuralCalcReport';
+import { dcSystemVoltage } from '../../../utils/sld-calculator';
 import { runDesignRulesCheck } from '../engine/ProductizationEngine';
 import { exportStructureIfc } from '../engine/IfcExport';
 import { exportStructure3DDxf } from '../engine/Structure3DExport';
@@ -466,6 +467,11 @@ function DesignSummary() {
             }}>
             📊 Download 8760 Hourly Yield (CSV)
           </button>
+          {!store.weatherData.hourly && (
+            <div style={{ gridColumn: 'span 2', fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>
+              The hourly yield needs an hourly weather file. Import one under Energy Calculation first.
+            </div>
+          )}
           <div className="stat-card">
             <div className="stat-value" style={{ color: '#f8fafc' }}>{totalModules}</div>
             <div className="stat-label">Modules</div>
@@ -1751,7 +1757,7 @@ function MountingStructurePanel({ subArray }: { subArray: DesignSubArray }) {
   const assembly = useMemo(() => {
     const roof = store.roofs.find(r => r.id === subArray.roofId);
     if (!spec) return null;
-    const baseElevationM = roof ? (roof.baseHeight || 0) + (roof.height || 3) + 0.2 : 0;
+    const baseElevationM = roof ? (roof.baseHeight || 0) + (roof.height ?? 3) + 0.2 : 0;
     const terrain = store.siteTerrain?.slopePercent > 0 ? store.siteTerrain : undefined;
     const terrainSampler = store.demSurface ? (x: number, z: number) => store.demSurface.elevationAt(x, z) : undefined;
     return generateStructure({ subArray, moduleSpec: spec, pxPerMeter: store.pxPerMeter, baseElevationM, siteLat, siteLng, roof, terrain, terrainSampler });
@@ -2409,7 +2415,7 @@ function exportBimFile(store: any, format: 'ifc' | 'dxf3d') {
       const spec = MODULE_DATABASE.find(m => m.id === sa.moduleSpecId);
       if (!spec) continue;
       const roof = store.roofs.find((r: any) => r.id === sa.roofId);
-      const baseElevationM = roof ? (roof.baseHeight || 0) + (roof.height || 3) + 0.2 : 0;
+      const baseElevationM = roof ? (roof.baseHeight || 0) + (roof.height ?? 3) + 0.2 : 0;
       const assembly = generateStructure({
         subArray: sa, moduleSpec: spec, pxPerMeter: store.pxPerMeter,
         baseElevationM, siteLat, siteLng, roof,
@@ -2471,7 +2477,7 @@ function runProjectDRC(store: any) {
   const vmpHot = spec.vmpp * (1 - Math.abs(spec.tempCoeffVoc) * 40);
 
   const report = runDesignRulesCheck({
-    systemVoltageDC: nString * spec.vmpp,
+    systemVoltageDC: dcSystemVoltage(invSpec.maxInputVoltage),
     inverterMaxInputVoltageV: invSpec.maxInputVoltage,
     inverterMpptMinV: invSpec.minMpptVoltage ?? 200,
     inverterMpptMaxV: invSpec.maxMpptVoltage ?? invSpec.maxInputVoltage * 0.95,
@@ -2510,7 +2516,7 @@ function collectFabricationItems(store: any): FabricationBatchItem[] {
     const roof = store.roofs.find((r: any) => r.id === sa.roofId);
     const siteLat = store.locationData?.lat ?? store.projectOrigin?.lat ?? store.latitude;
     const siteLng = store.locationData?.lng ?? store.projectOrigin?.lng;
-    const baseElevationM = roof ? (roof.baseHeight || 0) + (roof.height || 3) + 0.2 : 0;
+    const baseElevationM = roof ? (roof.baseHeight || 0) + (roof.height ?? 3) + 0.2 : 0;
     items.push({ subArray: sa, moduleSpec: spec, roof, baseElevationM, siteLat, siteLng, pxPerMeter: store.pxPerMeter });
   }
   return items;

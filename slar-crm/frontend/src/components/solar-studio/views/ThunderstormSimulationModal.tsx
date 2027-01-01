@@ -35,7 +35,7 @@ export const ThunderstormSimulationModal: React.FC<ThunderstormSimulationModalPr
     const modulesCount = store.subArrays.reduce((acc, s) => acc + (s.modules?.length || 10), 0);
     const tableAreaM2 = Math.max(12, modulesCount * 2.2);
     const deadWeightKN = Math.max(2.5, modulesCount * 0.25);
-    const heightM = (roof?.baseHeight || 0) + (roof?.height || 3) + (mc?.groundClearanceM || 0.2);
+    const heightM = (roof?.baseHeight || 0) + (roof?.height ?? 3) + (mc?.groundClearanceM || 0.2);
 
     // Slope length of the panel plane: module rows up the slope x module height.
     const spec = MODULE_DATABASE.find(m => m.id === subArray?.moduleSpecId) || MODULE_DATABASE[0];
@@ -86,6 +86,11 @@ export const ThunderstormSimulationModal: React.FC<ThunderstormSimulationModalPr
     });
   }, [sim.windSpeedMs, sim.rainfallRateMmHr, arrayStats, numAnchors, pulloutKN]);
 
+  const { setThunderstormSim } = store;
+  useEffect(() => {
+    setThunderstormSim({ criticalWindSpeedMs: result.criticalWindSpeedMs });
+  }, [result.criticalWindSpeedMs, setThunderstormSim]);
+
   // Auto storm surge simulation interval
   useEffect(() => {
     if (!sim.autoSurge) return;
@@ -133,7 +138,8 @@ export const ThunderstormSimulationModal: React.FC<ThunderstormSimulationModalPr
       position: 'fixed',
       top: 70,
       right: 20,
-      width: 440,
+      width: 'min(440px, calc(100vw - 40px))',
+      boxSizing: 'border-box',
       maxHeight: 'calc(100vh - 100px)',
       overflowY: 'auto',
       background: 'linear-gradient(145deg, #131722f8 0%, #1e2436f8 100%)',
@@ -364,7 +370,7 @@ export const ThunderstormSimulationModal: React.FC<ThunderstormSimulationModalPr
             <input
               type="number"
               min={2}
-              max={16}
+              max={500}
               value={numAnchors}
               onChange={(e) => setNumAnchors(Math.max(2, Number(e.target.value)))}
               style={{

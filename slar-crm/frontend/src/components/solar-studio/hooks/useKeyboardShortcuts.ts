@@ -4,6 +4,17 @@
 
 import { useEffect, useRef } from 'react';
 import { useDesignStore } from '../store/designStore';
+import type { ToolType } from '../store/types';
+
+const ROOF_SHORTCUTS: Record<string, ToolType | undefined> = {
+  p: 'model_flat',
+  r: 'model_pitch',
+  g: 'model_ground',
+  c: 'model_carport',
+  b: 'model_bike_shelter',
+  'shift+f': 'model_draw',
+  'shift+a': 'model_draw',
+};
 
 export function useKeyboardShortcuts() {
   const store = useDesignStore();
@@ -66,6 +77,13 @@ export function useKeyboardShortcuts() {
       // R key → repeat mode (after paste)
       if (e.key.toLowerCase() === 'r' && store.lastPasteOffset && !e.ctrlKey) {
         store.setPasteMode('repeat');
+        return;
+      }
+
+      // The shortcuts shown in the roof menu
+      const roofTool = ROOF_SHORTCUTS[`${e.shiftKey ? 'shift+' : ''}${e.key.toLowerCase()}`];
+      if (roofTool && store.viewMode === '2d' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        store.setActiveTool(roofTool);
         return;
       }
 

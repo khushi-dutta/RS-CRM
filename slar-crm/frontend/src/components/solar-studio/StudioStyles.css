@@ -286,6 +286,7 @@
 }
 
 .drawing-hint {
+  pointer-events: none; /* clicks on it must reach the canvas */
   position: absolute;
   top: 12px;
   left: 50%;
@@ -448,6 +449,11 @@
 
 .panel-btn:hover {
   background: rgba(255, 255, 255, 0.1);
+}
+
+.panel-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .panel-btn.active {
@@ -1264,6 +1270,11 @@ input:checked + .slider:before { transform: translateX(14px); background-color: 
   }
   .studio-topbar-right > * {
     flex-shrink: 0;
+  }
+  /* The row scrolls sideways, so the two buttons everyone needs come first */
+  .studio-topbar-right > .save-btn,
+  .studio-topbar-right > .proposal-btn {
+    order: -1;
   }
 
   /* ── Modals: go (nearly) full-screen ── */

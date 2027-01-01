@@ -27,6 +27,7 @@ import type { RoofSection } from '../../components/solar-designer/RoofMapper';
 import { api } from '../../lib/api';
 import { generateSLDConfiguration, SLDConfiguration } from '../../utils/sld-calculator';
 import SLDViewer from '../../components/solar-designer/SLDViewer';
+import { invertersNeeded, joinInverterModel, MAX_DC_PER_AC } from '@slar-crm/shared';
 import { errorText, saveFile } from '../../lib/documents';
 import type { DesignSummary } from '../../components/solar-studio/store/designStore';
 import { useShareProposal } from '../../components/proposal/useShareProposal';
@@ -107,8 +108,6 @@ const INVERTERS: LocalInverter[] = [
 ];
 
 const panelBrands = [...new Set(PANELS.map(p => p.brand))];
-/** An inverter can take somewhat more panel power than its own rating. */
-const MAX_DC_PER_AC = 1.3;
 const inverterBrands = [...new Set(INVERTERS.map(i => i.brand))];
 
 function fmt(n: number) { return `₹${n.toLocaleString('en-IN')}`; }
@@ -135,6 +134,8 @@ interface ProposalState {
   panelModel: string;
   inverterBrand: string;
   inverterModel: string;
+  /** null: as many as the system size needs */
+  inverterCount: number | null;
   orientation: 'PORTRAIT' | 'LANDSCAPE';
   layout: PanelLayoutResult;
   showShading: boolean;
@@ -234,7 +235,7 @@ export default function SolarDesigner() {
     roofSections: [], address, lat: 28.6139, lng: 77.2090,
     monthlyBill: 8000, tariff: 8, systemKw: 5,
     panelBrand: 'Waaree', panelModel: 'WS-540M',
-    inverterBrand: 'Growatt', inverterModel: 'MID 10KTL3-X',
+    inverterBrand: 'Growatt', inverterModel: 'MID 10KTL3-X', inverterCount: null,
     orientation: 'PORTRAIT', layout: EMPTY_LAYOUT,
     showShading: false, shadingRunning: false,
     costLines: [], subsidyScheme: 'BOTH',
@@ -302,6 +303,8 @@ export default function SolarDesigner() {
   const selectedPanel = livePanels.find((p: any) => p.brand === state.panelBrand && p.model === state.panelModel) || livePanels[0] || PANELS[1];
   const selectedInverter = liveInverters.find((i: any) => i.brand === state.inverterBrand && i.model === state.inverterModel) || liveInverters[0] || INVERTERS[2];
   const filteredPanels = livePanels.filter((p: any) => p.brand === state.panelBrand);
+  const inverterCount = state.inverterCount ?? invertersNeeded(state.systemKw, selectedInverter.capacityKw);
+  const inverterKw = Math.round(selectedInverter.capacityKw * inverterCount * 100) / 100;
   const filteredInverters = liveInverters.filter((i: any) => i.brand === state.inverterBrand);
 
   // Take over the size and panel of the 3D design, once it and the price list are both here
@@ -316,7 +319,7 @@ export default function SolarDesigner() {
     const bySize = [...liveInverters].sort((a: any, b: any) => a.capacityKw - b.capacityKw);
     const inverter = bySize.find((i: any) => i.capacityKw * MAX_DC_PER_AC >= design.systemKw) ?? bySize[bySize.length - 1];
     set({
-      inverterBrand: inverter.brand, inverterModel: inverter.model,
+      inverterBrand: inverter.brand, inverterModel: inverter.model, inverterCount: null,
       systemKw: design.systemKw, panelBrand: panel.brand, panelModel: panel.model,
       lat: studioDesign.lat, lng: studioDesign.lng,
     });
@@ -348,7 +351,7 @@ export default function SolarDesigner() {
     const gstInstallPct = Number(livePricing.gstInstallPct ?? 18);
 
     const panelCost = Math.round(panelCount * selectedPanel.wattage * panelRatePerW);
-    const inverterCost = Math.round(selectedInverter.capacityKw * inverterRatePerKw);
+    const inverterCost = Math.round(inverterKw * inverterRatePerKw);
     const mountingCost = Math.round(systemKw * mountingRatePerKw);
     const cablesCost = Math.round(systemKw * cablesRatePerKw);
     const installCost = Math.round(systemKw * installRatePerKw);
@@ -416,7 +419,7 @@ export default function SolarDesigner() {
 
     const costLines: CostLine[] = [
       { key:'panels', label:'Solar Panels', qty:panelCount, rate:panelRatePerW * selectedPanel.wattage, unit:'per panel', gst:gstPanelPct, amount:panelCost, editable:true },
-      { key:'inverter', label:'Inverter', qty:1, rate:inverterCost, unit:'lump sum', gst:gstInverterPct, amount:inverterCost, editable:true },
+      { key:'inverter', label:'Inverter', qty:inverterCount, rate:Math.round(inverterCost / inverterCount), unit:'per inverter', gst:gstInverterPct, amount:inverterCost, editable:true },
       { key:'mounting', label:'Mounting Structure', qty:systemKw, rate:mountingRatePerKw, unit:'/kW', gst:gstStructurePct, amount:mountingCost, editable:true },
       { key:'cables', label:'Cables & Accessories', qty:systemKw, rate:cablesRatePerKw, unit:'/kW', gst:gstCablePct, amount:cablesCost, editable:true },
       { key:'install', label:'Installation & Comm.', qty:systemKw, rate:installRatePerKw, unit:'/kW', gst:gstInstallPct, amount:installCost, editable:true },
@@ -424,7 +427,7 @@ export default function SolarDesigner() {
 
     set({ panelCount, annualKwh, annualSavings, systemCost, totalSubsidy, netCost,
           paybackYears, irr: irrVal, lifetimeSavings, co2Tonnes, treesEquivalent, emi, costLines });
-  }, [state.systemKw, state.panelBrand, state.panelModel, state.inverterBrand, state.inverterModel,
+  }, [state.systemKw, state.panelBrand, state.panelModel, state.inverterBrand, state.inverterModel, state.inverterCount,
       state.tariff, state.subsidyScheme, state.loanEnabled, state.loanAmount, state.loanRate,
       state.loanTenure, state.tariffEscalation, proposalConfig]);
 
@@ -476,15 +479,17 @@ export default function SolarDesigner() {
         tempCoeffVoc: selectedPanel.tempCoeffVoc
       },
       {
-        capacityKw: selectedInverter.capacityKw,
+        // The diagram shows all inverters as one block
+        capacityKw: inverterKw,
         maxInputVoltage: selectedInverter.maxInputVoltage,
-        mpptCount: selectedInverter.mpptCount,
+        mpptCount: selectedInverter.mpptCount * inverterCount,
+        brand: inverterCount > 1 ? `${inverterCount} × ${selectedInverter.brand} ${selectedInverter.capacityKw} kW` : selectedInverter.brand,
         phase: selectedInverter.phase as 'Single' | 'Three'
       }
     );
     setSldConfig(sldCfg);
     setSldModalOpen(true);
-  }, [state.systemKw, state.panelCount, selectedPanel, selectedInverter]);
+  }, [state.systemKw, state.panelCount, selectedPanel, selectedInverter, inverterCount, inverterKw]);
 
   // ─── Step Renderers ───────────────────────────────────────────────────────
 
@@ -575,22 +580,31 @@ export default function SolarDesigner() {
             <div className="grid grid-cols-2 gap-3">
               <Form.Item label="Inverter Brand" className="!mb-0">
                 <Select className="w-full" value={state.inverterBrand}
-                  onChange={v => set({ inverterBrand: v, inverterModel: liveInverters.find((i: any) => i.brand === v)?.model || '' })}>
+                  onChange={v => set({ inverterBrand: v, inverterModel: liveInverters.find((i: any) => i.brand === v)?.model || '', inverterCount: null })}>
                   {dynamicInverterBrands.map((b) => <Option key={b} value={b}>{b}</Option>)}
                 </Select>
               </Form.Item>
               <Form.Item label="Model" className="!mb-0">
-                <Select className="w-full" value={state.inverterModel} onChange={v => set({ inverterModel: v })}>
+                <Select className="w-full" value={state.inverterModel} onChange={v => set({ inverterModel: v, inverterCount: null })}>
                   {filteredInverters.map((i: any) => <Option key={i.model} value={i.model}>{i.model}</Option>)}
                 </Select>
               </Form.Item>
             </div>
 
             <div className="bg-transparent rounded-lg p-3 text-xs grid grid-cols-3 gap-2">
-              <div><Text type="secondary">Capacity</Text><br /><strong>{selectedInverter.capacityKw} kW</strong></div>
+              <div><Text type="secondary">Capacity</Text><br /><strong>{selectedInverter.capacityKw} kW{inverterCount > 1 ? ` × ${inverterCount} = ${inverterKw} kW` : ''}</strong></div>
               <div><Text type="secondary">MPPT</Text><br /><strong>{selectedInverter.mpptCount} trackers</strong></div>
               <div><Text type="secondary">Max Voltage</Text><br /><strong>{selectedInverter.maxInputVoltage}V</strong></div>
             </div>
+            <Form.Item
+              label="Number of inverters"
+              className="!mb-0"
+              extra={inverterKw * MAX_DC_PER_AC < state.systemKw - 1e-6
+                ? <span className="text-amber-600">{`${inverterKw} kW of inverters is small for ${state.systemKw.toFixed(2)} kW of panels. ${invertersNeeded(state.systemKw, selectedInverter.capacityKw)} is the usual number.`}</span>
+                : undefined}
+            >
+              <InputNumber min={1} max={200} precision={0} value={inverterCount} onChange={(v) => set({ inverterCount: v })} />
+            </Form.Item>
 
             {/* Orientation */}
             <div>
@@ -665,15 +679,6 @@ export default function SolarDesigner() {
                   className="text-left max-w-md"
                   message="This proposal differs from the 3D design"
                   description={`It is priced for ${state.panelCount} × ${selectedPanel.brand} ${selectedPanel.model} (${selectedPanel.wattage} W). Check that the panel and system size are what you want to sell.`}
-                />
-              )}
-              {selectedInverter.capacityKw * MAX_DC_PER_AC < state.systemKw && (
-                <Alert
-                  type="warning"
-                  showIcon
-                  className="text-left max-w-md"
-                  message="The inverter is too small for this system"
-                  description={`The price includes one ${selectedInverter.capacityKw} kW inverter for ${state.systemKw.toFixed(2)} kW of panels. Choose a bigger one before you quote.`}
                 />
               )}
               <Button onClick={() => navigate(studioLink)}>Edit in 3D Studio</Button>
@@ -899,8 +904,8 @@ export default function SolarDesigner() {
       panelWattage: selectedPanel.wattage,
       isDCR: selectedPanel.isDCR,
       inverterBrand: selectedInverter.brand,
-      inverterModel: selectedInverter.model,
-      inverterCapacity: selectedInverter.capacityKw,
+      inverterModel: joinInverterModel(selectedInverter.model, inverterCount),
+      inverterCapacity: inverterKw,
       totalCost,
       subsidyAmount: totalCost - netCost,
       subsidyScheme: state.subsidyScheme,

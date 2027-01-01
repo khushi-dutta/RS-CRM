@@ -205,7 +205,7 @@ export default function TopBar({ onOpenLocationSelector, onBack, onUseInProposal
 
         {onUseInProposal && totalModules > 0 && (
           <button
-            className="topbar-action-btn"
+            className="topbar-action-btn proposal-btn"
             onClick={onUseInProposal}
             title="Save, then make the proposal from this design"
             style={{ background: '#2563eb', color: 'white', border: 'none' }}

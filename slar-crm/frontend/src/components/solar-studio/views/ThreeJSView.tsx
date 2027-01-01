@@ -23,7 +23,6 @@ import type { StructuralMember, StructuralMaterial, StructuralAssembly, DesignSu
 import { pointInPolygon, getMercatorMetersPerPixel, insetPolygon } from '../utils/geometry';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { ThunderstormSimulationModal } from './ThunderstormSimulationModal';
-import { calculateThunderstormUplift } from '../engine/ThunderstormAeroEngine';
 
 // ─── PV module face texture ──────────────────────────────────────────────────
 // Procedural half-cut cell grid + busbars, drawn in light greys so the
@@ -506,13 +505,13 @@ export default function ThreeJSView() {
                     const mod = sa.modules.find(m => m.id === modId);
                     if (mod) {
                       const roof = store.roofs.find((r: any) => r.id === sa.roofId);
-                      const surfaceHeight = roof ? (roof.baseHeight || 0) + (roof.height || 3) + 0.25 : 0.3;
+                      const surfaceHeight = roof ? (roof.baseHeight || 0) + (roof.height ?? 3) + 0.25 : 0.3;
                       points.push(new THREE.Vector3(mod.x / store.pxPerMeter, surfaceHeight, mod.y / store.pxPerMeter));
                     }
                   }
                 }
                 const invRoof = store.roofs.find((r: any) => pointInPolygon({ x: inv.x, y: inv.y }, r.vertices));
-                const invSurfaceHeight = invRoof ? (invRoof.baseHeight || 0) + (invRoof.height || 3) + 0.2 : 0;
+                const invSurfaceHeight = invRoof ? (invRoof.baseHeight || 0) + (invRoof.height ?? 3) + 0.2 : 0;
                 points.push(new THREE.Vector3(inv.x / store.pxPerMeter, invSurfaceHeight, inv.y / store.pxPerMeter));
                 
                 const lineColor = STRING_COLORS[globalIndex % STRING_COLORS.length];
@@ -560,7 +559,7 @@ function CameraCollider({ store, controlsRef }: { store: any; controlsRef: React
     
     for (const roof of store.roofs) {
       if (pointInPolygon({ x: tx, y: tz }, roof.vertices)) {
-        const buildingHeight = roof.height || 3;
+        const buildingHeight = roof.height ?? 3;
         const roofSurfaceHeight = (roof.baseHeight || 0) + buildingHeight + (roof.parapetHeight || 0);
         if (roofSurfaceHeight > minTargetHeight) {
           minTargetHeight = roofSurfaceHeight;
@@ -887,32 +886,7 @@ function ThunderstormAnimatedArray({ sa, store, children }: { sa: DesignSubArray
   const groupRef = useRef<THREE.Group>(null!);
   const timeRef = useRef<number>(0);
 
-  // Derive V_crit from the real engine — same calculation the HUD modal uses
-  const critVb = useMemo(() => {
-    const sim = store.thunderstormSim;
-    if (!sim || !sim.enabled) return 999;
-    const modulesCount = sa.modules?.length || 10;
-    const roof = store.roofs.find((r: any) => r.id === sa.roofId);
-    const mc = resolveMountingConfig(sa, store.locationData, roof);
-    const heightM = (roof?.baseHeight || 0) + (roof?.height || 3) + mc.groundClearanceM;
-    const result = calculateThunderstormUplift({
-      basicWindSpeedMs: sim.windSpeedMs,
-      rainfallRateMmHr: sim.rainfallRateMmHr,
-      structureType: mc.structureType,
-      tiltDeg: mc.tilt,
-      tableAreaM2: Math.max(12, modulesCount * 2.2),
-      deadWeightKN: Math.max(2.5, modulesCount * 0.25),
-      numAnchors: 4,
-      anchorPulloutCapacityKN: 4.5,
-      heightAboveGroundM: heightM,
-      terrainCategory: mc.terrainCategory || 2,
-    });
-    return result.criticalWindSpeedMs;
-  }, [
-    sa.modules?.length, sa.roofId, sa.mountingConfig, sa.tilt, sa.templateType,
-    store.roofs, store.locationData,
-    store.thunderstormSim?.enabled, store.thunderstormSim?.rainfallRateMmHr,
-  ]);
+  const critVb = store.thunderstormSim?.criticalWindSpeedMs ?? Infinity;
 
   // Compute deterministic, realistic broken structural geometry when anchors pull out or shear under critical wind lift
   const brokenPose = useMemo(() => {
@@ -1050,7 +1024,7 @@ function Roof3D({ roof, pxPerMeter, hour, getIrradianceColor }: { roof: any; pxP
   // Use the roof's color from the store, with irradiance overlay
   const baseRoofColor = roof.color || '#171717';
   const roofColor = getIrradianceColor(baseRoofColor, hour);
-  const buildingHeight = roof.height || 3; // Building wall height in meters
+  const buildingHeight = roof.height ?? 3; // Building wall height in meters
   const roofThickness = 0.2; // Roof slab thickness
   const baseHeight = roof.baseHeight || 0;
 
@@ -1519,7 +1493,7 @@ function StructureSystem3DWrapper({ sa, store, hour, getIrradianceColor, stringC
 
   const currentPt = dragPos ? {x: dragPos.x, y: dragPos.z} : {x: cx, y: cy};
   const activeRoof = store.roofs.find((r: any) => isPointInPolygon(currentPt, r.vertices));
-  const surfaceHeight = activeRoof ? (activeRoof.baseHeight || 0) + (activeRoof.height || 3) + 0.2 : -0.1;
+  const surfaceHeight = activeRoof ? (activeRoof.baseHeight || 0) + (activeRoof.height ?? 3) + 0.2 : -0.1;
 
   const plane = useMemo(() => new THREE.Plane(new THREE.Vector3(0, 1, 0), -surfaceHeight), [surfaceHeight]);
   const dragOffset = isDragging && dragPos ? new THREE.Vector3(dragPos.x - cx, 0, dragPos.z - cy) : new THREE.Vector3(0,0,0);
@@ -1616,7 +1590,7 @@ function StructureSystem3D({ sa, store, stringColorMap }: { sa: DesignSubArray; 
   const roof = store.roofs.find((r: any) => r.id === sa.roofId);
   if (!roof || !roof.vertices || !sa.modules || sa.modules.length === 0) return null;
   
-  const roofHeight = (roof.baseHeight || 0) + (roof.height || 3) + 0.2;
+  const roofHeight = (roof.baseHeight || 0) + (roof.height ?? 3) + 0.2;
   const mountingConfig = resolveMountingConfig(sa);
 
   // Convert tilt and azimuth to radians
@@ -1720,10 +1694,10 @@ const panelGeo = useMemo(() => {
       // Deep navy default so untinted modules read as real mono cells; data
       // tints (solar access / stringing) override it with legend colours.
       let colorStr = '#24405e';
-      if (store.layers.stringing && stringColorMap && stringColorMap.has(mod.id)) {
-        colorStr = stringColorMap.get(mod.id)!;
-      } else if (store.solarAccessRun && saPct !== undefined) {
+      if (store.solarAccessRun && saPct !== undefined) {
         colorStr = solarAccessColor(saPct);
+      } else if (store.layers.stringing && stringColorMap && stringColorMap.has(mod.id)) {
+        colorStr = stringColorMap.get(mod.id)!;
       }
       
       colorObj.set(colorStr);
@@ -2649,7 +2623,7 @@ function Obstruction3DWrapper({ obs, pxPerMeter, store, controlsRef }: { obs: an
 
   const currentPt = dragPos ? {x: dragPos.x, y: dragPos.z} : {x: cx, y: cy};
   const activeRoof = store.roofs.find((r: any) => isPointInPolygon(currentPt, r.vertices));
-  const surfaceHeight = activeRoof ? (activeRoof.baseHeight || 0) + (activeRoof.height || 3) + 0.2 : -0.1;
+  const surfaceHeight = activeRoof ? (activeRoof.baseHeight || 0) + (activeRoof.height ?? 3) + 0.2 : -0.1;
 
   const plane = useMemo(() => new THREE.Plane(new THREE.Vector3(0, 1, 0), -surfaceHeight), [surfaceHeight]);
   const dragOffset = isDragging && dragPos ? new THREE.Vector3(dragPos.x - cx, 0, dragPos.z - cy) : new THREE.Vector3(0,0,0);
@@ -2738,7 +2712,7 @@ function Obstruction3DWrapper({ obs, pxPerMeter, store, controlsRef }: { obs: an
 function Obstruction3D({ obs, pxPerMeter, store }: { obs: any; pxPerMeter: number; store: any }) {
   // Find the roof this obstruction belongs to
   const roof = store.roofs.find((r: any) => r.id === obs.roofId);
-  const roofHeight = roof ? (roof.baseHeight || 0) + (roof.height || 3) : -0.1;
+  const roofHeight = roof ? (roof.baseHeight || 0) + (roof.height ?? 3) : -0.1;
 
   if (obs.type === 'cylinder' && obs.center) {
     return (
@@ -4424,7 +4398,7 @@ function computeWallMount(roof: any, world: THREE.Vector3, pxPerMeter: number, f
     (v: any) => new THREE.Vector2(v.x / pxPerMeter, v.y / pxPerMeter)
   );
   const baseHeight = roof.baseHeight || 0;
-  const buildingHeight = roof.height || 3;
+  const buildingHeight = roof.height ?? 3;
 
   // Polygon centroid (to determine the outward direction of each wall).
   const cx = verts.reduce((s, p) => s + p.x, 0) / verts.length;
@@ -4511,7 +4485,7 @@ function getWallDims(roof: any, inv: any, pxPerMeter: number) {
   const posOnEdge = a.clone().add(dir.clone().multiplyScalar(along));
 
   const baseHeight = roof.baseHeight || 0;
-  const buildingHeight = roof.height || 3;
+  const buildingHeight = roof.height ?? 3;
   const topY = baseHeight + buildingHeight;
   const elevation = inv.elevation ?? baseHeight + buildingHeight / 2;
 
@@ -4723,7 +4697,7 @@ function InverterSurfaceWrapper({ inv, store, controlsRef }: { inv: any; store: 
   
   const currentPt = dragPos ? {x: dragPos.x, y: dragPos.z} : {x: cx, y: cy};
   const activeRoof = store.roofs.find((r: any) => isPointInPolygon(currentPt, r.vertices));
-  const surfaceHeight = activeRoof ? (activeRoof.baseHeight || 0) + (activeRoof.height || 3) + 0.2 : -0.1;
+  const surfaceHeight = activeRoof ? (activeRoof.baseHeight || 0) + (activeRoof.height ?? 3) + 0.2 : -0.1;
   const currentElevation = inv.elevation !== undefined ? inv.elevation : (surfaceHeight + 0.8 / 2);
 
   const plane = useMemo(() => new THREE.Plane(new THREE.Vector3(0, 1, 0), -currentElevation), [currentElevation]);
@@ -4871,7 +4845,7 @@ function Inverter3D({ inv, store }: { inv: any; store: any }) {
   };
 
   const roof = store.roofs.find((r: any) => isPointInPolygon({x, y: z}, r.vertices));
-  const surfaceHeight = roof ? (roof.baseHeight || 0) + (roof.height || 3) + 0.2 : -0.1;
+  const surfaceHeight = roof ? (roof.baseHeight || 0) + (roof.height ?? 3) + 0.2 : -0.1;
 
   const w = 0.6;
   const h = 0.8;
@@ -4946,7 +4920,7 @@ function TextBlock3D({ tb, store }: { tb: any; store: any }) {
   };
 
   const roof = store.roofs.find((r: any) => isPointInPolygon({x: cx, y: cz}, r.vertices));
-  const surfaceHeight = roof ? (roof.baseHeight || 0) + (roof.height || 3) + 0.1 : 0.05;
+  const surfaceHeight = roof ? (roof.baseHeight || 0) + (roof.height ?? 3) + 0.1 : 0.05;
 
   const fontUrl = 'https://fonts.gstatic.com/s/roboto/v30/KFOmCnqEu92Fr1Me5WZLCzYlKw.ttf';
 

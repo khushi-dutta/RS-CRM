@@ -7,6 +7,7 @@ import { errorText } from '../../../lib/documents';
 import { useAuthStore } from '../../../store/authStore';
 import { create } from 'zustand';
 import { message } from 'antd';
+import { dcSystemVoltage } from '../../../utils/sld-calculator';
 import type {
   ToolType, ViewMode, DesignRoof, DesignObstruction, DesignSubArray,
   DesignInverter, DesignDimension, DesignTextBlock, DesignData,
@@ -373,7 +374,7 @@ interface DesignStoreState {
 
   // Undo/Redo
   history: DesignData[];
-  historyIndex: number;
+  future: DesignData[];
 
   // Auto-save
   isDirty: boolean;
@@ -462,6 +463,8 @@ interface DesignStoreState {
     rainfallRateMmHr: number;
     autoSurge: boolean;
     detachmentTriggered: boolean;
+    /** Worked out by the storm panel, so that the 3D scene breaks at the speed the panel shows. */
+    criticalWindSpeedMs: number | null;
   };
   setThunderstormSim: (updates: Partial<DesignStoreState['thunderstormSim']>) => void;
 
@@ -637,6 +640,8 @@ function getDesignData(state: DesignStoreState): DesignData {
   };
 }
 
+const snapshotDesign = (state: DesignStoreState): DesignData => JSON.parse(JSON.stringify(getDesignData(state)));
+
 // ─── Saving ──────────────────────────────────────────────────────────────────
 
 /** Everything that has to come back when a design is opened again. */
@@ -714,7 +719,7 @@ function inverterOccluderObstructions(s: DesignStoreState): DesignObstruction[] 
     } else {
       const roof = s.roofs.find(r =>
         r.vertices.length >= 3 && pointInPolygon({ x: inv.x, y: inv.y }, r.vertices));
-      baseHeight = roof ? (roof.baseHeight || 0) + (roof.height || 3) + 0.2 : 0;
+      baseHeight = roof ? (roof.baseHeight || 0) + (roof.height ?? 3) + 0.2 : 0;
     }
     return {
       id: `inv-occluder-${inv.id}`,
@@ -844,7 +849,7 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
 
   // Undo/Redo
   history: [],
-  historyIndex: -1,
+  future: [],
 
   // Auto-save
   isDirty: false,
@@ -1010,6 +1015,7 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
     rainfallRateMmHr: 45,
     autoSurge: false,
     detachmentTriggered: false,
+    criticalWindSpeedMs: null,
   },
   setThunderstormSim: (updates) => set((s) => ({
     thunderstormSim: { ...s.thunderstormSim, ...updates },
@@ -1239,7 +1245,7 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
     const moduleSpec = MODULE_DATABASE.find(m => m.id === subArray.moduleSpecId);
     if (!moduleSpec) return;
     const roof = s.roofs.find(r => r.id === subArray.roofId);
-    const baseElevationM = roof ? (roof.baseHeight || 0) + (roof.height || 3) + 0.2 : 0;
+    const baseElevationM = roof ? (roof.baseHeight || 0) + (roof.height ?? 3) + 0.2 : 0;
     const siteLat = s.locationData?.lat ?? s.projectOrigin?.lat ?? s.latitude;
     const siteLng = s.locationData?.lng ?? s.projectOrigin?.lng;
     const terrain = s.siteTerrain?.slopePercent > 0 ? s.siteTerrain : undefined;
@@ -1464,7 +1470,7 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
 
               const vocWinter = spec.voc * (1 + spec.tempCoeffVoc * (-10 - 25));
 
-              if (winterVocTotal + vocWinter > invSpec.maxInputVoltage * 0.95) break;
+              if (winterVocTotal + vocWinter > Math.min(invSpec.maxInputVoltage * 0.95, dcSystemVoltage(invSpec.maxInputVoltage))) break;
               // Keep STC string Vmpp inside the MPPT tracking window when known.
               if (invSpec.maxMpptVoltage && vmppTotal + spec.vmpp > invSpec.maxMpptVoltage) break;
               if (stringSize >= maxStr) break;
@@ -1487,7 +1493,7 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
                     Math.floor(remainingModules / minStrEff)
                 );
                 if (possibleStrings > 1) {
-                    const totalAvailable = Math.min(remainingModules, possibleStrings * maxStr);
+                    const totalAvailable = Math.min(remainingModules, possibleStrings * stringSize);
                     stringSize = Math.floor(totalAvailable / possibleStrings);
                     stringW = stringSize * baseMod.spec.wattage;
                 }
@@ -1669,7 +1675,7 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
       // Roof top-surface height per roof (for module elevation).
       const roofZById: Record<string, number> = {};
       for (const roof of s.roofs) {
-        roofZById[roof.id] = (roof.baseHeight || 0) + (roof.height || 3) + 0.2;
+        roofZById[roof.id] = (roof.baseHeight || 0) + (roof.height ?? 3) + 0.2;
       }
 
       // Obstructions sit ON their roof in the 3D scene, so give the shading
@@ -1969,36 +1975,25 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
 
   // ─── Undo / Redo ─────────────────────────────────────────────────────────
 
+  // Called before each change: `history` holds the states to go back to, `future` the undone ones
   pushHistory: () => {
     const s = get();
-    const snapshot = JSON.parse(JSON.stringify(getDesignData(s)));
-    const newHistory = s.history.slice(0, s.historyIndex + 1);
-    newHistory.push(snapshot);
-    if (newHistory.length > 50) newHistory.shift();
-    set({ history: newHistory, historyIndex: newHistory.length - 1 });
+    set({ history: [...s.history, snapshotDesign(s)].slice(-50), future: [] });
   },
 
   undo: () => {
     const s = get();
-    if (s.historyIndex < 0) return;
-    const snapshot = s.history[s.historyIndex];
-    set({
-      ...snapshot,
-      historyIndex: s.historyIndex - 1,
-      isDirty: true,
-    });
+    const previous = s.history[s.history.length - 1];
+    if (!previous) return;
+    set({ ...previous, history: s.history.slice(0, -1), future: [...s.future, snapshotDesign(s)], isDirty: true });
     get().invalidateSolarAnalysis();
   },
 
   redo: () => {
     const s = get();
-    if (s.historyIndex >= s.history.length - 1) return;
-    const snapshot = s.history[s.historyIndex + 1];
-    set({
-      ...snapshot,
-      historyIndex: s.historyIndex + 1,
-      isDirty: true,
-    });
+    const next = s.future[s.future.length - 1];
+    if (!next) return;
+    set({ ...next, history: [...s.history, snapshotDesign(s)], future: s.future.slice(0, -1), isDirty: true });
     get().invalidateSolarAnalysis();
   },
 
@@ -2078,7 +2073,7 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
         isDirty: false,
         saveFailed: false,
         history: [],
-        historyIndex: -1,
+        future: [],
       });
       // Weather and the parts list are worked out again rather than stored
       get().fetchSiteWeather().catch(() => { /* falls back to the default profile */ });

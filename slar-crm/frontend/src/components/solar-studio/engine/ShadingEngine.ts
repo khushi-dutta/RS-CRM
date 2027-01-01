@@ -54,7 +54,7 @@ export function generateRoofGridPoints(roof: DesignRoof, pxPerMeter: number, isE
     if (v.y > maxY) maxY = v.y;
   });
 
-  const roofZ = (roof.baseHeight || 0) + (roof.height || 3) + 0.2; // 0.2 roof thickness
+  const roofZ = (roof.baseHeight || 0) + (roof.height ?? 3) + 0.2; // 0.2 roof thickness
 
   const isPointInPolygon = (x: number, y: number, vs: { x: number; y: number }[]) => {
     let inside = false;

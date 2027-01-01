@@ -80,6 +80,8 @@ export default function CADEditorView() {
 
   // ── Fit the drawing to the viewport ─────────────────────────────────────────
   const fitToView = useCallback((ents: CadEntity[] = entities) => {
+    // Measured here: a drawing that is opened together with this view arrives before `size` is known
+    const size = { w: wrapRef.current?.clientWidth || 800, h: wrapRef.current?.clientHeight || 600 };
     const b = computeBounds(ents);
     if (!b) { setScale(20); setPan({ x: size.w / 2, y: size.h / 2 }); return; }
     const pad = 60;
@@ -88,11 +90,11 @@ export default function CADEditorView() {
     const avail = { w: Math.max(size.w - 2 * pad, 100), h: Math.max(size.h - 2 * pad, 100) };
     let s = Math.min(avail.w / w, avail.h / h);
     if (!isFinite(s) || s <= 0) s = 20;
-    s = Math.max(0.05, Math.min(2000, s));
+    s = Math.max(0.0005, Math.min(2000, s));
     const cx = (b.minX + b.maxX) / 2, cy = (b.minY + b.maxY) / 2;
     setScale(s);
     setPan({ x: size.w / 2 - cx * s, y: size.h / 2 + cy * s });
-  }, [entities, size]);
+  }, [entities]);
 
   // ── Import ──────────────────────────────────────────────────────────────────
   const loadDxfText = useCallback((text: string, name: string) => {
@@ -216,7 +218,9 @@ export default function CADEditorView() {
         if (Math.abs(Math.hypot(sw.x - c.x, sw.y - c.y) - r) <= tol) return e.id;
       } else if (e.type === 'text') {
         const c = toScreen(e.pos);
-        const fs = Math.max(6, e.height * scale);
+        // True to scale, so the text fits its drawing; too small to read is left out until zoomed in
+        const fs = e.height * scale;
+        if (fs < 2) return null;
         // Bounding box hit test for text
         const w = Math.max(fs * 2, e.value.length * fs * 0.6);
         const h = fs * (e.value.split('\n').length);
@@ -302,7 +306,7 @@ export default function CADEditorView() {
     const ptr = stage.getPointerPosition();
     if (!ptr) return;
     const factor = e.evt.deltaY < 0 ? 1.1 : 1 / 1.1;
-    const newScale = Math.max(0.05, Math.min(2000, scale * factor));
+    const newScale = Math.max(0.0005, Math.min(2000, scale * factor));
     // Keep the world point under the cursor fixed.
     const wx = (ptr.x - pan.x) / scale;
     const wy = -(ptr.y - pan.y) / scale;
@@ -529,7 +533,9 @@ export default function CADEditorView() {
         // If currently editing this text, don't draw it on canvas to prevent double text
         if (editingText?.id === e.id) return null;
         const p = toScreen(e.pos);
-        const fs = Math.max(6, e.height * scale);
+        // True to scale, so the text fits its drawing; too small to read is left out until zoomed in
+        const fs = e.height * scale;
+        if (fs < 2) return null;
         // Better alignment logic
         let offsetX = 0;
         if (e.align === 'center') offsetX = (e.value.length * fs * 0.3); // Approximation, true measurement needs canvas ctx

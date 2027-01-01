@@ -8,7 +8,7 @@ import { prisma } from '../lib/clients';
 import { generateInvoicePDF, InvoiceLineItem } from './invoice.service';
 import { generateAgreementPDF } from './agreement.service';
 import { uploadBufferToS3 } from '../utils/s3';
-import { JwtPayload } from '@slar-crm/shared';
+import { JwtPayload, splitInverterModel } from '@slar-crm/shared';
 import { checklistFromProposal } from './fulfilment.service';
 import { HttpError, assertNotCancelled, assertNotCustomer, findCustomerForUser, findLeadForUser, findProposalForUser, requireCustomerPermission } from '../utils/access';
 import { nextCode, withUniqueRetry } from '../utils/codes';
@@ -63,6 +63,9 @@ export function buildInvoice(
   const cablesRatePerKw = pricing.cablesRatePerKw ?? 3500;
   const installRatePerKw = pricing.installRatePerKw ?? 4000;
 
+  const inverter = splitInverterModel(proposal.inverterModel);
+  const inverterKwEach = Math.round((proposal.inverterCapacity / inverter.count) * 100) / 100;
+
   const parts = [
     {
       description: `${proposal.panelBrand} ${proposal.panelModel} ${proposal.panelWattage}Wp Solar Panel`,
@@ -70,8 +73,8 @@ export function buildInvoice(
       base: proposal.panelWattage * panelRatePerW * proposal.panelCount,
     },
     {
-      description: `${proposal.inverterBrand} ${proposal.inverterModel} ${proposal.inverterCapacity}kW On-Grid Inverter`,
-      hsn: HSN.inverter, qty: 1, unit: 'Nos', gstPct: financeSettings.gstInverterPct, base: proposal.inverterCapacity * inverterRatePerKw,
+      description: `${proposal.inverterBrand} ${inverter.model} ${inverterKwEach}kW On-Grid Inverter`,
+      hsn: HSN.inverter, qty: inverter.count, unit: 'Nos', gstPct: financeSettings.gstInverterPct, base: proposal.inverterCapacity * inverterRatePerKw,
     },
     { description: 'MS/GI Mounting Structure with Hardware', hsn: HSN.structure, qty: kw, unit: 'kW', gstPct: financeSettings.gstStructurePct, base: kw * mountingRatePerKw },
     { description: 'DC/AC Cables, MC4 Connectors, Cable Trays', hsn: HSN.cable, qty: kw, unit: 'kW', gstPct: financeSettings.gstCablePct, base: kw * cablesRatePerKw },

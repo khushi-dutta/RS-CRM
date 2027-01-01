@@ -22,7 +22,7 @@ import {
 } from '../store/designStore';
 import { calculateStringWireLength3D, calculateAcCableRoute3D } from './WireRoutingEngine';
 import { generateStructure, resolveMountingConfig, generateBOM } from './MountingStructureEngine';
-import { generateSLDConfiguration } from '../../../utils/sld-calculator';
+import { dcSystemVoltage, generateSLDConfiguration } from '../../../utils/sld-calculator';
 import { calculateAuxPowerSizing } from './AuxPowerUpsEngine';
 import { calculate3PhaseVoltageDrop, calculateShortCircuitFaultLevel } from './ThreePhaseElectrical';
 import { checkSelectivity } from './ProtectionCoordination';
@@ -40,6 +40,10 @@ function round(val: number, decimals: number = 1): number {
 /**
  * Generates a comprehensive, bankable engineering Bill of Materials for the entire project.
  */
+/** Datasheet efficiencies are stored as fractions (0.984), some as percentages (98.4). */
+const percent = (value: number | undefined, fallback: number) =>
+  Number((!value ? fallback : value <= 1 ? value * 100 : value).toFixed(2));
+
 export function generateUnifiedProjectBOM(store: any): BOMItem[] {
   const items: BOMItem[] = [];
 
@@ -109,7 +113,7 @@ export function generateUnifiedProjectBOM(store: any): BOMItem[] {
       quantity: count,
       unitWeightKg: unitWt,
       totalWeightKg: totalWt,
-      notes: `Total Sub-capacity: ${kwp} kWp | Voc: ${spec.voc || 49.5}V, Isc: ${spec.isc || 13.85}A, Efficiency: ${spec.efficiency || 21.5}%`
+      notes: `Total Sub-capacity: ${kwp} kWp | Voc: ${spec.voc || 49.5}V, Isc: ${spec.isc || 13.85}A, Efficiency: ${percent(spec.efficiency, 21.5)}%`
     });
   }
 
@@ -118,7 +122,7 @@ export function generateUnifiedProjectBOM(store: any): BOMItem[] {
     if (count <= 0) continue;
     const unitWt = spec.weightKg || 25;
     const totalWt = round(count * unitWt);
-    const phaseStr = spec.phase === '3-Phase' || spec.phase === 'TRIPLE' || String(spec.phase).includes('3') ? 'Three-Phase' : 'Single-Phase';
+    const phaseStr = spec.phase === '3-Phase' || spec.phase === 'TRIPLE' || /3|three/i.test(String(spec.phase)) ? 'Three-Phase' : 'Single-Phase';
     items.push({
       category: 'Primary Equipment - Inverters',
       description: `${spec.brand || 'Solar'} ${spec.model || 'Grid-Tie Inverter'} - ${spec.capacityKw} kW (${phaseStr}, ${spec.mpptCount || 2} MPPT)`,
@@ -127,7 +131,7 @@ export function generateUnifiedProjectBOM(store: any): BOMItem[] {
       quantity: count,
       unitWeightKg: unitWt,
       totalWeightKg: totalWt,
-      notes: `Max DC Input: ${spec.maxInputVoltage || 1000}V | Max Efficiency: ${spec.efficiency || 98.5}% | IP65 Enclosure`
+      notes: `Max DC Input: ${spec.maxInputVoltage || 1000}V | Max Efficiency: ${percent(spec.efficiency, 98.5)}% | IP65 Enclosure`
     });
   }
 
@@ -228,7 +232,7 @@ export function generateUnifiedProjectBOM(store: any): BOMItem[] {
     const dcdbDesc = totalStrings <= 2 ? '2 IN 2 OUT' : totalStrings <= 4 ? '4 IN 4 OUT' : totalStrings <= 6 ? '6 IN 6 OUT' : '8 IN 8 OUT';
     items.push({
       category: 'BOS - Protection & Switchgear',
-      description: `DC Combiner Box (DCDB) ${dcdbDesc} with IP65 Polycarbonate Enclosure, 1000V DC Fuses, Isolator & Type II SPD`,
+      description: `DC Combiner Box (DCDB) ${dcdbDesc} with IP65 Polycarbonate Enclosure, ${dcSystemVoltage(invSpecs.maxInputVoltage)}V DC Fuses, Isolator & Type II SPD`,
       make: 'Elmex / Hensel / Havells',
       unit: 'Nos',
       quantity: invCount,

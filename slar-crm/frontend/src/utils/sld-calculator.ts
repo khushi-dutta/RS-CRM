@@ -89,6 +89,9 @@ export interface PanelSpecs {
   maxSeriesFuse?: number;
 }
 
+/** Rating of the DC fuses, breakers and cables: 1000 V on roofs, 1500 V behind inverters made for it. */
+export const dcSystemVoltage = (inverterMaxInputVoltage: number) => (inverterMaxInputVoltage > 1100 ? 1500 : 1000);
+
 export interface InverterSpecs {
   brand?: string;
   model?: string;
@@ -419,6 +422,7 @@ export function calculateProtectionDevices(
   inverter: InverterSpecs,
   panel?: PanelSpecs,
 ): ProtectionDevice[] {
+  const dcRating = dcSystemVoltage(inverter.maxInputVoltage);
   const devices: ProtectionDevice[] = [];
 
   // DC String fuses: standard PV sizing is 1.56×Isc (= 1.25 irradiance × 1.25
@@ -435,7 +439,7 @@ export function calculateProtectionDevices(
   devices.push({
     type: 'Fuse',
     location: 'DC String Fuse (per string)',
-    rating: `${stringFuseRating}A DC, 1000V gPV (IEC 60269-6)${fuseNote}`,
+    rating: `${stringFuseRating}A DC, ${dcRating}V gPV (IEC 60269-6)${fuseNote}`,
     standard: 'IS/IEC 60269-6',
     quantity: stringConfig.stringsInParallel
   });
@@ -448,7 +452,7 @@ export function calculateProtectionDevices(
     devices.push({
       type: dcMainMcbRating > 63 ? 'MCCB' : 'MCB',
       location: 'DC Main Circuit Breaker',
-      rating: `${dcMainMcbRating}A DC, 1000V, C-curve`,
+      rating: `${dcMainMcbRating}A DC, ${dcRating}V, C-curve`,
       standard: 'IEC 60947-2',
       quantity: 1
     });
@@ -463,7 +467,7 @@ export function calculateProtectionDevices(
   devices.push({
     type: 'Isolator',
     location: 'DC Isolator (before Inverter)',
-    rating: `${isolatorRating}A DC, 1000V`,
+    rating: `${isolatorRating}A DC, ${dcRating}V`,
     standard: 'IEC 60947-3',
     quantity: 1
   });
@@ -472,7 +476,7 @@ export function calculateProtectionDevices(
   devices.push({
     type: 'SPD',
     location: 'DC Surge Protection Device',
-    rating: `Type II, 1000V DC, Iimp 15kA`,
+    rating: `Type II, ${dcRating}V DC, Iimp 15kA`,
     standard: 'IEC 61643-31',
     quantity: 1
   });
