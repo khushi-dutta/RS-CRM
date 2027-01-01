@@ -1,8 +1,8 @@
-import { useDesignStore } from '../store/designStore';
+import { useStudioStore } from '../hooks/useStudioStore';
 import { X } from 'lucide-react';
 
 export default function SettingsModal({ isOpen, onClose }: { isOpen: boolean, onClose: () => void }) {
-  const store = useDesignStore();
+  const store = useStudioStore();
 
   if (!isOpen) return null;
 

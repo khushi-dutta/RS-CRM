@@ -1,8 +1,8 @@
-import { useDesignStore } from '../store/designStore';
+import { useStudioStore } from '../hooks/useStudioStore';
 import { Bold, Italic } from 'lucide-react';
 
 export default function TextFormatToolbar() {
-  const store = useDesignStore();
+  const store = useStudioStore();
   const selectedId = store.selectedIds[0];
   const selectedType = store.selectedType;
 
@@ -79,8 +79,8 @@ export default function TextFormatToolbar() {
         <button
           onClick={() => handleUpdate({ isBold: !tb.isBold })}
           style={{
-            padding: 4, borderRadius: 4, background: tb.isBold ? '#171717' : 'transparent',
-            border: '1px solid', borderColor: tb.isBold ? '#171717' : '#2a2d3a', color: 'white',
+            padding: 4, borderRadius: 4, background: tb.isBold ? '#2563eb' : 'transparent',
+            border: '1px solid', borderColor: tb.isBold ? '#2563eb' : '#2a2d3a', color: 'white',
             cursor: 'pointer'
           }}
         >
@@ -89,8 +89,8 @@ export default function TextFormatToolbar() {
         <button
           onClick={() => handleUpdate({ isItalic: !tb.isItalic })}
           style={{
-            padding: 4, borderRadius: 4, background: tb.isItalic ? '#171717' : 'transparent',
-            border: '1px solid', borderColor: tb.isItalic ? '#171717' : '#2a2d3a', color: 'white',
+            padding: 4, borderRadius: 4, background: tb.isItalic ? '#2563eb' : 'transparent',
+            border: '1px solid', borderColor: tb.isItalic ? '#2563eb' : '#2a2d3a', color: 'white',
             cursor: 'pointer'
           }}
         >

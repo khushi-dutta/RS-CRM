@@ -9,7 +9,7 @@
 import { bifacialGainFraction, horizonElevationAt, calculateTrackerRotation } from './EnergyYield';
 import { perezDiffusePoa, iamBeam, iamSkyDiffuse, iamGroundDiffuse } from './Transposition';
 import type { HourlyWeatherRecord } from './TMYImport';
-import { MODULE_DATABASE, INVERTER_DATABASE } from '../store/designStore';
+import { MODULE_DATABASE, INVERTER_DATABASE, getWiredSubArrays } from '../store/designStore';
 
 const DEG = Math.PI / 180;
 const DAYS_BEFORE_MONTH = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
@@ -224,7 +224,7 @@ export function calculateHourlyYield(input: HourlyYieldInput): HourlyYieldResult
 export function export8760HourlyCsv(store: any, weather: HourlyWeatherRecord[]): string {
   let csv = 'Hour,Month,Day,Hour of Day,GHI (W/m2),DNI (W/m2),DHI (W/m2),Temp (C),Wind (m/s),Cell Temp (C),POA Irradiance (W/m2),Tracker Angle (deg),DC Power (kW),AC Power (kW),Clipping Loss (kW)\n';
   
-  const systemKw = store.subArrays.reduce((sum: number, sa: any) => {
+  const systemKw = getWiredSubArrays(store.inverters, store.subArrays).reduce((sum: number, sa: any) => {
     const spec = MODULE_DATABASE.find(m => m.id === sa.moduleSpecId);
     return spec ? sum + (sa.modules.length * spec.wattage) / 1000 : sum;
   }, 0);

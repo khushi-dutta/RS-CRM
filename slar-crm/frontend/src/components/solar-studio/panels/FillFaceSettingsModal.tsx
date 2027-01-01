@@ -1,6 +1,7 @@
+import { useStudioStore } from '../hooks/useStudioStore';
 import { useState } from 'react';
 import { X, Info } from 'lucide-react';
-import { useDesignStore, MODULE_DATABASE, matchesProjectType } from '../store/designStore';
+import { MODULE_DATABASE, matchesProjectType } from '../store/designStore';
 import type { DesignRoof } from '../store/types';
 import ModuleSelectorModal from './ModuleSelectorModal';
 
@@ -11,7 +12,7 @@ interface FillFaceSettingsModalProps {
 }
 
 export default function FillFaceSettingsModal({ roof, onClose, onFill }: FillFaceSettingsModalProps) {
-  const store = useDesignStore();
+  const store = useStudioStore();
 
   // Default to a module matching the project category.
   const projectType = store.projectConfig?.type;

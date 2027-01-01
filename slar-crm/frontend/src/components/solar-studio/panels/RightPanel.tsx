@@ -2,13 +2,15 @@
 // Right Panel — Context-Sensitive Properties
 // =============================================================================
 
-import { useState, useMemo, useEffect } from 'react';
+import { useStudioStore } from '../hooks/useStudioStore';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import {
   useDesignStore,
   MODULE_DATABASE,
   INVERTER_DATABASE,
   matchesProjectType,
   getEffectiveInverters,
+  getWiredSubArrays,
   getInverterUnitCount,
   getTotalInverterCapacityKw,
 } from '../store/designStore';
@@ -31,8 +33,7 @@ import type {
 import { DEFAULT_MOUNTING_CONFIGS } from '../store/types';
 import { uid, polygonArea, shadowFreeRowSpacing, obstructionToPolygon, insetPolygon, insetPolygonPerEdge } from '../utils/geometry';
 import { runPlacement, autoRowSpacingPx, autoTableGapPx } from '../engine/PlacementEngine';
-import { aggregateSystemYield, energyOptionsToYield } from '../engine/SystemYield';
-import { computeSiteHorizonProfile } from '../engine/HorizonProfileEngine';
+import { calculateProjectYield } from '../engine/ProjectYield';
 import { calculateWireSize } from '../engine/WireSizeCalc';
 import { calculateStringWireLength3D } from '../engine/WireRoutingEngine';
 import { generateStructure, resolveMountingConfig } from '../engine/MountingStructureEngine';
@@ -62,6 +63,8 @@ import { export8760HourlyCsv } from '../engine/HourlyYield';
 import { calculateAuxPowerSizing } from '../engine/AuxPowerUpsEngine';
 import { exportPanFile, exportOndFile } from '../engine/ComponentLibraryEngine';
 
+import DesignGuide from './DesignGuide';
+import ElectricalStudyPanel from './ElectricalStudyPanel';
 import SunPathPanel from './SunPathPanel';
 import EnergyCalculationPanel from './EnergyCalculationPanel';
 import FinancialPanel from './FinancialPanel';
@@ -76,8 +79,18 @@ const TREE_MODELS: { type: TreeModelType; icon: string; label: string }[] = [
   { type: 'cherry', icon: '🌸', label: 'Cherry Blossom' },
 ];
 
-export default function RightPanel() {
-  const store = useDesignStore();
+type Tab = 'design' | 'energy' | 'money' | 'checks' | 'files';
+
+interface RightPanelProps {
+  onOpenLocation: () => void;
+  onOpenAutoString: () => void;
+}
+
+export default function RightPanel({ onOpenLocation, onOpenAutoString }: RightPanelProps) {
+  const store = useStudioStore();
+  // Kept here, so selecting something and coming back opens the same tab
+  const [tab, setTab] = useState<Tab>('design');
+  const summary = <DesignSummary tab={tab} onTab={setTab} onOpenLocation={onOpenLocation} onOpenAutoString={onOpenAutoString} />;
   const isMobile = useIsMobile();
 
   // Determine what to show
@@ -102,14 +115,12 @@ export default function RightPanel() {
         >
           &times;
         </button>
-        <div className="studio-right-panel">
-          <DesignSummary />
-        </div>
+        {summary}
       </div>
     );
   }
 
-  let content = <DesignSummary />;
+  let content = summary;
 
   switch (selectedType) {
     case 'roof': {
@@ -163,9 +174,9 @@ export default function RightPanel() {
   return (
     <div className="studio-right-panel-wrapper">
       <div style={{ padding: '12px 16px', background: '#171717', borderBottom: '1px solid #262626', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <span style={{ fontSize: 13, color: '#94a3b8', textTransform: 'uppercase', fontWeight: 700, letterSpacing: '0.5px' }}>Properties</span>
+        <span style={{ fontSize: 13, color: '#94a3b8', textTransform: 'uppercase', fontWeight: 700, letterSpacing: '0.5px' }}>Selected item</span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-          <button onClick={() => store.clearSelection()} title="Clear selection" style={{ background: 'transparent', border: 'none', color: '#f1f5f9', cursor: 'pointer', fontSize: 22, lineHeight: 1, padding: 0 }}>&times;</button>
+          <button className="topbar-action-btn" onClick={() => store.clearSelection()}>Done</button>
           <button
             className="mobile-drawer-close-inline"
             onClick={() => store.setMobileDrawer(null)}
@@ -200,8 +211,8 @@ function CollapsiblePanel({ title, isOpen, onToggle, children }: { title: string
   );
 }
 
-function DesignSummary() {
-  const store = useDesignStore();
+function DesignSummary({ tab, onTab, onOpenLocation, onOpenAutoString }: RightPanelProps & { tab: Tab; onTab: (tab: Tab) => void }) {
+  const store = useStudioStore();
   const totalModules = store.subArrays.reduce((s, sa) => s + sa.modules.length, 0);
   const totalKwp = useMemo(() => {
     let kw = 0;
@@ -213,6 +224,10 @@ function DesignSummary() {
   }, [store.subArrays]);
 
   const effectiveInverters = useMemo(() => getEffectiveInverters(store.inverters, store.subArrays, store.projectConfig), [store.inverters, store.subArrays, store.projectConfig]);
+  const unwiredCount = useMemo(
+    () => totalModules - getWiredSubArrays(store.inverters, store.subArrays).reduce((s, sa) => s + sa.modules.length, 0),
+    [store.inverters, store.subArrays, totalModules],
+  );
   const effectiveInverterCount = useMemo(() => getInverterUnitCount(effectiveInverters), [effectiveInverters]);
   const inverterCountForSizing = Math.max(1, effectiveInverterCount);
 
@@ -298,48 +313,13 @@ function DesignSummary() {
     });
   }, [store.civilConfig, totalKwp, store.subArrays, inverterCountForSizing, store.mvConfig, totalModules]);
 
-  const yield_ = useMemo(() => {
-    if (totalModules === 0) return null;
-
-    const y = aggregateSystemYield({
-      subArrays: store.subArrays,
-      getModuleSpec: (id) => MODULE_DATABASE.find(m => m.id === id),
-      latitude: store.latitude,
-      monthlyClearness: store.weatherData.monthlyClearness,
-      monthlyTempC: store.weatherData.monthlyTempC,
-      albedo: store.weatherData.albedo,
-      solarAccess: store.solarAccess,
-      solarAccessRun: store.solarAccessRun,
-      totalInverterAcKw: getTotalInverterCapacityKw(effectiveInverters) || null,
-      measuredResource: store.weatherData.measuredResource,
-      hourlyWeather: store.weatherData.hourly,
-      ...energyOptionsToYield(store.energyOptions),
-      ...(store.energyOptions.horizonElevationDeg === 0
-        ? { horizonProfile: computeSiteHorizonProfile(store) }
-        : {}),
-    });
-
-    if (y.annualKwh === 0) return null;
-
-    return {
-      annualKwh: y.annualKwh,
-      monthlyKwh: y.monthlyKwh,
-      year1Generation: y.annualKwh,
-      lifetimeGeneration: y.lifetimeGeneration,
-      specificYield: y.specificYield,
-      exceedance: y.exceedance,
-      performanceRatio: y.performanceRatio,
-      clippingLossPct: y.clippingLossPct,
-      totalKw: y.totalKw,
-    };
-  }, [totalModules, store.subArrays, effectiveInverters, store.latitude, store.solarAccess, store.solarAccessRun, store.weatherData.monthlyClearness, store.weatherData.monthlyTempC, store.weatherData.albedo, store.weatherData.measuredResource, store.weatherData.hourly, store.energyOptions, store.demSurface, store.obstructions]);
-
   const handlePrintDBR = () => {
+    const yield_ = calculateProjectYield(useDesignStore.getState());
     if (!yield_) return;
     const meta = {
       projectName: store.projectName || 'Solar Project',
       location: store.locationData?.address || 'Project Site',
-      systemKwp: totalKwp,
+      systemKwp: yield_.totalKw,
       structureType: store.subArrays[0]?.mountingConfig?.structureType || 'fixed_tilt_double',
       engineer: store.docControl?.designedBy || 'Lead Engineer',
       date: new Date().toISOString().slice(0, 10),
@@ -397,117 +377,60 @@ function DesignSummary() {
     }
   };
 
+  const energy = store.energyResults;
+  const tabs: [Tab, string][] = [['design', 'Design'], ['energy', 'Energy'], ['money', 'Savings'], ['checks', 'Checks'], ['files', 'Files']];
+
   return (
-    <div className="studio-right-panel">
-      <div className="panel-section">
-        <div className="panel-section-title">Design Summary</div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-          <button className="panel-btn" style={{ gridColumn: 'span 2', background: '#3b82f6', color: '#fff', border: 'none', marginBottom: 4 }}
-            onClick={() => exportGlobalBOMCsv(store)}>
-            Download Full Project BOM (CSV)
-          </button>
-          <button className="panel-btn" style={{ gridColumn: 'span 2', background: '#5b21b6', color: '#fff', border: 'none', marginBottom: 4 }}
-            onClick={() => {
-              const records = generateCableSchedule(store);
-              const csv = exportCableScheduleCsv(records);
-              const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-              const url = URL.createObjectURL(blob);
-              const link = document.createElement('a');
-              link.href = url;
-              link.download = 'project-cable-schedule.csv';
-              link.click();
-              URL.revokeObjectURL(url);
-            }}>
-            📋 Download Cable Schedule (CSV)
-          </button>
-          <button className="panel-btn" style={{ gridColumn: 'span 2', background: '#0e7490', color: '#fff', border: 'none', marginBottom: 4 }}
-            onClick={() => exportLayoutDxfFile(store, false)}>
-            Download Layout Plan (DXF)
-          </button>
-          <button className="panel-btn" style={{ gridColumn: 'span 2', background: '#0369a1', color: '#fff', border: 'none', marginBottom: 4 }}
-            onClick={() => exportLayoutDxfFile(store, true)}>
-            Download Drawing Set — Plan + Elevation + Section (DXF)
-          </button>
-          <button className="panel-btn" style={{ gridColumn: 'span 2', background: '#7c3aed', color: '#fff', border: 'none', marginBottom: 4 }}
-            onClick={() => runProjectDRC(store)}>
-            ✓ Run Design Rules Check (DRC)
-          </button>
-          <button className="panel-btn" style={{ gridColumn: 'span 2', background: '#065f46', color: '#fff', border: 'none', marginBottom: 4 }}
-            onClick={() => exportBimFile(store, 'ifc')}>
-            Download 3D BIM Model (IFC4)
-          </button>
-          <button className="panel-btn" style={{ gridColumn: 'span 2', background: '#0f766e', color: '#fff', border: 'none', marginBottom: 4 }}
-            onClick={() => exportBimFile(store, 'dxf3d')}>
-            Download 3D Structure Model (DXF)
-          </button>
-          <button className="panel-btn" style={{ gridColumn: 'span 2', background: '#4338ca', color: '#fff', border: 'none', marginBottom: 4 }}
-            onClick={() => exportAllFabricationSets(store, 'pdf')}>
-            📐 Fabrication Drawing Set — All Arrays (PDF)
-          </button>
-          <button className="panel-btn" style={{ gridColumn: 'span 2', background: '#0d9488', color: '#fff', border: 'none', marginBottom: 4 }}
-            onClick={() => exportAllFabricationSets(store, 'cad')}>
-            ✏️ Fabrication Set — All Arrays → CAD Editor (DXF)
-          </button>
-          <button className="panel-btn" style={{ gridColumn: 'span 2', background: '#d97706', color: '#fff', border: 'none', marginBottom: 4 }}
-            disabled={!yield_}
-            onClick={handlePrintDBR}>
-            📄 Print Design Basis Report (DBR)
-          </button>
-          <button className="panel-btn" style={{ gridColumn: 'span 2', background: '#059669', color: '#fff', border: 'none', marginBottom: 4 }}
-            disabled={!store.weatherData.hourly || store.weatherData.hourly.length < 4000}
-            onClick={() => {
-              const csv = export8760HourlyCsv(store, store.weatherData.hourly || []);
-              const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-              const url = URL.createObjectURL(blob);
-              const link = document.createElement('a');
-              link.href = url;
-              link.download = 'project-8760-hourly-yield.csv';
-              link.click();
-              URL.revokeObjectURL(url);
-            }}>
-            📊 Download 8760 Hourly Yield (CSV)
-          </button>
-          {!store.weatherData.hourly && (
-            <div style={{ gridColumn: 'span 2', fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>
-              The hourly yield needs an hourly weather file. Import one under Energy Calculation first.
-            </div>
-          )}
-          <div className="stat-card">
-            <div className="stat-value" style={{ color: '#f8fafc' }}>{totalModules}</div>
-            <div className="stat-label">Modules</div>
-          </div>
-          <div className="stat-card">
-            <div className="stat-value" style={{ color: '#10b981' }}>{totalKwp.toFixed(1)}</div>
-            <div className="stat-label">kWp</div>
-          </div>
-          <div className="stat-card">
-            <div className="stat-value" style={{ color: '#f59e0b' }}>{store.roofs.length}</div>
-            <div className="stat-label">Roofs</div>
-          </div>
-          <div className="stat-card">
-            <div className="stat-value" style={{ color: '#8b5cf6' }}>{effectiveInverterCount}</div>
-            <div className="stat-label">{store.inverters.length > 0 ? 'Inverters' : 'Inverters suggested'}</div>
-          </div>
-        </div>
+    <>
+      <div className="key-figures">
+        <div><strong>{totalModules}</strong><span>panels</span></div>
+        <div><strong>{totalKwp.toFixed(1)}</strong><span>kWp</span></div>
+        <div><strong>{energy.calculated ? energy.annualGenerationMWh.toFixed(1) : '–'}</strong><span>MWh a year</span></div>
+        <div><strong>{effectiveInverterCount}</strong><span>{store.inverters.length > 0 ? 'inverters' : 'inverters needed'}</span></div>
+      </div>
+      <div className="panel-tabs" role="tablist">
+        {tabs.map(([id, label]) => (
+          <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'active' : ''} onClick={() => onTab(id)}>{label}</button>
+        ))}
       </div>
 
-      {yield_ && (
-        <div className="panel-section">
-          <div className="panel-section-title">Energy Yield</div>
-          <div className="panel-field-row">
-            <span className="panel-label">Annual Generation</span>
-            <span style={{ color: '#10b981', fontWeight: 600 }}>{yield_.annualKwh.toLocaleString()} kWh</span>
+      <div className="studio-right-panel" role="tabpanel" key={tab}>
+        {unwiredCount > 0 && (tab === 'energy' || tab === 'money') && (
+          <div className="panel-hint" role="note" style={{ margin: '12px 16px 0', color: '#f59e0b' }}>
+            {unwiredCount === 1 ? '1 panel is not wired, so these figures leave it out.' : `${unwiredCount} panels are not wired, so these figures leave them out.`}
           </div>
-          <div className="panel-field-row">
-            <span className="panel-label">Specific Yield</span>
-            <span style={{ fontWeight: 600 }}>{yield_.specificYield} kWh/kWp</span>
-          </div>
-          <div className="panel-field-row">
-            <span className="panel-label">25yr Generation</span>
-            <span style={{ fontWeight: 600 }}>{(yield_.lifetimeGeneration / 1000).toFixed(0)} MWh</span>
-          </div>
+        )}
+        {tab === 'design' && (
+          <>
+            <DesignGuide onOpenLocation={onOpenLocation} onOpenAutoString={onOpenAutoString} onOpenMoney={() => onTab('money')} />
+            {totalModules > 0 && <StructureTypeSection />}
+            <SunPathPanel />
+      <div className="panel-section">
+        <div className="panel-section-title">Show on the drawing</div>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+          {([['stringing', 'Wiring'], ['setbackLines', 'Edge gaps'], ['obstructionLabels', 'Object names']] as const).map(([key, label]) => (
+            <div key={key} className="layer-checkbox">
+              <input
+                type="checkbox"
+                id={`layer-${key}`}
+                checked={store.layers[key]}
+                onChange={(e) => store.setLayerVisibility(key, e.target.checked)}
+              />
+              <label htmlFor={`layer-${key}`}>{label}</label>
+            </div>
+          ))}
+        </div>
+      </div>
+          </>
+        )}
+
+        {tab === 'energy' && (
+          <>
+            <EnergyCalculationPanel />
+            <div className="panel-section">
+              <div className="panel-section-title">Site</div>
           <div className="panel-field-row" style={{ alignItems: 'center' }}>
-            <span className="panel-label">Irradiance Data</span>
+            <span className="panel-label">Sun data from</span>
             <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               {store.weatherData.loading ? (
                 <span style={{ color: '#f59e0b', fontSize: 11 }}>loading…</span>
@@ -532,7 +455,7 @@ function DesignSummary() {
           </div>
           {store.weatherData.albedo != null && (
             <div className="panel-field-row">
-              <span className="panel-label">Ground Albedo</span>
+              <span className="panel-label">Ground reflection</span>
               <span style={{ fontWeight: 600 }} title="Site surface reflectance from NASA POWER">
                 {store.weatherData.albedo.toFixed(2)}
               </span>
@@ -547,76 +470,18 @@ function DesignSummary() {
               </span>
             </div>
           )}
-        </div>
-      )}
-
-      <div className="panel-section">
-        <div className="panel-section-title">Layers</div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
-          {(Object.keys(store.layers) as Array<keyof typeof store.layers>).map(key => (
-            <div key={key} className="layer-checkbox">
-              <input
-                type="checkbox"
-                id={`layer-${key}`}
-                checked={store.layers[key]}
-                onChange={(e) => store.setLayerVisibility(key, e.target.checked)}
-              />
-              <label htmlFor={`layer-${key}`}>{key.replace(/([A-Z])/g, ' $1').replace(/^./, s => s.toUpperCase())}</label>
             </div>
-          ))}
-        </div>
-      </div>
+          </>
+        )}
 
-      {/* Sun Path Simulation */}
-      <SunPathPanel />
+        {tab === 'money' && <FinancialPanel />}
 
-      {/* Energy Calculation */}
-      <div className="panel-section" style={{ padding: 0 }}>
-        <div style={{ padding: '12px 16px 0', borderBottom: 'none' }}>
-          <div className="panel-section-title">Energy Calculation</div>
-        </div>
-        <EnergyCalculationPanel />
-      </div>
-
-      {/* Financial Analysis */}
-      <div className="panel-section" style={{ padding: 0 }}>
-        <div style={{ padding: '12px 16px 0', borderBottom: 'none' }}>
-          <div className="panel-section-title">Financial Analysis</div>
-        </div>
-        <FinancialPanel />
-      </div>
-
-      {/* Document Control */}
-      <CollapsiblePanel title="Document Control" isOpen={showDocControl} onToggle={() => setShowDocControl(!showDocControl)}>
-        <div className="panel-field-row">
-          <span className="panel-label">Designed By</span>
-          <input className="panel-input-sm" style={{ width: 120, background: '#0a0a0a' }} value={store.docControl.designedBy} onChange={e => store.updateDocControl({ designedBy: e.target.value })} />
-        </div>
-        <div className="panel-field-row">
-          <span className="panel-label">Checked By</span>
-          <input className="panel-input-sm" style={{ width: 120, background: '#0a0a0a' }} value={store.docControl.checkedBy} onChange={e => store.updateDocControl({ checkedBy: e.target.value })} />
-        </div>
-        <div className="panel-field-row">
-          <span className="panel-label">Approved By</span>
-          <input className="panel-input-sm" style={{ width: 120, background: '#0a0a0a' }} value={store.docControl.approvedBy} onChange={e => store.updateDocControl({ approvedBy: e.target.value })} />
-        </div>
-        <div className="panel-field-row">
-          <span className="panel-label">Project No</span>
-          <input className="panel-input-sm" style={{ width: 120, background: '#0a0a0a' }} value={store.docControl.projectNumber} onChange={e => store.updateDocControl({ projectNumber: e.target.value })} />
-        </div>
-        <div className="panel-field-row">
-          <span className="panel-label">DWG Prefix</span>
-          <input className="panel-input-sm" style={{ width: 120, background: '#0a0a0a' }} value={store.docControl.drawingPrefix} onChange={e => store.updateDocControl({ drawingPrefix: e.target.value })} />
-        </div>
-        <div className="panel-field-row">
-          <span className="panel-label">Start Sheet No</span>
-          <input type="number" className="panel-input-sm" style={{ width: 60, background: '#0a0a0a' }} value={store.docControl.startDrawingNo} onChange={e => store.updateDocControl({ startDrawingNo: Number(e.target.value) })} />
-        </div>
-      </CollapsiblePanel>
-
-      {/* Earthing Grounding Design */}
+        {tab === 'checks' && (
+          <>
+            <DesignRulesSection />
+            <ElectricalStudyPanel />
       <CollapsiblePanel title="Earthing Design (IS 3043)" isOpen={showEarthing} onToggle={() => setShowEarthing(!showEarthing)}>
-        <div style={{ background: '#0a0a0a', padding: 8, borderRadius: 4, marginBottom: 8, fontSize: 11 }}>
+        <div style={{ background: '#111318', padding: 10, borderRadius: 4, marginBottom: 8, fontSize: 12, lineHeight: 1.7 }}>
           <div>Resistance: <strong style={{ color: earthCalc.isResistanceCompliant ? '#10b981' : '#f59e0b' }}>{earthCalc.totalSystemResistanceOhms} &Omega;</strong></div>
           <div>Touch Safety: <strong style={{ color: earthCalc.isTouchSafe ? '#10b981' : '#ef4444' }}>{earthCalc.isTouchSafe ? 'SAFE' : 'UNSAFE'}</strong></div>
           <div>Step Safety: <strong style={{ color: earthCalc.isStepSafe ? '#10b981' : '#ef4444' }}>{earthCalc.isStepSafe ? 'SAFE' : 'UNSAFE'}</strong></div>
@@ -639,14 +504,14 @@ function DesignSummary() {
             <option value="concrete">Concrete (10k &Omega;m)</option>
           </select>
         </div>
-        <button className="panel-btn" style={{ marginTop: 8, background: '#1e3a8a', color: '#fff', border: 'none' }} onClick={() => openPrintableReport(buildEarthingReportHtml(store, earthCalc))}>
+        <button className="panel-btn" style={{ marginTop: 8 }} onClick={() => openPrintableReport(buildEarthingReportHtml(store, earthCalc))}>
           Print Earthing Report
         </button>
       </CollapsiblePanel>
 
       {/* Lightning Protection */}
       <CollapsiblePanel title="Lightning Protection (IS/IEC 62305)" isOpen={showLightning} onToggle={() => setShowLightning(!showLightning)}>
-        <div style={{ background: '#0a0a0a', padding: 8, borderRadius: 4, marginBottom: 8, fontSize: 11 }}>
+        <div style={{ background: '#111318', padding: 10, borderRadius: 4, marginBottom: 8, fontSize: 12, lineHeight: 1.7 }}>
           <div>Risk R1: <strong>{lightningCalc.calculatedRiskR1.toExponential(2)}</strong></div>
           <div>LPS Required: <strong style={{ color: lightningCalc.isLpsRequired ? '#ef4444' : '#10b981' }}>{lightningCalc.isLpsRequired ? 'YES' : 'NO'}</strong></div>
           <div>Prot. Radius (panel): <strong>{lightningCalc.protectionRadiusAtHeightM} m</strong></div>
@@ -662,14 +527,14 @@ function DesignSummary() {
           </select>
         </div>
         <NumberField label="Mast Height (m)" value={store.lightningConfig.mastHeightM} onChange={v => store.updateLightningConfig({ mastHeightM: v })} />
-        <button className="panel-btn" style={{ marginTop: 8, background: '#0d9488', color: '#fff', border: 'none' }} onClick={() => openPrintableReport(buildLightningReportHtml(store, lightningCalc))}>
+        <button className="panel-btn" style={{ marginTop: 8 }} onClick={() => openPrintableReport(buildLightningReportHtml(store, lightningCalc))}>
           Print Lightning Report
         </button>
       </CollapsiblePanel>
 
       {/* MV/HV utility scale */}
-      <CollapsiblePanel title="MV/HV Design & Grid Code" isOpen={showMv} onToggle={() => setShowMv(!showMv)}>
-        <div style={{ background: '#0a0a0a', padding: 8, borderRadius: 4, marginBottom: 8, fontSize: 11 }}>
+      <CollapsiblePanel title="High-voltage grid connection" isOpen={showMv} onToggle={() => setShowMv(!showMv)}>
+        <div style={{ background: '#111318', padding: 10, borderRadius: 4, marginBottom: 8, fontSize: 12, lineHeight: 1.7 }}>
           <div>Transformer: <strong>{mvCalc.selectedTransformerKva} kVA</strong></div>
           <div>SC Fault current: <strong>{mvCalc.totalShortCircuitFaultCurrentKa} kA</strong></div>
           <div>OC Trip time: <strong>{mvCalc.relayTripTimeOcS} s</strong></div>
@@ -687,14 +552,14 @@ function DesignSummary() {
         <NumberField label="Transformer Z (%)" value={store.mvConfig.transformerZPct} onChange={v => store.updateMvConfig({ transformerZPct: v })} />
         <NumberField label="Relay TMS (Overcurrent)" value={store.mvConfig.relayTmsOc} step={0.01} onChange={v => store.updateMvConfig({ relayTmsOc: v })} />
         <NumberField label="Relay TMS (Earth Fault)" value={store.mvConfig.relayTmsEf} step={0.01} onChange={v => store.updateMvConfig({ relayTmsEf: v })} />
-        <button className="panel-btn" style={{ marginTop: 8, background: '#4338ca', color: '#fff', border: 'none' }} onClick={() => openPrintableReport(buildMvHvReportHtml(store, mvCalc))}>
+        <button className="panel-btn" style={{ marginTop: 8 }} onClick={() => openPrintableReport(buildMvHvReportHtml(store, mvCalc))}>
           Print MV/HV Substation Report
         </button>
       </CollapsiblePanel>
 
       {/* Civil site works */}
-      <CollapsiblePanel title="Civil Site & drainage" isOpen={showCivil} onToggle={() => setShowCivil(!showCivil)}>
-        <div style={{ background: '#0a0a0a', padding: 8, borderRadius: 4, marginBottom: 8, fontSize: 11 }}>
+      <CollapsiblePanel title="Civil works and drainage" isOpen={showCivil} onToggle={() => setShowCivil(!showCivil)}>
+        <div style={{ background: '#111318', padding: 10, borderRadius: 4, marginBottom: 8, fontSize: 12, lineHeight: 1.7 }}>
           <div>Rain Runoff: <strong>{civilCalc.peakRunoffFlowM3s} m³/s</strong></div>
           <div>Drain: <strong>{civilCalc.recommendedDrainWidthMm}x{civilCalc.recommendedDrainDepthMm} mm</strong></div>
           <div>Fence length: <strong>{civilCalc.calculatedFenceLengthM} m</strong></div>
@@ -720,18 +585,190 @@ function DesignSummary() {
           <NumberField label="Cleaning Cycles/Year" value={store.civilConfig.cleaningCyclesPerYear ?? 24} onChange={v => store.updateCivilConfig({ cleaningCyclesPerYear: v })} />
         </div>
 
-        <button className="panel-btn" style={{ marginTop: 8, background: '#0d9488', color: '#fff', border: 'none' }} onClick={() => openPrintableReport(buildCivilReportHtml(store, civilCalc))}>
+        <button className="panel-btn" style={{ marginTop: 8 }} onClick={() => openPrintableReport(buildCivilReportHtml(store, civilCalc))}>
           Print Drainage & Civil Report
         </button>
       </CollapsiblePanel>
+            {store.diagnosticPoint && <DiagnosticSummary pt={store.diagnosticPoint} />}
+          </>
+        )}
 
-      {store.diagnosticPoint && <DiagnosticSummary pt={store.diagnosticPoint} />}
+        {tab === 'files' && (
+          <>
+            <FilesSection onPrintDesignBasis={handlePrintDBR} />
+            <CollapsiblePanel title="Names and numbers on drawings" isOpen={showDocControl} onToggle={() => setShowDocControl(!showDocControl)}>
+        <div className="panel-field-row">
+          <span className="panel-label">Designed By</span>
+          <input className="panel-input-sm" style={{ width: 120, background: '#0a0a0a' }} value={store.docControl.designedBy} onChange={e => store.updateDocControl({ designedBy: e.target.value })} />
+        </div>
+        <div className="panel-field-row">
+          <span className="panel-label">Checked By</span>
+          <input className="panel-input-sm" style={{ width: 120, background: '#0a0a0a' }} value={store.docControl.checkedBy} onChange={e => store.updateDocControl({ checkedBy: e.target.value })} />
+        </div>
+        <div className="panel-field-row">
+          <span className="panel-label">Approved By</span>
+          <input className="panel-input-sm" style={{ width: 120, background: '#0a0a0a' }} value={store.docControl.approvedBy} onChange={e => store.updateDocControl({ approvedBy: e.target.value })} />
+        </div>
+        <div className="panel-field-row">
+          <span className="panel-label">Project No</span>
+          <input className="panel-input-sm" style={{ width: 120, background: '#0a0a0a' }} value={store.docControl.projectNumber} onChange={e => store.updateDocControl({ projectNumber: e.target.value })} />
+        </div>
+        <div className="panel-field-row">
+          <span className="panel-label">DWG Prefix</span>
+          <input className="panel-input-sm" style={{ width: 120, background: '#0a0a0a' }} value={store.docControl.drawingPrefix} onChange={e => store.updateDocControl({ drawingPrefix: e.target.value })} />
+        </div>
+        <div className="panel-field-row">
+          <span className="panel-label">Start Sheet No</span>
+          <input type="number" className="panel-input-sm" style={{ width: 60, background: '#0a0a0a' }} value={store.docControl.startDrawingNo} onChange={e => store.updateDocControl({ startDrawingNo: Number(e.target.value) })} />
+        </div>
+      </CollapsiblePanel>
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** The mounting of every panel group at once. One group alone is changed by selecting it. */
+function StructureTypeSection() {
+  const store = useStudioStore();
+  const types = new Set(store.subArrays.map(sa => resolveMountingConfig(sa).structureType));
+
+  const handleChange = (structureType: MountingStructureType) => {
+    const defaults = DEFAULT_MOUNTING_CONFIGS[structureType];
+    const liesFlat = ['flush_roof', 'east_west', 'sat_single_axis'].includes(structureType);
+    for (const sa of store.subArrays) {
+      store.updateSubArray(sa.id, {
+        tilt: liesFlat ? 0 : sa.tilt || 15,
+        mountHeight: defaults.groundClearanceM,
+        mountingConfig: { ...sa.mountingConfig, ...defaults, structureType } as MountingConfig,
+      });
+    }
+  };
+
+  return (
+    <div className="panel-section">
+      <label className="panel-section-title" htmlFor="mounting-type" style={{ display: 'block' }}>How the panels are mounted</label>
+      <select id="mounting-type" className="panel-select" value={types.size === 1 ? [...types][0] : 'mixed'}
+        onChange={e => handleChange(e.target.value as MountingStructureType)}>
+        {types.size !== 1 && <option value="mixed" disabled>Different on each roof</option>}
+        {MOUNTING_TYPES.map(type => <option key={type.value} value={type.value}>{type.label}</option>)}
+      </select>
     </div>
   );
 }
 
+function DesignRulesSection() {
+  const store = useStudioStore();
+  const result = checkDesignRules(store);
+  if (!result) return null;
+  const { report, stringText } = result;
+  return (
+    <div className="panel-section">
+      <div className="panel-section-title">Panels and inverters</div>
+      <div className={`rule-result ${report.isValid ? 'ok' : 'bad'}`}>
+        {report.isValid ? 'The panels suit the inverters' : `${report.errorsCount} ${report.errorsCount === 1 ? 'problem' : 'problems'} to fix`}
+        {report.warningsCount > 0 && `, ${report.warningsCount} to look at`}
+      </div>
+      <p className="panel-hint">{stringText}</p>
+      {report.items.filter(item => item.category !== 'Compliance Summary').map((item, i) => (
+        <div key={i} className={`rule-item ${item.severity}`}>
+          <strong>{item.category}</strong> {item.message}
+          {item.recommendation && <div>{item.recommendation}</div>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function FilesSection({ onPrintDesignBasis }: { onPrintDesignBasis: () => void }) {
+  const store = useStudioStore();
+  const importRef = useRef<HTMLInputElement>(null);
+  const [importError, setImportError] = useState('');
+  const hasPanels = store.subArrays.some(sa => sa.modules.length > 0);
+  const hourly = store.weatherData.hourly;
+  const needsPanels = hasPanels ? undefined : 'Add panels first';
+
+  const groups: { title: string; files: { name: string; format: string; run: () => void; blocked?: string }[] }[] = [
+    {
+      title: 'Lists and reports',
+      files: [
+        { name: 'Parts list', format: 'CSV', run: () => exportGlobalBOMCsv(store), blocked: needsPanels },
+        { name: 'Cable list', format: 'CSV', run: () => downloadText(exportCableScheduleCsv(generateCableSchedule(store)), 'project-cable-schedule.csv', 'text/csv;charset=utf-8;'), blocked: needsPanels },
+        { name: 'Design basis report', format: 'PDF', run: onPrintDesignBasis, blocked: needsPanels },
+        {
+          name: 'Generation for every hour', format: 'CSV',
+          run: () => downloadText(export8760HourlyCsv(store, hourly || []), 'project-8760-hourly-yield.csv', 'text/csv;charset=utf-8;'),
+          blocked: needsPanels ?? (hourly && hourly.length >= 4000 ? undefined : 'Import an hourly weather file in Energy first'),
+        },
+        { name: 'Panel layout for PVsyst', format: 'CSV', run: () => downloadText(store.exportPVsystLayout(), 'pvsyst_layout.csv', 'text/csv'), blocked: needsPanels },
+      ],
+    },
+    {
+      title: 'Drawings',
+      files: [
+        { name: 'Layout plan', format: 'DXF', run: () => exportLayoutDxfFile(store, false), blocked: needsPanels },
+        { name: 'Plan, side view and section', format: 'DXF', run: () => exportLayoutDxfFile(store, true), blocked: needsPanels },
+        { name: 'Workshop drawings', format: 'PDF', run: () => void exportAllFabricationSets(store, 'pdf'), blocked: needsPanels },
+        { name: 'Workshop drawings, to edit', format: 'CAD', run: () => void exportAllFabricationSets(store, 'cad'), blocked: needsPanels },
+      ],
+    },
+    {
+      title: '3D models',
+      files: [
+        { name: 'Building model (BIM)', format: 'IFC', run: () => exportBimFile(store, 'ifc'), blocked: needsPanels },
+        { name: 'Mounting structure', format: 'DXF', run: () => exportBimFile(store, 'dxf3d'), blocked: needsPanels },
+      ],
+    },
+  ];
+
+  const handleImport = async (file: File) => {
+    setImportError('');
+    const text = await file.text();
+    if (store.roofs.length > 0 && !window.confirm('Replace everything in this design with the file?')) return;
+    if (!store.importJSON(text)) setImportError('This file is not a studio design.');
+  };
+
+  return (
+    <>
+      {groups.map(group => (
+        <div className="panel-section" key={group.title}>
+          <div className="panel-section-title">{group.title}</div>
+          {group.files.map(file => (
+            <button key={file.name} className="file-row" disabled={!!file.blocked} onClick={file.run}>
+              <span>{file.name}{file.blocked && <small>{file.blocked}</small>}</span>
+              <em>{file.format}</em>
+            </button>
+          ))}
+        </div>
+      ))}
+      <div className="panel-section">
+        <div className="panel-section-title">Copy of this design</div>
+        <button className="file-row" onClick={() => downloadText(store.exportJSON(), 'solar-design.json', 'application/json')}>
+          <span>Download a copy</span><em>JSON</em>
+        </button>
+        <button className="file-row" onClick={() => importRef.current?.click()}>
+          <span>Open a copy</span><em>JSON</em>
+        </button>
+        <input ref={importRef} type="file" accept=".json,application/json" hidden aria-label="Design file"
+          onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void handleImport(file); }} />
+        {importError && <p role="alert" style={{ color: '#f87171', fontSize: 12 }}>{importError}</p>}
+      </div>
+    </>
+  );
+}
+
+function downloadText(text: string, filename: string, type: string) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 function DiagnosticSummary({ pt }: { pt: any }) {
-  const store = useDesignStore();
+  const store = useStudioStore();
   const pointData = useMemo(() => {
     const lat = store.locationData?.lat || 28.6139;
     const lng = store.locationData?.lng || 77.2090;
@@ -819,7 +856,7 @@ function DiagnosticSummary({ pt }: { pt: any }) {
 // ─── Roof Panel ──────────────────────────────────────────────────────────────
 
 function RoofPanel({ roof }: { roof: DesignRoof }) {
-  const store = useDesignStore();
+  const store = useStudioStore();
   const [showFillModal, setShowFillModal] = useState(false);
 
   const areaSqM = polygonArea(roof.vertices) / (store.pxPerMeter * store.pxPerMeter);
@@ -925,95 +962,104 @@ function RoofPanel({ roof }: { roof: DesignRoof }) {
     }
   };
 
+  const filled = moduleAreaSqM > 0;
+  const fillSection = (
+    <div className="panel-section">
+      <button className="panel-btn panel-btn-primary" onClick={() => handleFillFace()}>{filled ? 'Fill again with panels' : 'Fill with panels'}</button>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 8 }}>
+        <button className="panel-btn" onClick={() => setShowFillModal(true)}>Fill options</button>
+        <button className="panel-btn" onClick={() => store.setActiveTool('add_table')}>Add a table</button>
+      </div>
+    </div>
+  );
+  const fillModal = showFillModal && (
+    <FillFaceSettingsModal
+      roof={roof}
+      onClose={() => setShowFillModal(false)}
+      onFill={(s) => { handleFillFace(s); setShowFillModal(false); }}
+    />
+  );
+  const deleteSection = (
+    <div className="panel-section">
+      <button className="panel-btn panel-btn-danger" onClick={() => {
+        if (window.confirm('Are you sure you want to delete this roof? All associated sub-arrays, obstructions, and annotations on it will also be deleted.')) {
+          store.deleteRoof(roof.id);
+        }
+      }}>
+        Delete this roof
+      </button>
+    </div>
+  );
+
   if (roof.templateType === 'tilted_mount') {
     return (
       <div className="studio-right-panel">
-        {showFillModal && (
-          <FillFaceSettingsModal 
-            roof={roof} 
-            onClose={() => setShowFillModal(false)} 
-            onFill={(s) => { handleFillFace(s); setShowFillModal(false); }} 
-          />
-        )}
-        <div className="panel-section" style={{ borderBottom: '1px solid #171717' }}>
-          <div className="panel-section-title">Summary</div>
-          <div className="panel-field-row" style={{ marginBottom: 6 }}>
-            <span className="panel-label">Model Number</span>
-            <span style={{ fontWeight: 600 }}>1</span>
+        {fillModal}
+        <div className="panel-section">
+          <div className="panel-section-title">{roof.name || 'Flat roof'}</div>
+          <div className="panel-field-row">
+            <span className="panel-label">Roof area</span>
+            <span style={{ fontWeight: 600 }}>{areaSqM.toFixed(1)} m²</span>
           </div>
-          <div className="panel-field-row" style={{ marginBottom: 6 }}>
-            <span className="panel-label">Model Area</span>
-            <span style={{ fontWeight: 600 }}>{areaSqM.toFixed(3)}</span>
-          </div>
-          <div className="panel-field-row" style={{ marginBottom: 6 }}>
-            <span className="panel-label">Module Coverage Area</span>
-            <span style={{ fontWeight: 600 }}>{(areaSqM > 0 ? (moduleAreaSqM / areaSqM) * 100 : 0).toFixed(1)} %</span>
+          <div className="panel-field-row" style={{ marginBottom: 0 }}>
+            <span className="panel-label">Covered by panels</span>
+            <span style={{ fontWeight: 600 }}>{(areaSqM > 0 ? (moduleAreaSqM / areaSqM) * 100 : 0).toFixed(1)}%</span>
           </div>
         </div>
 
-        <div className="panel-section" style={{ padding: '16px', borderBottom: '1px solid #171717' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 8, marginBottom: 8 }}>
-            <button className="panel-btn" style={{ background: '#171717', border: '1px solid #262626' }} onClick={() => store.deleteRoof(roof.id)}>Delete</button>
-            <button className="panel-btn" style={{ background: '#171717', border: '1px solid #262626' }} onClick={handleFillFace}>Fill Face</button>
-            <button className="panel-btn" style={{ background: '#171717', border: '1px solid #262626', padding: '4px 10px' }} onClick={() => setShowFillModal(true)}>⚙</button>
-          </div>
-          <button className="panel-btn" style={{ background: '#171717', border: '1px solid #262626' }} onClick={() => store.setActiveTool('add_table')}>Add Table</button>
-        </div>
+        {fillSection}
 
         <div className="panel-section" style={{ paddingTop: 20 }}>
-          <div className="panel-section-title" style={{ textTransform: 'uppercase', letterSpacing: '0.5px' }}>Model Properties</div>
+          <div className="panel-section-title" >Roof details</div>
           
           <div className="panel-field-row" style={{ alignItems: 'center', marginBottom: 12 }}>
-            <span className="panel-label">Base Height</span>
+            <span className="panel-label">Height of the floor (m)</span>
             <div style={{ display: 'flex', alignItems: 'center' }}>
-              <button className="auto-btn">Auto</button>
               <input type="number" className="panel-input" style={{ width: 70, textAlign: 'right', background: '#0a0a0a' }} step={0.1} value={roof.baseHeight ?? 3.0} onChange={e => handleUpdate({ baseHeight: Number(e.target.value) })} />
             </div>
           </div>
           
           <div className="panel-field-row" style={{ alignItems: 'center', marginBottom: 12 }}>
-            <span className="panel-label">Top Height</span>
+            <span className="panel-label">Height of the top (m)</span>
             <div style={{ display: 'flex', alignItems: 'center' }}>
-              <button className="auto-btn">Auto</button>
               <input type="number" className="panel-input" style={{ width: 70, textAlign: 'right', background: '#0a0a0a' }} step={0.1} value={(roof.baseHeight ?? 0) + (roof.height ?? 3)} onChange={e => handleUpdate({ height: Number(e.target.value) - (roof.baseHeight ?? 0) })} />
             </div>
           </div>
           
           <div className="panel-field-row" style={{ alignItems: 'center', marginBottom: 12 }}>
-            <span className="panel-label">Tilt</span>
+            <span className="panel-label">Slope (°)</span>
             <div style={{ display: 'flex', alignItems: 'center' }}>
-              <button className="auto-btn">Auto</button>
               <input type="number" className="panel-input" style={{ width: 70, textAlign: 'right', background: '#0a0a0a' }} step={1} value={roof.tilt} onChange={e => handleUpdate({ tilt: Number(e.target.value) })} />
             </div>
           </div>
           
           <div className="panel-field-row" style={{ alignItems: 'center', marginBottom: 12 }}>
-            <span className="panel-label">Azimuth</span>
+            <span className="panel-label">Facing (°, 180 is south)</span>
             <input type="number" className="panel-input" style={{ width: 70, textAlign: 'right', background: '#0a0a0a' }} value={roof.azimuth} onChange={e => handleUpdate({ azimuth: Number(e.target.value) })} />
           </div>
           
           <div className="panel-field-row" style={{ alignItems: 'center', marginBottom: 12 }}>
-            <span className="panel-label">Parapet Height</span>
+            <span className="panel-label">Edge wall height (m)</span>
             <input type="number" className="panel-input" style={{ width: 70, textAlign: 'right', background: '#0a0a0a' }} step={0.1} value={roof.parapetHeight ?? 0} onChange={e => handleUpdate({ parapetHeight: Number(e.target.value) })} />
           </div>
           
           <div className="panel-field-row" style={{ alignItems: 'center', marginBottom: 12 }}>
-            <span className="panel-label">Parapet Thickness</span>
+            <span className="panel-label">Edge wall thickness (m)</span>
             <input type="number" className="panel-input" style={{ width: 70, textAlign: 'right', background: '#0a0a0a' }} step={0.1} value={roof.parapetThickness ?? 0.3} onChange={e => handleUpdate({ parapetThickness: Number(e.target.value) })} />
           </div>
           
           <div className="panel-field-row" style={{ alignItems: 'center', marginBottom: 12 }}>
-            <span className="panel-label">Setback Inside</span>
+            <span className="panel-label">Gap inside the wall (m)</span>
             <input type="number" className="panel-input" style={{ width: 70, textAlign: 'right', background: '#0a0a0a' }} step={0.1} value={roof.setbackInside ?? 0.1} onChange={e => handleUpdate({ setbackInside: Number(e.target.value) })} />
           </div>
           
           <div className="panel-field-row" style={{ alignItems: 'center', marginBottom: 16 }}>
-            <span className="panel-label">Setback Outside</span>
+            <span className="panel-label">Gap outside the wall (m)</span>
             <input type="number" className="panel-input" style={{ width: 70, textAlign: 'right', background: '#0a0a0a' }} step={0.1} value={roof.setbackOutside ?? 0.1} onChange={e => handleUpdate({ setbackOutside: Number(e.target.value) })} />
           </div>
           
           <div className="switch-container">
-            <span className="panel-label">Irradiance Map</span>
+            <span className="panel-label">Show the sun map</span>
             <label className="switch">
               <input type="checkbox" checked={roof.irradianceMap ?? true} onChange={e => handleUpdate({ irradianceMap: e.target.checked })} />
               <span className="slider"></span>
@@ -1021,7 +1067,7 @@ function RoofPanel({ roof }: { roof: DesignRoof }) {
           </div>
           
           <div className="switch-container">
-            <span className="panel-label">Ignored</span>
+            <span className="panel-label">Leave out of the design</span>
             <label className="switch">
               <input type="checkbox" checked={roof.ignored ?? false} onChange={e => handleUpdate({ ignored: e.target.checked })} />
               <span className="slider"></span>
@@ -1029,6 +1075,7 @@ function RoofPanel({ roof }: { roof: DesignRoof }) {
           </div>
 
         </div>
+        {deleteSection}
       </div>
     );
   }
@@ -1048,6 +1095,9 @@ function RoofPanel({ roof }: { roof: DesignRoof }) {
         </div>
       </div>
 
+      {fillSection}
+      {fillModal}
+
       <div className="panel-section">
         <div className="panel-section-title">Configuration</div>
         <div className="panel-field">
@@ -1055,7 +1105,7 @@ function RoofPanel({ roof }: { roof: DesignRoof }) {
           {roof.roofShape === 'gable' ? (
             <span style={{
               fontSize: 11, padding: '3px 8px', borderRadius: 4,
-              background: '#1d4ed822', color: '#404040',
+              background: '#1d4ed822', color: '#93c5fd',
               border: '1px solid #1d4ed840', fontWeight: 600,
             }}>📐 Pitched Roof (auto-detected)</span>
           ) : (
@@ -1098,7 +1148,7 @@ function RoofPanel({ roof }: { roof: DesignRoof }) {
         </div>
 
         <div className="panel-field">
-          <span className="panel-label">Azimuth</span>
+          <span className="panel-label">Facing (°, 180 is south)</span>
           <div style={{ display: 'flex', gap: 4, marginBottom: 6 }}>
             {[{ label: 'N', deg: 0 }, { label: 'E', deg: 90 }, { label: 'S', deg: 180 }, { label: 'W', deg: 270 }].map(a => (
               <button key={a.label}
@@ -1114,7 +1164,7 @@ function RoofPanel({ roof }: { roof: DesignRoof }) {
       </div>
 
       <div className="panel-section">
-        <div className="panel-section-title">Setbacks (m)</div>
+        <div className="panel-section-title">Gap from each edge (m)</div>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
           {(['n', 'e', 's', 'w'] as const).map(dir => (
             <div key={dir} className="panel-field-row" style={{ marginBottom: 0 }}>
@@ -1147,27 +1197,7 @@ function RoofPanel({ roof }: { roof: DesignRoof }) {
         </div>
       </div>
 
-      <div className="panel-section">
-        <button className="panel-btn panel-btn-primary" onClick={handleFillFace}>
-          ◫ Fill Face
-        </button>
-        <button className="panel-btn" onClick={() => setShowFillModal(true)} style={{ marginTop: 8 }}>
-          ⚙ Fill Face Settings
-        </button>
-        <button className="panel-btn" onClick={() => store.setActiveTool('add_table')} style={{ marginTop: 8 }}>
-          + Add Table
-        </button>
-      </div>
-
-      <div className="panel-section">
-        <button className="panel-btn panel-btn-danger" onClick={() => {
-          if (window.confirm('Are you sure you want to delete this roof? All associated sub-arrays, obstructions, and annotations on it will also be deleted.')) {
-            store.deleteRoof(roof.id);
-          }
-        }}>
-          🗑 Delete Roof
-        </button>
-      </div>
+      {deleteSection}
     </div>
   );
 }
@@ -1175,7 +1205,7 @@ function RoofPanel({ roof }: { roof: DesignRoof }) {
 // ─── Obstruction Panel ───────────────────────────────────────────────────────
 
 function ObstructionPanel({ obs }: { obs: DesignObstruction }) {
-  const store = useDesignStore();
+  const store = useStudioStore();
 
   return (
     <div className="studio-right-panel">
@@ -1417,7 +1447,7 @@ function ObstructionPanel({ obs }: { obs: DesignObstruction }) {
 // ─── Tree Panel ──────────────────────────────────────────────────────────────
 
 function TreePanel({ obs }: { obs: DesignObstruction }) {
-  const store = useDesignStore();
+  const store = useStudioStore();
 
   return (
     <div className="studio-right-panel">
@@ -1475,7 +1505,7 @@ function TreePanel({ obs }: { obs: DesignObstruction }) {
 // ─── Sub-Array Panel ─────────────────────────────────────────────────────────
 
 function SubArrayPanel({ subArray }: { subArray: DesignSubArray }) {
-  const store = useDesignStore();
+  const store = useStudioStore();
   const spec = MODULE_DATABASE.find(m => m.id === subArray.moduleSpecId);
   const [moduleSelectorOpen, setModuleSelectorOpen] = useState(false);
 
@@ -1677,7 +1707,7 @@ function SubArrayPanel({ subArray }: { subArray: DesignSubArray }) {
 // ─── Module Panel (Single Panel Selected) ────────────────────────────────────
 
 function ModulePanel({ module, subArray }: { module: DesignModule, subArray: DesignSubArray }) {
-  const store = useDesignStore();
+  const store = useStudioStore();
   const defaultSpecId = store.projectConfig?.defaultModuleId || MODULE_DATABASE[0].id;
   const spec = MODULE_DATABASE.find(m => m.id === subArray.moduleSpecId) || MODULE_DATABASE.find(m => m.id === defaultSpecId) || MODULE_DATABASE[0];
   
@@ -1746,7 +1776,7 @@ function ModulePanel({ module, subArray }: { module: DesignModule, subArray: Des
 }
 
 function MountingStructurePanel({ subArray }: { subArray: DesignSubArray }) {
-  const store = useDesignStore();
+  const store = useStudioStore();
   const spec = MODULE_DATABASE.find(m => m.id === subArray.moduleSpecId);
   const siteLat = store.locationData?.lat ?? store.projectOrigin?.lat ?? store.latitude;
   const siteLng = store.locationData?.lng ?? store.projectOrigin?.lng;
@@ -1828,7 +1858,7 @@ function MountingStructurePanel({ subArray }: { subArray: DesignSubArray }) {
           <span style={{
             fontSize: 10, padding: '2px 7px', borderRadius: 4,
             background: surfaceType === 'pitched' ? '#1d4ed822' : surfaceType === 'ground' ? '#14532d22' : '#78350f22',
-            color: surfaceType === 'pitched' ? '#404040' : surfaceType === 'ground' ? '#4ade80' : '#fbbf24',
+            color: surfaceType === 'pitched' ? '#93c5fd' : surfaceType === 'ground' ? '#4ade80' : '#fbbf24',
             border: `1px solid ${surfaceType === 'pitched' ? '#1d4ed840' : surfaceType === 'ground' ? '#14532d40' : '#92400e40'}`,
             fontWeight: 600, letterSpacing: '0.02em',
           }}>{surfaceLabel[surfaceType]}</span>
@@ -2450,11 +2480,11 @@ function exportBimFile(store: any, format: 'ifc' | 'dxf3d') {
   }
 }
 
-/** Assemble a DRCInput from the live design and show the rule-check report. */
-function runProjectDRC(store: any) {
+/** Checks the live design against the design rules. Null without panels. */
+function checkDesignRules(store: any) {
   const sa = store.subArrays[0];
   const spec = sa ? MODULE_DATABASE.find(m => m.id === sa.moduleSpecId) : null;
-  if (!spec) { alert('Add panels before running the Design Rules Check.'); return; }
+  if (!spec) return null;
 
   const effectiveInverters = getEffectiveInverters(store.inverters || [], store.subArrays || [], store.projectConfig);
   const inv = effectiveInverters[0];
@@ -2488,13 +2518,7 @@ function runProjectDRC(store: any) {
     maxVoltageDropPct: 2,
   });
 
-  const lines = report.items.map(i => `${i.severity === 'error' ? '✗' : i.severity === 'warning' ? '⚠' : 'ℹ'} [${i.category}] ${i.message}${i.recommendation ? `\n   → ${i.recommendation}` : ''}`);
-  alert(
-    `DESIGN RULES CHECK — ${report.isValid ? 'PASS' : 'FAIL'}\n`
-    + `${report.errorsCount} error(s), ${report.warningsCount} warning(s), ${report.infoCount} info\n`
-    + `String: ${nString} × ${spec.model} on ${invSpec.model}\n\n`
-    + (lines.length ? lines.join('\n') : 'All design rules satisfied.'),
-  );
+  return { report, stringText: `Checked with ${nString} ${spec.model} panels in a row on ${invSpec.model}.` };
 }
 
 function downloadDxf(text: string, filename: string) {
@@ -2637,7 +2661,7 @@ function exportGlobalBOMCsv(store: any) {
 // ─── Inverter Panel ──────────────────────────────────────────────────────────
 
 function InverterPanel({ inverter }: { inverter: DesignInverter }) {
-  const store = useDesignStore();
+  const store = useStudioStore();
   const invSpec = INVERTER_DATABASE.find(s => s.id === inverter.inverterSpecId);
   const [showWireCalc, setShowWireCalc] = useState(false);
 
@@ -2844,7 +2868,7 @@ function InverterPanel({ inverter }: { inverter: DesignInverter }) {
 // ─── Dimension Panel ─────────────────────────────────────────────────────────
 
 function DimensionPanel({ dimId, p1, p2 }: { dimId: string; p1: any; p2: any }) {
-  const store = useDesignStore();
+  const store = useStudioStore();
   const d = Math.hypot(p2.x - p1.x, p2.y - p1.y) / store.pxPerMeter;
 
   return (
@@ -2867,7 +2891,7 @@ function DimensionPanel({ dimId, p1, p2 }: { dimId: string; p1: any; p2: any }) 
 // ─── Text Block Panel ────────────────────────────────────────────────────────
 
 function TextBlockPanel({ tb }: { tb: any }) {
-  const store = useDesignStore();
+  const store = useStudioStore();
 
   return (
     <div className="studio-right-panel">

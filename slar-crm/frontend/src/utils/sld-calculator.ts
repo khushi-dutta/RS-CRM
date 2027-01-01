@@ -8,10 +8,12 @@ import {
   STANDARD_WIRE_SIZES,
   getAmpacity,
 } from '../components/solar-studio/engine/WireSizeCalc';
+import { cableLabel, groupingFactor } from '../components/solar-studio/engine/AcCableSizing';
 
 /** Standard commercial DC/AC fuse & breaker ratings (A). */
 const STANDARD_BREAKER_RATINGS = [
   6, 10, 13, 16, 20, 25, 32, 40, 50, 63, 80, 100, 125, 160, 200, 250, 320, 400, 500, 630,
+  800, 1000, 1250, 1600, 2000, 2500, 3200, 4000, 5000, 6300,
 ];
 
 /** Smallest standard breaker/fuse rating ≥ target (or the largest available). */
@@ -20,6 +22,23 @@ function nextStandardBreaker(target: number): number {
     if (r >= target) return r;
   }
   return STANDARD_BREAKER_RATINGS[STANDARD_BREAKER_RATINGS.length - 1];
+}
+
+export interface AcBreaker {
+  ratingA: number;
+  /** Where its overload trip is set: the rating, or what the cable carries when that is less (A) */
+  tripA: number;
+  /** False when no single breaker is big enough */
+  isEnough: boolean;
+}
+
+/** Small breakers, moulded-case ones, and the large air ones */
+export const acBreakerType = (ratingA: number) => (ratingA > 1600 ? 'ACB' : ratingA > 125 ? 'MCCB' : 'MCB');
+
+/** The smallest breaker for 1.25 × the current, set so that it trips before its cable overheats. */
+export function sizeAcBreaker(currentA: number, cableRatedA: number): AcBreaker {
+  const ratingA = nextStandardBreaker(currentA * 1.25);
+  return { ratingA, tripA: Math.min(ratingA, Math.floor(cableRatedA)), isEnough: ratingA >= currentA * 1.25 };
 }
 
 /**
@@ -34,6 +53,8 @@ function nextStandardBreaker(target: number): number {
  * @param referenceVoltageV Voltage the drop % is taken against (Vmpp for DC, line V for AC)
  * @param targetDropPercent Allowable voltage drop (%)
  * @param k                 2 for DC / 1-phase loop, √3 for 3-phase
+ *
+ * When even the largest size is not enough, `runs` of them go side by side.
  */
 export function sizeConductor(
   operatingCurrentA: number,
@@ -43,27 +64,26 @@ export function sizeConductor(
   targetDropPercent: number,
   k: number,
   cableType: 'copper' | 'aluminium' = 'copper',
-): { sizeMm2: number; voltageDropPercent: number } {
+): { sizeMm2: number; runs: number; ratedCurrentA: number; voltageDropPercent: number } {
   const rho = RESISTIVITY[cableType];
   const allowableDropV = (targetDropPercent / 100) * referenceVoltageV;
   const minAreaForDrop = allowableDropV > 0
     ? (k * rho * lengthM * operatingCurrentA) / allowableDropV
     : 0;
 
-  let sizeMm2 = STANDARD_WIRE_SIZES[STANDARD_WIRE_SIZES.length - 1];
-  for (const s of STANDARD_WIRE_SIZES) {
-    if (s >= minAreaForDrop && getAmpacity(s, cableType) >= designCurrentA) {
-      sizeMm2 = s;
-      break;
-    }
-  }
+  const ratingOf = (size: number, count: number) => getAmpacity(size, cableType) * count * groupingFactor(count, 'bundled');
+  const isEnough = (size: number, count: number) => size * count >= minAreaForDrop && ratingOf(size, count) >= designCurrentA;
+  const largest = STANDARD_WIRE_SIZES[STANDARD_WIRE_SIZES.length - 1];
+  let runs = 1;
+  while (runs < 500 && !isEnough(largest, runs)) runs++;
+  const sizeMm2 = STANDARD_WIRE_SIZES.find(size => isEnough(size, runs)) ?? largest;
 
-  const dropV = (k * rho * lengthM * operatingCurrentA) / sizeMm2;
+  const dropV = (k * rho * lengthM * operatingCurrentA) / (sizeMm2 * runs);
   const voltageDropPercent = referenceVoltageV > 0
     ? Math.round((dropV / referenceVoltageV) * 1000) / 1000 * 100
     : 0;
 
-  return { sizeMm2, voltageDropPercent: Math.round(voltageDropPercent * 100) / 100 };
+  return { sizeMm2, runs, ratedCurrentA: ratingOf(sizeMm2, runs), voltageDropPercent: Math.round(voltageDropPercent * 100) / 100 };
 }
 
 export interface PanelSpecs {
@@ -131,7 +151,13 @@ export interface MPPTAssignment {
 export interface CableSpecification {
   location: string;
   currentRating: number;
+  /** As shown, such as "95 mm²" or "2 × 630 mm²" */
   cableSize: string;
+  sizeMm2: number;
+  /** Cables side by side */
+  runs: number;
+  /** What they carry together (A) */
+  ratedCurrentA: number;
   type: string;
   voltageDrop: number;
   length?: number;
@@ -340,7 +366,10 @@ export function calculateDCCables(
   cables.push({
     location: 'String Cables (Panel to Combiner/Inverter)',
     currentRating: Math.round(stringDesignCurrent * 10) / 10,
-    cableSize: `${stringSized.sizeMm2} mm²`,
+    cableSize: cableLabel(stringSized.runs, stringSized.sizeMm2),
+    sizeMm2: stringSized.sizeMm2,
+    runs: stringSized.runs,
+    ratedCurrentA: stringSized.ratedCurrentA,
     type: 'DC Solar Cable (1.8 kV, UV resistant, EN 50618)',
     voltageDrop: stringSized.voltageDropPercent,
     length: stringRunLengthM,
@@ -363,7 +392,10 @@ export function calculateDCCables(
     cables.push({
       location: 'Main DC Cable (Combiner to Inverter)',
       currentRating: Math.round(totalDesignCurrent * 10) / 10,
-      cableSize: `${mainSized.sizeMm2} mm²`,
+      cableSize: cableLabel(mainSized.runs, mainSized.sizeMm2),
+      sizeMm2: mainSized.sizeMm2,
+      runs: mainSized.runs,
+      ratedCurrentA: mainSized.ratedCurrentA,
       type: 'DC Solar Cable (1.8 kV, EN 50618)',
       voltageDrop: mainSized.voltageDropPercent,
       length: mainRunLengthM,
@@ -405,7 +437,10 @@ export function calculateACCables(
   cables.push({
     location: 'AC Cable (Inverter to ACDB)',
     currentRating: Math.round(acDesignCurrent * 10) / 10,
-    cableSize: `${acSized.sizeMm2} mm²`,
+    cableSize: cableLabel(acSized.runs, acSized.sizeMm2),
+    sizeMm2: acSized.sizeMm2,
+    runs: acSized.runs,
+    ratedCurrentA: acSized.ratedCurrentA,
     type: `${isThree ? '4-Core' : '3-Core'} Copper (IS 694, 1100V)`,
     voltageDrop: acSized.voltageDropPercent,
     length: distance

@@ -2,8 +2,8 @@
 // Keyboard Shortcuts Hook
 // =============================================================================
 
+import { useStudioStore } from './useStudioStore';
 import { useEffect, useRef } from 'react';
-import { useDesignStore } from '../store/designStore';
 import type { ToolType } from '../store/types';
 
 const ROOF_SHORTCUTS: Record<string, ToolType | undefined> = {
@@ -17,7 +17,7 @@ const ROOF_SHORTCUTS: Record<string, ToolType | undefined> = {
 };
 
 export function useKeyboardShortcuts() {
-  const store = useDesignStore();
+  const store = useStudioStore();
   const keyBuffer = useRef('');
   const bufferTimer = useRef<ReturnType<typeof setTimeout>>();
 

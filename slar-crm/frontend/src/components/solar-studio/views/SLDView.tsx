@@ -9,16 +9,16 @@
 // CEA 2013 / IEC 62446 / IS 732 / IS 3043 / IEC 60269-6 conventions.
 // =============================================================================
 
+import { useStudioStore } from '../hooks/useStudioStore';
 import { useEffect, useMemo, useState } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { jsPDF } from 'jspdf';
 import { svg2pdf } from 'svg2pdf.js';
 import { useDesignStore, MODULE_DATABASE, INVERTER_DATABASE } from '../store/designStore';
-import { dcSystemVoltage, sizeConductor } from '../../../utils/sld-calculator';
+import { acBreakerType, dcSystemVoltage, sizeAcBreaker } from '../../../utils/sld-calculator';
+import { cableLabel } from '../engine/AcCableSizing';
+import { getEngineeringStudy, type AcPlan, type DcPlan } from '../engine/UnifiedBOMEngine';
 
-const DC_STRING_RUN_M = 30;
-const DC_MAIN_RUN_M = 15;
-const AC_RUN_M = 20;
 import type { ModuleSpec, InverterSpec, DesignInverter } from '../store/types';
 import {
   toStringSources,
@@ -45,18 +45,6 @@ import {
 
 // ─── Engineering helpers ─────────────────────────────────────────────────────
 
-/** Round up to the next standard gPV fuse rating (A). */
-function standardFuse(amps: number): number {
-  const standard = [10, 15, 16, 20, 25, 32, 40, 50, 63, 80, 100, 125, 160, 200];
-  return standard.find(s => s >= amps) ?? Math.ceil(amps / 25) * 25;
-}
-
-/** Round up to standard AC breaker (MCB/MCCB) rating (A). */
-function standardBreaker(amps: number): number {
-  const standard = [10, 16, 20, 25, 32, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000];
-  return standard.find(s => s >= amps) ?? Math.ceil(amps / 100) * 100;
-}
-
 interface InverterCalc {
   inv: DesignInverter;
   invSpec: InverterSpec;
@@ -71,14 +59,10 @@ interface InverterCalc {
   arrayKwp: number;
   arrayDcCurrent: number;   // nominal combined Impp
   acNominalA: number;       // nominal AC current
-  acDesignA: number;        // 1.25 × nominal
-  stringFuseA: number;
-  dcMainA: number;
-  dcIsolatorA: number;
-  acBreakerA: number;
+  dcDevices: ReturnType<DcPlan['devicesFor']>;
   dcStringCable: string;
-  dcMainCable: string;
-  acCable: { cores: string; size: string; material: string };
+  dcMainCable: { text: string; kind: string };
+  acBox: AcPlan['boxes'][string];
 }
 
 /** One displayed array group: the module count of each of its strings. */
@@ -88,6 +72,7 @@ interface ArrayGroup {
 }
 
 interface SldData {
+  ac: AcPlan;
   calcs: InverterCalc[];
   systemKwp: number;
   totalModules: number;
@@ -118,6 +103,7 @@ interface SldData {
  * multi-page export share the exact same per-sheet derivation.
  */
 interface SldBase {
+  ac: AcPlan;
   calcs: InverterCalc[];
   systemKwp: number;
   totalModules: number;
@@ -157,6 +143,7 @@ function buildSheetData(base: SldBase, index: number): SldData {
       : [{ stringSizes: sizes, stringStart: 1 }];
 
   return {
+    ac: base.ac,
     calcs: base.calcs,
     systemKwp: base.systemKwp,
     totalModules: base.totalModules,
@@ -201,7 +188,7 @@ function SldSheet({ data, projectName }: { data: SldData; projectName: string })
 // =============================================================================
 
 export default function SLDView() {
-  const store = useDesignStore();
+  const store = useStudioStore();
 
   // Index into `calcs` selecting which inverter's sheet is drawn. Every inverter
   // with strings is a first-class sheet; selection drives the diagram body,
@@ -223,6 +210,11 @@ export default function SLDView() {
   const base = useMemo<SldBase | null>(() => {
     const inverters = store.inverters.filter(i => i.strings.length > 0);
     if (inverters.length === 0) return null;
+
+    const { ac, dc } = getEngineeringStudy(useDesignStore.getState());
+    if (!ac || !dc) return null;
+    const { stringCable } = dc;
+    const dcStringCable = `${stringCable.sizeMm2} SQMM (VD: ${stringCable.voltageDropPct.toFixed(2)}% @ ${stringCable.lengthM}m)`;
 
     const calcs: InverterCalc[] = [];
 
@@ -257,68 +249,27 @@ export default function SLDView() {
       const acNominalA = isThree
         ? (invSpec.capacityKw * 1000) / (Math.sqrt(3) * 400 * 0.98)
         : (invSpec.capacityKw * 1000) / (230 * 0.98);
-      const acDesignA = acNominalA * 1.25;
 
-      // Protection ratings (per standards). String fuse: 1.56×Isc rounded up
-      // to a standard rating (IEC 60269-6), but never above the module's max
-      // series fuse — a bigger fuse could not protect the module.
-      const fuseCalcA = standardFuse(stringIsc * 1.56);
-      const stringFuseA = modSpec.maxSeriesFuse
-        ? Math.min(fuseCalcA, modSpec.maxSeriesFuse)
-        : fuseCalcA;
-      const dcMainA = standardBreaker(stringIsc * totalStrings * 1.25);   // combined array
-      const dcIsolatorA = standardBreaker(arrayDcCurrent * 1.25);
-      const acBreakerA = standardBreaker(acDesignA);
+      const stringsPerUnit = Math.ceil(totalStrings / (inv.quantity || 1));
+      const mainCable = dc.mainCableFor(invSpec, stringsPerUnit, totalModules / totalStrings || 14);
+      const dcMainCable = mainCable
+        ? { text: `${cableLabel(mainCable.runs, mainCable.sizeMm2, 'SQMM')} (VD: ${mainCable.voltageDropPercent.toFixed(2)}% @ ${mainCable.lengthM}m)`, kind: 'DC CABLE' }
+        : { text: `${stringCable.sizeMm2} SQMM`, kind: 'EACH STRING' };
 
-      // Sized cables considering voltage drop.
-      const avgModulesPerString = totalStrings > 0 ? totalModules / totalStrings : 1;
-      const stringVmpp = modSpec.vmpp * avgModulesPerString;
-
-      const stringCableSized = sizeConductor(
-        stringImpp,
-        stringIsc * 1.25,
-        DC_STRING_RUN_M,
-        stringVmpp,
-        1.5,
-        2,
-        'copper'
-      );
-      const dcStringCable = `${stringCableSized.sizeMm2} SQMM (VD: ${stringCableSized.voltageDropPercent.toFixed(2)}% @ ${DC_STRING_RUN_M}m)`;
-
-      const mainCableSized = sizeConductor(
-        arrayDcCurrent,
-        stringIsc * totalStrings * 1.25,
-        DC_MAIN_RUN_M,
-        stringVmpp,
-        1.0,
-        2,
-        'copper'
-      );
-      const dcMainCable = `${mainCableSized.sizeMm2} SQMM (VD: ${mainCableSized.voltageDropPercent.toFixed(2)}% @ ${DC_MAIN_RUN_M}m)`;
-
-      const acCableType = acNominalA <= 60 ? 'copper' : 'aluminium';
-      const acCableSized = sizeConductor(
-        acNominalA,
-        acDesignA,
-        AC_RUN_M,
-        isThree ? 400 : 230,
-        1.0,
-        isThree ? Math.sqrt(3) : 2,
-        acCableType
-      );
-      const acCable = {
-        cores: isThree ? '4 CORE' : '3 CORE',
-        size: `${acCableSized.sizeMm2} SQMM (VD: ${acCableSized.voltageDropPercent.toFixed(2)}% @ ${AC_RUN_M}m)`,
-        material: acCableType === 'copper' ? 'CU' : 'AL ARMOURED'
+      // The AC side is the parts list's own. Until every panel is wired, that list
+      // can hold another inverter than this one, which is then sized the same way.
+      const ownBreaker = sizeAcBreaker(acNominalA, ac.tail.ratedCurrentA);
+      const acBox = ac.boxes[invSpec.id] ?? {
+        ...ownBreaker, type: acBreakerType(ownBreaker.ratingA), rccb: `${ownBreaker.ratingA}A, 300mA, ${isThree ? '4-pole' : '2-pole'}`,
       };
 
       calcs.push({
         inv, invSpec, modSpec,
         totalStrings, totalModules, strings,
         stringIsc, stringImpp,
-        arrayKwp, arrayDcCurrent, acNominalA, acDesignA,
-        stringFuseA, dcMainA, dcIsolatorA, acBreakerA,
-        dcStringCable, dcMainCable, acCable,
+        arrayKwp, arrayDcCurrent, acNominalA,
+        dcDevices: dc.devicesFor(invSpec, stringsPerUnit),
+        dcStringCable, dcMainCable, acBox,
       });
     }
 
@@ -344,10 +295,10 @@ export default function SLDView() {
       : 'TABLE —';
 
     return {
-      calcs, systemKwp, totalModules, totalStrings, totalInverterKw,
+      ac, calcs, systemKwp, totalModules, totalStrings, totalInverterKw,
       laRequired, earthPits, tiltText, orientText, tableText,
     };
-  }, [store.inverters, store.subArrays, store.projectConfig]);
+  }, [store.inverters, store.subArrays, store.projectConfig, store.roofs]);
 
   // The live sheet for the currently-selected inverter — derived from `base` via
   // the SAME `buildSheetData` helper the export loop uses.
@@ -676,6 +627,18 @@ function CableTag({ x, y, cable, kind }: { x: number; y: number; cable: string; 
   );
 }
 
+/** The AC cables as the parts list has them, such as "2 × 4 CORE 95 SQMM" */
+function acCableTexts({ tail, main }: AcPlan, isThree: boolean) {
+  const size = (cable: { runs: number; sizeMm2: number }) =>
+    `${cable.runs > 1 ? `${cable.runs} × ` : ''}${isThree ? 4 : 3} CORE ${cable.sizeMm2} SQMM`;
+  return {
+    tail: size(tail), tailDrop: `(VD: ${tail.voltageDropPct.toFixed(2)}% @ ${tail.lengthM}m)`,
+    main: size(main.cable), mainDrop: `(VD: ${main.cable.voltageDrop.voltageDropPct.toFixed(2)}% @ ${main.lengthM}m)`,
+  };
+}
+
+const tripText = ({ ratingA, tripA }: { ratingA: number; tripA: number }) => (tripA < ratingA ? `, SET TO ${tripA}A` : '');
+
 /** Splits a text near its middle when it is longer than the space for it. */
 function fitLines(text: string, maxChars: number): string[] {
   if (text.length <= maxChars) return [text];
@@ -848,7 +811,10 @@ function ArrayGroupBlock({ calc, group, index, x, y }: {
 // =============================================================================
 
 function MainDiagram({ data }: { data: SldData }) {
-  const { selectedCalc, selectedIndex, arrays, isThree, laRequired } = data;
+  const { ac, selectedCalc, selectedIndex, arrays, isThree, laRequired } = data;
+  const { acBox, dcDevices } = selectedCalc;
+  const acCables = acCableTexts(ac, isThree);
+  const dcWays = Math.ceil(selectedCalc.totalStrings / 2) * 2; // as in the parts list
   const dcRating = dcSystemVoltage(selectedCalc.invSpec.maxInputVoltage);
 
   // Per-inverter scope descriptor — this sheet depicts ONE inverter's scope.
@@ -876,6 +842,7 @@ function MainDiagram({ data }: { data: SldData }) {
   const acdbX = 1540;
 
   const botY = 1130;                  // bottom equipment row (photo top edge)
+  const mbX = 1734, mbY = 905;        // main breaker, on the run from the ACDB down to the meter
   const gridX = 210, netX = 420, elcbX = 700, ltX = 950, lotoX = 1300, smX = 1560;
 
   const acColors = isThree ? ['#dc2626', '#eab308', '#2563eb', '#111827'] : ['#dc2626', '#111827'];
@@ -1115,22 +1082,22 @@ function MainDiagram({ data }: { data: SldData }) {
       {/* ── DCDB (photo) ───────────────────────────────────────────────── */}
       <Photo
         href={dcdbPhoto} x={dcdbX} y={eqY} w={132} h={182}
-        label={[`DCDB ${selectedCalc.totalStrings} IN ${selectedCalc.totalStrings} OUT`]}
+        label={[`DCDB ${dcWays} IN ${dcWays} OUT`]}
       />
       <g transform={`translate(${dcdbX}, ${eqY + 200})`}>
         <text x="66" y="0" textAnchor="middle" fontSize="11.5" fontWeight="bold" fill="#1e3a8a">DCDB DETAILS</text>
         <text x="66" y="16" textAnchor="middle" fontSize="10.5" fill="#334155">Enclosure: IP65 Outdoor, UV Resistant</text>
-        <text x="66" y="30" textAnchor="middle" fontSize="10.5" fill="#334155">Fuses: {selectedCalc.stringFuseA}A gPV, {dcRating}V DC (IEC 60269-6)</text>
-        <text x="66" y="44" textAnchor="middle" fontSize="10.5" fill="#334155">MCB: {selectedCalc.dcMainA}A DC, {dcRating}V, C-curve</text>
+        <text x="66" y="30" textAnchor="middle" fontSize="10.5" fill="#334155">Fuses: {dcDevices.fuseA}A gPV, {dcRating}V DC (IEC 60269-6)</text>
+        <text x="66" y="44" textAnchor="middle" fontSize="10.5" fill="#334155">{dcDevices.mainBreaker ? `${dcDevices.mainBreaker.type}: ${dcDevices.mainBreaker.ratingA}A DC, ${dcRating}V, C-curve` : 'No main breaker needed'}</text>
         <text x="66" y="58" textAnchor="middle" fontSize="10.5" fill="#334155">SPD: Type II, {dcRating}V DC, 15kA (IEC 61643-31)</text>
-        <text x="66" y="72" textAnchor="middle" fontSize="10.5" fill="#334155">Busbar: {dcRating}V DC, {Math.max(125, selectedCalc.dcIsolatorA)}A Rating</text>
+        <text x="66" y="72" textAnchor="middle" fontSize="10.5" fill="#334155">Busbar: {dcRating}V DC, {Math.max(125, dcDevices.isolatorA)}A Rating</text>
       </g>
 
       {/* DCDB → inverter */}
       <Wire d={`M ${dcdbX + 132} ${eqY + 80} H ${invX}`} color="#dc2626" width={1.4} />
       <Wire d={`M ${dcdbX + 132} ${eqY + 92} H ${invX}`} color="#2563eb" width={1.4} />
-      <CableTag x={(dcdbX + 132 + invX) / 2} y={eqY + 50} cable={selectedCalc.dcMainCable} kind="DC CABLE" />
-      <Tag x={(dcdbX + 132 + invX) / 2} y={eqY + 66} text={`VIA ${selectedCalc.dcIsolatorA}A DC ISOLATOR`} size={11} />
+      <CableTag x={(dcdbX + 132 + invX) / 2} y={eqY + 50} cable={selectedCalc.dcMainCable.text} kind={selectedCalc.dcMainCable.kind} />
+      <Tag x={(dcdbX + 132 + invX) / 2} y={eqY + 66} text={`VIA ${dcDevices.isolatorA}A DC ISOLATOR`} size={11} />
 
       {/* ── INVERTER (photo) ───────────────────────────────────────────── */}
       <Photo
@@ -1151,7 +1118,7 @@ function MainDiagram({ data }: { data: SldData }) {
       {acColors.map((c, i) => (
         <Wire key={i} d={`M ${invX + 200} ${eqY + 60 + i * 10} H ${acdbX}`} color={c} width={1.4} />
       ))}
-      <CableTag x={(invX + 200 + acdbX) / 2} y={eqY + 48} cable={selectedCalc.acCable.size} kind={`${selectedCalc.acCable.cores} FLEXI`} />
+      <CableTag x={(invX + 200 + acdbX) / 2} y={eqY + 48} cable={`${acCables.tail} ${acCables.tailDrop}`} kind="CU CABLE" />
 
       {/* ── ACDB (photo) ───────────────────────────────────────────────── */}
       <Photo
@@ -1161,10 +1128,10 @@ function MainDiagram({ data }: { data: SldData }) {
       <g transform={`translate(${acdbX}, ${eqY + 160})`}>
         <text x="59" y="0" textAnchor="middle" fontSize="11.5" fontWeight="bold" fill="#1e3a8a">ACDB DETAILS</text>
         <text x="59" y="16" textAnchor="middle" fontSize="10.5" fill="#334155">Enclosure: IP65 Wall-mount</text>
-        <text x="59" y="30" textAnchor="middle" fontSize="10.5" fill="#334155">MCB: {selectedCalc.acBreakerA}A {isThree ? '4P' : '2P'}, C-curve (IEC 60898)</text>
+        <text x="59" y="30" textAnchor="middle" fontSize="10.5" fill="#334155">{ac.mainBreaker ? '' : 'MAIN '}{acBox.type}: {acBox.ratingA}A {isThree ? '4P' : '2P'}{tripText(acBox)}</text>
         <text x="59" y="44" textAnchor="middle" fontSize="10.5" fill="#334155">SPD: Type II, {isThree ? '415V' : '240V'} AC, 15kA (IEC 61643-11)</text>
-        <text x="59" y="58" textAnchor="middle" fontSize="10.5" fill="#334155">RCCB: {selectedCalc.acBreakerA}A, 300mA, {isThree ? '4P' : '2P'} (IEC 61008)</text>
-        <text x="59" y="72" textAnchor="middle" fontSize="10.5" fill="#334155">Busbar: {isThree ? '415V' : '240V'} AC, {Math.max(63, selectedCalc.acBreakerA)}A Rating</text>
+        <text x="59" y="58" textAnchor="middle" fontSize="10.5" fill="#334155">RCCB: {acBox.rccb} (IEC 61008)</text>
+        <text x="59" y="72" textAnchor="middle" fontSize="10.5" fill="#334155">Busbar: {isThree ? '415V' : '240V'} AC, {Math.max(63, acBox.ratingA)}A Rating</text>
       </g>
 
       {/* ── ACDB → SOLAR METER (armoured AC feeder) ────────────────────── */}
@@ -1173,8 +1140,18 @@ function MainDiagram({ data }: { data: SldData }) {
           d={`M ${acdbX + 118} ${eqY + 50 + i * 10} H ${smX + 250 + i * 8} V ${botY + 24 + i * 8} H ${smX + 170}`}
           color={c} width={1.4} />
       ))}
-      <Tag x={smX + 230} y={(eqY + botY) / 2 + 40} text={`${selectedCalc.acCable.cores} ${selectedCalc.acCable.size}`} size={13} bold anchor="end" />
-      <Tag x={smX + 230} y={(eqY + botY) / 2 + 58} text={`${selectedCalc.acCable.material} AC CABLE`} size={13} bold anchor="end" />
+      {ac.mainBreaker && (
+        <g>
+          <rect x={mbX} y={mbY} width={176} height={62} fill="white" stroke="#111" strokeWidth="1.4" />
+          <Tag x={mbX + 88} y={mbY + 25} text="MAIN AC BREAKER" size={15} bold />
+          <Tag x={mbX + 88} y={mbY + 46} text={`${ac.mainBreaker.type} ${ac.mainBreaker.ratingA}A ${isThree ? '4P' : '2P'}${tripText(ac.mainBreaker)}`} size={12} />
+          {acColors.map((c, i) => <Wire key={i} d={`M 1615 ${mbY + 25 + i * 6} H ${mbX}`} color={c} width={1.4} />)}
+          <Tag x={(1615 + mbX) / 2} y={mbY + 15} text={`FROM ${ac.inverterCount - 1} MORE ACDB`} size={10} />
+        </g>
+      )}
+      <Tag x={smX + 230} y={(eqY + botY) / 2 + 125} text={acCables.main} size={13} bold anchor="end" />
+      <Tag x={smX + 230} y={(eqY + botY) / 2 + 143} text={acCables.mainDrop} size={13} bold anchor="end" />
+      <Tag x={smX + 230} y={(eqY + botY) / 2 + 161} text="CU AC CABLE TO GRID" size={13} bold anchor="end" />
 
       {/* ── BOTTOM ROW: meters & panels ────────────────────────────────── */}
       {/* Solar meter (photo) */}
@@ -1282,7 +1259,9 @@ function EarthPits({ x, y, laRequired }: { x: number; y: number; laRequired: boo
 const RX = 1968;              // left edge of strip
 
 function TitleStrip({ data, projectName }: { data: SldData; projectName: string }) {
-  const { selectedCalc, systemKwp, totalModules, totalStrings, totalInverterKw } = data;
+  const { ac, isThree, selectedCalc, systemKwp, totalModules, totalStrings, totalInverterKw } = data;
+  const acCables = acCableTexts(ac, isThree);
+  const mainBreaker = ac.mainBreaker ?? selectedCalc.acBox;
   const today = new Date().toLocaleDateString('en-GB');
   const sheetNo = data.selectedIndex + 1;
   const sheetTotal = data.calcs.length;
@@ -1394,10 +1373,12 @@ function TitleStrip({ data, projectName }: { data: SldData; projectName: string 
         ['MOUNTING TABLE', data.tableText],
         ['INVERTER', `${selectedCalc.invSpec.brand.toUpperCase()} ${selectedCalc.invSpec.model}`],
         ['DC STRING CABLE', selectedCalc.dcStringCable],
-        ['AC CABLE', `${selectedCalc.acCable.cores} ${selectedCalc.acCable.size} ${selectedCalc.acCable.material}`],
+        ['AC CABLE, INVERTER TO ACDB', `${acCables.tail} CU ${acCables.tailDrop}`],
+        ['AC CABLE, ACDB TO GRID', `${acCables.main} CU ${acCables.mainDrop}`],
+        ['MAIN AC BREAKER', `${mainBreaker.type} ${mainBreaker.ratingA}A${tripText(mainBreaker)}${ac.mainBreaker ? '' : ' (IN ACDB)'}`],
         ['EARTHING', `${data.earthPits} PITS, 6 SQMM CU, <5Ω`],
       ] as (string[] | { heading: string })[]).map((entry, i) => {
-        const y = 858 + i * 21;
+        const y = 857 + i * 19.5;
         if (!Array.isArray(entry)) {
           return (
             <g key={i}>

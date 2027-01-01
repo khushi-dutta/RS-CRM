@@ -4,8 +4,9 @@
 // lift-off threshold analysis, and 3D detachment surge trigger.
 // =============================================================================
 
+import { useStudioStore } from '../hooks/useStudioStore';
 import React, { useEffect, useMemo, useState } from 'react';
-import { useDesignStore, MODULE_DATABASE } from '../store/designStore';
+import { MODULE_DATABASE } from '../store/designStore';
 import { calculateThunderstormUplift, type ThunderstormSimulationResult } from '../engine/ThunderstormAeroEngine';
 import { resolveMountingConfig } from '../engine/MountingStructureEngine';
 import { Wind, CloudRain, AlertTriangle, ShieldCheck, Zap, RefreshCw, Play, Pause, Anchor } from 'lucide-react';
@@ -21,7 +22,7 @@ interface ThunderstormSimulationModalProps {
 }
 
 export const ThunderstormSimulationModal: React.FC<ThunderstormSimulationModalProps> = ({ onClose }) => {
-  const store = useDesignStore();
+  const store = useStudioStore();
   const sim = store.thunderstormSim;
 
   // Derive representative array properties from store using the canonical config resolver

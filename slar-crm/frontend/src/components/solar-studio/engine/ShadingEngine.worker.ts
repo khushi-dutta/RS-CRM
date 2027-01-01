@@ -1,5 +1,5 @@
 import type { SunPathHour } from './SunPathEngine';
-import { isOccluded, combineAccess, type Occluder, type Ray } from './shadingGeometry';
+import { createOcclusionTest, combineAccess, type Occluder, type Ray } from './shadingGeometry';
 
 // Coordinate frame (matches grid points + occluders): x=east, y=south, z=up.
 // Sun directions are supplied per-hour as `shadeDir` in the SAME frame.
@@ -36,6 +36,7 @@ self.onmessage = (e: MessageEvent<WorkerInput>) => {
     totalDiffuse += sunPaths[j].diffuseWeight || 0;
   }
 
+  const isOccluded = createOcclusionTest(occluders);
   const results: Record<string, number> = {};
 
   for (let i = 0; i < points.length; i++) {
@@ -47,7 +48,7 @@ self.onmessage = (e: MessageEvent<WorkerInput>) => {
       const sun = sunPaths[j];
       const dir = (sun as any).shadeDir || sun.vector;
       const ray: Ray = { origin: { x: pt.x, y: pt.y, z: pt.z }, direction: dir };
-      if (!isOccluded(ray, occluders, excludeId)) visibleBeam += sun.beamWeight || 0;
+      if (!isOccluded(ray, excludeId)) visibleBeam += sun.beamWeight || 0;
     }
 
     results[pt.id] = combineAccess(visibleBeam, totalBeam, totalDiffuse, skyViewFactor);

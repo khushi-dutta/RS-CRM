@@ -2,7 +2,8 @@
 // 3D View — Three.js Scene for the Design Studio
 // =============================================================================
 
-import React, { useMemo, useState, Suspense, useRef, useEffect } from 'react';
+import { useStudioStore } from '../hooks/useStudioStore';
+import React, { useMemo, useState, Suspense, useRef, useEffect, useLayoutEffect } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls, PerspectiveCamera, Sky, Stars, Text as DreiText, Line as DreiLine, useGLTF } from '@react-three/drei';
 import { loadSatelliteImage } from '../../../utils/satellite';
@@ -114,7 +115,7 @@ function SceneEnvironment({ store }: { store: any }) {
 
 function Ground3D({ lat, lng }: { lat: number; lng: number }) {
   const [texture, setTexture] = useState<THREE.Texture | null>(null);
-  const store = useDesignStore();
+  const store = useStudioStore();
   const { elevationMarkers, pxPerMeter } = store;
   const geometryRef = useRef<THREE.PlaneGeometry>(null);
 
@@ -215,10 +216,11 @@ const STRING_COLORS = [
 ];
 
 export default function ThreeJSView() {
-  const store = useDesignStore();
+  const store = useStudioStore();
   const controlsRef = useRef<any>(null);
-  const [hour, setHour] = useState(12);
-  const [cameraAzimuth, setCameraAzimuth] = useState(0);
+  const sun = store.sunSimulation;
+  const hour = sun.enabled ? sun.hour + sun.minute / 60 : 12;
+  const compassRef = useRef<HTMLDivElement>(null);
   const [isRaining, setIsRaining] = useState(false);
 
   const moduleStringColorMap = useMemo(() => {
@@ -275,22 +277,30 @@ export default function ThreeJSView() {
     return '#171717'; // Low - blue
   };
 
+  // Only these move by themselves. Anything else is drawn when it changes, which leaves the computer free.
+  const isMoving = isRaining || !!store.thunderstormSim?.enabled
+    || store.obstructions.some(o => o.type === 'windmill' || o.treeModel === 'cherry');
+
   return (
     <div className="studio-canvas-area">
       {/* Time slider */}
       <div style={{
         position: 'absolute', bottom: 24, left: '50%', transform: 'translateX(-50%)',
         background: '#1a1d27ee', borderRadius: 12, padding: '8px 20px', zIndex: 20,
-        display: 'flex', alignItems: 'center', gap: 12,
+        display: 'flex', alignItems: 'center', gap: 12, whiteSpace: 'nowrap', maxWidth: 'calc(100% - 24px)', overflowX: 'auto',
         border: '1px solid #2a2d3a', color: '#94a3b8', fontSize: 12,
       }}>
         <span>6 AM</span>
-        <input type="range" min={6} max={18} step={0.5} value={hour}
-          onChange={e => setHour(Number(e.target.value))}
+        <input type="range" min={6} max={18} step={0.25} value={Math.max(6, Math.min(18, hour))}
+          aria-label="Time of day"
+          onChange={e => {
+            const time = Number(e.target.value);
+            store.setSunSimulation({ enabled: true, isPlaying: false, hour: Math.floor(time), minute: Math.round((time % 1) * 60) });
+          }}
           style={{ width: 200, accentColor: '#f59e0b' }} />
         <span>6 PM</span>
         <span style={{ color: '#f59e0b', fontWeight: 600, marginRight: 8 }}>
-          {hour < 12 ? `${hour} AM` : hour === 12 ? '12 PM' : `${hour - 12} PM`}
+          {`${Math.floor(hour) % 12 || 12}:${String(Math.round((hour % 1) * 60)).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}`}
         </span>
         <button
           onClick={() => setIsRaining(!isRaining)}
@@ -337,7 +347,7 @@ export default function ThreeJSView() {
         onClick={handleRecenter}
         style={{
           position: 'absolute',
-          bottom: 24,
+          top: 16,
           right: 24,
           background: '#1a1d27ee',
           border: '1px solid #2a2d3a',
@@ -410,13 +420,13 @@ export default function ThreeJSView() {
       )}
 
       {/* 3D Compass rose — top left */}
-      <div style={{
+      <div ref={compassRef} style={{
         position: 'absolute', top: 24, left: 24, zIndex: 30,
         width: 48, height: 48,
         background: '#1a1d27cc', backdropFilter: 'blur(8px)',
         border: '1px solid #2a2d3a', borderRadius: '50%',
         display: 'flex', alignItems: 'center', justifyContent: 'center',
-        transform: `rotate(${cameraAzimuth}rad)`,
+        transform: 'rotate(var(--turn, 0rad))',
         pointerEvents: 'none',
       }}>
         <svg width="40" height="40" viewBox="0 0 40 40">
@@ -425,16 +435,17 @@ export default function ThreeJSView() {
           <line x1="4" y1="20" x2="8" y2="20" stroke="#64748b" strokeWidth="1.5" />
           <line x1="32" y1="20" x2="36" y2="20" stroke="#64748b" strokeWidth="1.5" />
           <circle cx="20" cy="20" r="2" fill="#e2e8f0" />
-          <text x="20" y="3" textAnchor="middle" fontSize="7" fill="#ef4444" fontWeight="bold" style={{ transform: `rotate(${-cameraAzimuth}rad)`, transformOrigin: '20px 3px' }}>N</text>
-          <text x="20" y="40" textAnchor="middle" fontSize="7" fill="#94a3b8" style={{ transform: `rotate(${-cameraAzimuth}rad)`, transformOrigin: '20px 40px' }}>S</text>
-          <text x="1" y="23" textAnchor="middle" fontSize="7" fill="#94a3b8" style={{ transform: `rotate(${-cameraAzimuth}rad)`, transformOrigin: '1px 23px' }}>W</text>
-          <text x="39" y="23" textAnchor="middle" fontSize="7" fill="#94a3b8" style={{ transform: `rotate(${-cameraAzimuth}rad)`, transformOrigin: '39px 23px' }}>E</text>
+          <text x="20" y="3" textAnchor="middle" fontSize="7" fill="#ef4444" fontWeight="bold" style={{ transform: 'rotate(calc(-1 * var(--turn, 0rad)))', transformOrigin: '20px 3px' }}>N</text>
+          <text x="20" y="40" textAnchor="middle" fontSize="7" fill="#94a3b8" style={{ transform: 'rotate(calc(-1 * var(--turn, 0rad)))', transformOrigin: '20px 40px' }}>S</text>
+          <text x="1" y="23" textAnchor="middle" fontSize="7" fill="#94a3b8" style={{ transform: 'rotate(calc(-1 * var(--turn, 0rad)))', transformOrigin: '1px 23px' }}>W</text>
+          <text x="39" y="23" textAnchor="middle" fontSize="7" fill="#94a3b8" style={{ transform: 'rotate(calc(-1 * var(--turn, 0rad)))', transformOrigin: '39px 23px' }}>E</text>
         </svg>
       </div>
 
-      <Canvas shadows="soft" dpr={[1, 2]}
+      <Canvas shadows="soft" dpr={[1, 1.5]} frameloop={isMoving ? 'always' : 'demand'}
         gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping }}>
         <Suspense fallback={null}>
+          <RedrawOnChange />
           <DynamicSky store={store} isRaining={isRaining} />
           <SceneEnvironment store={store} />
           <PerspectiveCamera makeDefault fov={45} position={startView.position} />
@@ -442,9 +453,8 @@ export default function ThreeJSView() {
             ref={controlsRef}
             target={startView.target}
             onChange={() => {
-              if (controlsRef.current) {
-                setCameraAzimuth(controlsRef.current.getAzimuthalAngle());
-              }
+              // Straight to the page: a state change would redraw the whole scene at every step
+              compassRef.current?.style.setProperty('--turn', `${controlsRef.current?.getAzimuthalAngle() ?? 0}rad`);
             }}
             enablePan 
             enableZoom 
@@ -546,6 +556,14 @@ export default function ThreeJSView() {
   );
 }
 
+/** The scene stands still until something changes. A few frames, as some parts are placed just after the change. */
+function RedrawOnChange() {
+  const invalidate = useThree(s => s.invalidate);
+  useEffect(() => { invalidate(4); });
+  useEffect(() => useDesignStore.subscribe(() => invalidate(4)), [invalidate]);
+  return null;
+}
+
 // ─── Camera Collider ─────────────────────────────────────────────────────────
 
 function CameraCollider({ store, controlsRef }: { store: any; controlsRef: React.RefObject<any> }) {
@@ -623,7 +641,7 @@ function SunLight({ store }: { store: any }) {
       color={color}
       castShadow
       intensity={intensity}
-      shadow-mapSize={[4096, 4096]}
+      shadow-mapSize={[2048, 2048]}
       shadow-camera-left={-80}
       shadow-camera-right={80}
       shadow-camera-top={80}
@@ -1018,7 +1036,7 @@ function Roof3D({ roof, pxPerMeter, hour, getIrradianceColor }: { roof: any; pxP
 
   if (!shape) return null;
 
-  const store = useDesignStore();
+  const store = useStudioStore();
   const isSelected = store.selectedIds.includes(roof.id);
   
   // Use the roof's color from the store, with irradiance overlay
@@ -1722,9 +1740,9 @@ const panelGeo = useMemo(() => {
         />
       </instancedMesh>
       <StructureMemberInstances assembly={adjustedAssembly} structureType={mountingConfig.structureType} roofStructureType={roof.structureType} />
-      {(roof.structureType !== 'carport' && roof.structureType !== 'bike_shelter') && adjustedAssembly.foundations.map((foundation, index) => (
-        <Foundation3D key={`${sa.id}-foundation-${index}`} foundation={foundation} />
-      ))}
+      {(roof.structureType !== 'carport' && roof.structureType !== 'bike_shelter') && (
+        <Foundations3D foundations={adjustedAssembly.foundations} />
+      )}
     </group>
   );
 }
@@ -1956,69 +1974,97 @@ function InstancedMemberGroup({ members, material, type }: { members: Structural
   );
 }
 
-function Foundation3D({ foundation }: { foundation: StructuralAssembly['foundations'][number] }) {
+type Foundation = StructuralAssembly['foundations'][number];
+
+/** One part of a footing. Parts with the same look are drawn together, in a single go. */
+interface FootingPart {
+  look: string;
+  shape: 'box' | 'cylinder' | 'bolt' | 'ring';
+  color: string;
+  metalness: number;
+  roughness: number;
+  position: [number, number, number];
+  scale: [number, number, number];
+}
+
+const FOOTING_SHAPES: Record<FootingPart['shape'], THREE.BufferGeometry> = {
+  box: new THREE.BoxGeometry(1, 1, 1),
+  cylinder: new THREE.CylinderGeometry(1, 1, 1, 16),
+  bolt: new THREE.CylinderGeometry(1, 1, 1, 8),
+  ring: new THREE.TorusGeometry(1, 0.06, 6, 20).rotateX(Math.PI / 2),
+};
+
+function footingParts(foundation: Foundation): FootingPart[] {
   const baseY = foundation.elevationM ?? 0;
   const isRooftop = baseY > 0.5;
   const depth = Math.max(foundation.depthM, 0.05);
-  // On rooftops, pedestals sit cleanly ON TOP of the roof surface instead of plunging underground/inside the room
-  const y = isRooftop ? baseY + Math.min(depth, 0.25) / 2 : baseY - depth / 2;
+  const w = foundation.widthM;
+  const { positionX: x, positionZ: z } = foundation;
+  const part = (
+    shape: FootingPart['shape'], color: string, metalness: number, roughness: number,
+    position: [number, number, number], scale: [number, number, number],
+  ): FootingPart => ({ look: `${shape}:${color}:${metalness}:${roughness}`, shape, color, metalness, roughness, position, scale });
+
   if (foundation.type === 'ballast') {
-    return (
-      <group position={[foundation.positionX, baseY, foundation.positionZ]}>
-        <mesh position={[0, 0.09, 0]} castShadow receiveShadow>
-          <boxGeometry args={[foundation.widthM * 1.05, 0.18, foundation.widthM * 0.5]} />
-          <meshStandardMaterial color="#a3a3a3" roughness={0.95} />
-        </mesh>
-        <mesh position={[0, 0.195, 0]} castShadow receiveShadow>
-          <boxGeometry args={[foundation.widthM * 0.65, 0.03, foundation.widthM * 0.32]} />
-          <meshStandardMaterial color="#71717a" metalness={0.35} roughness={0.45} />
-        </mesh>
-      </group>
-    );
+    return [
+      part('box', '#a3a3a3', 0, 0.95, [x, baseY + 0.09, z], [w * 1.05, 0.18, w * 0.5]),
+      part('box', '#71717a', 0.35, 0.45, [x, baseY + 0.195, z], [w * 0.65, 0.03, w * 0.32]),
+    ];
   }
 
   if (foundation.type === 'l_foot' || foundation.type === 'roof_hook') {
-    return (
-      <group position={[foundation.positionX, baseY, foundation.positionZ]}>
-        <mesh position={[0, 0.025, 0]} castShadow receiveShadow>
-          <boxGeometry args={[foundation.widthM, 0.05, foundation.widthM * 0.58]} />
-          <meshStandardMaterial color="#cbd5e1" metalness={0.7} roughness={0.22} />
-        </mesh>
-        <mesh position={[0, 0.11, -foundation.widthM * 0.18]} castShadow receiveShadow>
-          <boxGeometry args={[foundation.widthM * 0.24, 0.18, 0.035]} />
-          <meshStandardMaterial color="#e2e8f0" metalness={0.75} roughness={0.2} />
-        </mesh>
-        <mesh position={[foundation.widthM * 0.28, 0.058, foundation.widthM * 0.18]} castShadow receiveShadow>
-          <cylinderGeometry args={[0.018, 0.018, 0.012, 12]} />
-          <meshStandardMaterial color="#262626" metalness={0.9} roughness={0.2} />
-        </mesh>
-        <mesh position={[-foundation.widthM * 0.28, 0.058, foundation.widthM * 0.18]} castShadow receiveShadow>
-          <cylinderGeometry args={[0.018, 0.018, 0.012, 12]} />
-          <meshStandardMaterial color="#262626" metalness={0.9} roughness={0.2} />
-        </mesh>
-      </group>
-    );
+    return [
+      part('box', '#cbd5e1', 0.7, 0.22, [x, baseY + 0.025, z], [w, 0.05, w * 0.58]),
+      part('box', '#e2e8f0', 0.75, 0.2, [x, baseY + 0.11, z - w * 0.18], [w * 0.24, 0.18, 0.035]),
+      part('bolt', '#262626', 0.9, 0.2, [x + w * 0.28, baseY + 0.058, z + w * 0.18], [0.018, 0.012, 0.018]),
+      part('bolt', '#262626', 0.9, 0.2, [x - w * 0.28, baseY + 0.058, z + w * 0.18], [0.018, 0.012, 0.018]),
+    ];
   }
 
+  // On rooftops, pedestals sit cleanly ON TOP of the roof surface instead of plunging underground/inside the room
   const pedestalH = Math.min(depth, 0.25);
+  const isConcrete = foundation.type === 'rcc_footing';
+  return [
+    part('cylinder', isConcrete ? '#8b8f98' : '#404040', isConcrete ? 0 : 0.55, 0.72,
+      [x, isRooftop ? baseY + pedestalH / 2 : baseY - depth / 2, z], [w / 2, isRooftop ? pedestalH : depth, w / 2]),
+    ...(foundation.type === 'screw_pile' && !isRooftop ? [0.35, 0.6, 0.85] : []).map(offset =>
+      part('ring', '#64748b', 0.65, 0.35, [x, baseY - offset, z], [w * 0.32, w * 0.32, w * 0.32])),
+    part('box', '#64748b', 0.65, 0.32, [x, isRooftop ? baseY + pedestalH + 0.025 : baseY + 0.025, z], [w * 1.15, 0.05, w * 1.15]),
+  ];
+}
 
+function Foundations3D({ foundations }: { foundations: Foundation[] }) {
+  const groups = useMemo(() => {
+    const map = new Map<string, FootingPart[]>();
+    for (const part of foundations.flatMap(footingParts)) {
+      const group = map.get(part.look);
+      if (group) group.push(part);
+      else map.set(part.look, [part]);
+    }
+    return [...map];
+  }, [foundations]);
+  return <>{groups.map(([look, parts]) => <FootingBatch key={`${look}:${parts.length}`} parts={parts} />)}</>;
+}
+
+function FootingBatch({ parts }: { parts: FootingPart[] }) {
+  const ref = useRef<THREE.InstancedMesh>(null);
+  const { shape, color, metalness, roughness } = parts[0];
+  useLayoutEffect(() => {
+    if (!ref.current) return;
+    const dummy = new THREE.Object3D();
+    parts.forEach((part, i) => {
+      dummy.position.set(...part.position);
+      dummy.scale.set(...part.scale);
+      dummy.updateMatrix();
+      ref.current!.setMatrixAt(i, dummy.matrix);
+    });
+    ref.current.instanceMatrix.needsUpdate = true;
+  }, [parts]);
   return (
-    <group position={[foundation.positionX, 0, foundation.positionZ]}>
-      <mesh position={[0, y, 0]} castShadow receiveShadow>
-        <cylinderGeometry args={[foundation.widthM / 2, foundation.widthM / 2, isRooftop ? pedestalH : depth, 24]} />
-        <meshStandardMaterial color={foundation.type === 'rcc_footing' ? '#8b8f98' : '#404040'} metalness={foundation.type === 'rcc_footing' ? 0 : 0.55} roughness={0.72} />
-      </mesh>
-      {foundation.type === 'screw_pile' && !isRooftop && [0.35, 0.6, 0.85].map(offset => (
-        <mesh key={offset} position={[0, baseY - offset, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow receiveShadow>
-          <torusGeometry args={[foundation.widthM * 0.32, 0.012, 8, 28]} />
-          <meshStandardMaterial color="#64748b" metalness={0.65} roughness={0.35} />
-        </mesh>
-      ))}
-      <mesh position={[0, isRooftop ? baseY + pedestalH + 0.025 : baseY + 0.025, 0]} castShadow receiveShadow>
-        <boxGeometry args={[foundation.widthM * 1.15, 0.05, foundation.widthM * 1.15]} />
-        <meshStandardMaterial color="#64748b" metalness={0.65} roughness={0.32} />
-      </mesh>
-    </group>
+    // The shapes are shared, so they must not be thrown away with this mesh
+    <instancedMesh ref={ref} args={[FOOTING_SHAPES[shape], undefined, parts.length]} dispose={null} castShadow receiveShadow frustumCulled={false}>
+      <meshStandardMaterial color={color} metalness={metalness} roughness={roughness} />
+    </instancedMesh>
   );
 }
 

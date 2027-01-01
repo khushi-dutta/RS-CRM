@@ -1,8 +1,8 @@
+import { useStudioStore } from '../hooks/useStudioStore';
 import React, { useMemo } from 'react';
-import { useDesignStore } from '../store/designStore';
 
 export default function SolarDebugPanel() {
-  const store = useDesignStore();
+  const store = useStudioStore();
   const pt = store.diagnosticPoint;
 
   const pointData = useMemo(() => {

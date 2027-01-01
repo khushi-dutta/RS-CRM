@@ -2,8 +2,9 @@
 // Design Canvas — Konva Stage with all layers
 // =============================================================================
 
-import { useEffect, useRef, useState, useMemo, useCallback } from 'react';
-import { Stage, Layer, Line, Circle, Rect, Text, Group, Image as KonvaImage, Ellipse } from 'react-konva';
+import { useStudioStore } from '../hooks/useStudioStore';
+import { memo, useEffect, useRef, useState, useMemo, useCallback } from 'react';
+import { Stage, Layer, Line, Circle, Rect, Text, Group, Image as KonvaImage, Ellipse, Shape } from 'react-konva';
 import { useDesignStore, MODULE_DATABASE, INVERTER_DATABASE, matchesProjectType } from '../store/designStore';
 import type { Point2D, DesignRoof, DesignObstruction, ToolType } from '../store/types';
 import { uid, distance, isNearPoint, insetPolygon, getMercatorMetersPerPixel, pointInPolygon } from '../utils/geometry';
@@ -113,11 +114,35 @@ const STRING_COLORS = [
   '#ec4899', '#f43f5e'
 ];
 
+const ONE_CLICK_TOOLS = ['cylinder', 'tank', 'dish', 'chimney', 'windmill', 'light', 'tree', 'car', 'motorcycle'].map(t => `obstruction_${t}`);
+const OUTLINE_TOOLS = ['polygon', 'safety_line', 'property_line', 'handrail'].map(t => `obstruction_${t}`);
+
+/** What to do next with the chosen tool, in plain words. */
+function getDrawingHint(tool: ToolType, isDrawing: boolean, corners: number): string {
+  if (tool.startsWith('model_') || OUTLINE_TOOLS.includes(tool)) {
+    if (!isDrawing) return tool.startsWith('model_') ? 'Click the first corner of the roof' : 'Click where it starts';
+    return corners < 3
+      ? 'Click the next corner · Esc to cancel'
+      : 'Click the next corner, or press Enter to finish · Esc to cancel';
+  }
+  if (ONE_CLICK_TOOLS.includes(tool)) return 'Click where it stands · Esc to cancel';
+  if (tool.startsWith('obstruction_') || tool === 'text_block' || tool === 'dimension') {
+    return isDrawing ? 'Click the opposite end · Esc to cancel' : 'Click where it starts';
+  }
+  if (tool === 'module_add') return 'Click to place a panel · Esc when done';
+  if (tool === 'module_delete') return 'Click a panel to remove it · Esc when done';
+  if (tool === 'component_inverter') return 'Click where the inverter goes. Near a wall, it is mounted on the wall.';
+  if (tool === 'lasso') return 'Hold the mouse button and drag a box around the panels';
+  if (tool === 'add_table') return 'Click to place a table of panels · Esc when done';
+  if (tool === 'module_toggle') return 'Click an empty spot to add a panel, or a panel to remove it · Esc when done';
+  return '';
+}
+
 export default function DesignCanvas() {
   const stageRef = useRef<Konva.Stage>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [dims, setDims] = useState({ w: 800, h: 600 });
-  const store = useDesignStore();
+  const store = useStudioStore();
 
   // Tracks the previous two-finger pinch state for touch zoom on mobile.
   const lastPinchRef = useRef<{ dist: number; center: { x: number; y: number } } | null>(null);
@@ -336,7 +361,19 @@ export default function DesignCanvas() {
 
     // ─── MODULE ADD ──────────────────────────────────────────────────
     if (tool === 'module_add') {
-      handleAddModule(point);
+      addModules(point);
+      return;
+    }
+
+    if (tool === 'add_table') {
+      addModules(point, true);
+      return;
+    }
+
+    if (tool === 'module_toggle') {
+      const { id } = e.target.attrs ?? {};
+      if (id && e.target.name() === 'module') store.deleteModules([id]);
+      else addModules(point);
       return;
     }
 
@@ -437,13 +474,6 @@ export default function DesignCanvas() {
     }
 
     // ─── LASSO ───────────────────────────────────────────────────────
-    if (tool === 'lasso') {
-      if (!store.isDrawing) {
-        store.setIsDrawing(true);
-        store.addDrawingVertex(point);
-      }
-      return;
-    }
   }, [store]);
 
   // ─── Mouse move for lasso drag and panning ─────────────────────────────────
@@ -462,8 +492,7 @@ export default function DesignCanvas() {
     // Update cursor position in store (meters)
     store.updateCursorPosition(
       Math.round(x / store.pxPerMeter * 100) / 100,
-      Math.round(y / store.pxPerMeter * 100) / 100,
-      0
+      Math.round(y / store.pxPerMeter * 100) / 100
     );
 
     // Lasso or Text Block drawing
@@ -494,6 +523,15 @@ export default function DesignCanvas() {
       e.evt.preventDefault();
       setIsPanning(true);
       setPanStart(pos);
+      return;
+    }
+
+    // The lasso is a box, dragged from one corner to the other
+    const { activeTool, canvasOffset, canvasScale, setIsDrawing, addDrawingVertex } = useDesignStore.getState();
+    if (activeTool === 'lasso' && e.evt.button === 0) {
+      setLassoEnd(null);
+      setIsDrawing(true);
+      addDrawingVertex({ x: (pos.x - canvasOffset.x) / canvasScale, y: (pos.y - canvasOffset.y) / canvasScale });
     }
   }, [isPanning]);
 
@@ -771,15 +809,15 @@ export default function DesignCanvas() {
     }
   };
 
-  const handleAddModule = (point: Point2D) => {
-    // Add a single module to the first sub-array or create one
-    const defaultSpecId = store.projectConfig?.defaultModuleId || MODULE_DATABASE[0].id;
-    const defaultSpec = MODULE_DATABASE.find(m => m.id === defaultSpecId) || MODULE_DATABASE[0];
-    let sa = store.subArrays[0];
+  /** Places one panel, or a whole table with its first panel under the mouse. */
+  const addModules = (point: Point2D, wholeTable = false) => {
+    const store = useDesignStore.getState();
+    const roof = store.roofs.find(r => pointInPolygon(point, r.vertices));
+    let sa = roof ? store.subArrays.find(a => a.roofId === roof.id) : store.subArrays[0];
     if (!sa) {
-      const roofId = store.roofs[0]?.id || '';
+      const specId = store.projectConfig?.defaultModuleId || MODULE_DATABASE[0].id;
       sa = {
-        id: uid(), roofId, moduleSpecId: defaultSpec.id,
+        id: uid(), roofId: roof?.id ?? store.roofs[0]?.id ?? '', moduleSpecId: specId,
         modules: [], tilt: 10, azimuth: 180, mountHeight: 0.15,
         rowSpacing: 1.5, rowSpacingMode: 'auto', orientation: 'portrait',
         tableRows: 2, tableCols: 3, vSpacing: 0.02, hSpacing: 0.02,
@@ -791,21 +829,30 @@ export default function DesignCanvas() {
     // Derive grid indices from the drop position so the BOM engine's
     // clamp/table math sees adjacent hand-placed panels as one table
     // instead of every panel claiming row 0 / col 0.
-    const saSpec = MODULE_DATABASE.find(m => m.id === sa.moduleSpecId) || defaultSpec;
-    let wPx = saSpec.widthMm / 1000 * store.pxPerMeter;
-    let hPx = saSpec.lengthMm / 1000 * store.pxPerMeter;
+    const spec = MODULE_DATABASE.find(m => m.id === sa!.moduleSpecId) || MODULE_DATABASE[0];
+    let wPx = spec.widthMm / 1000 * store.pxPerMeter;
+    let hPx = spec.lengthMm / 1000 * store.pxPerMeter;
     if (sa.orientation === 'landscape') [wPx, hPx] = [hPx, wPx];
     const pitchX = wPx + (sa.hSpacing ?? 0.02) * store.pxPerMeter;
     const pitchY = hPx + (sa.vSpacing ?? 0.02) * store.pxPerMeter;
     const anchor = sa.modules[0];
     const row = anchor ? anchor.row + Math.round((point.y - anchor.y) / pitchY) : 0;
     const col = anchor ? anchor.col + Math.round((point.x - anchor.x) / pitchX) : 0;
+    const turn = (sa.azimuth - 180) * Math.PI / 180;
+    const place = (r: number, c: number) => ({
+      id: uid(), subArrayId: sa!.id,
+      x: point.x + c * pitchX * Math.cos(turn) - r * pitchY * Math.sin(turn),
+      y: point.y + c * pitchX * Math.sin(turn) + r * pitchY * Math.cos(turn),
+      row: row + r, col: col + c,
+    });
 
-    const mod = {
-      id: uid(), subArrayId: sa.id,
-      x: point.x, y: point.y, row, col,
-    };
-    store.addModuleToSubArray(sa.id, mod);
+    if (!wholeTable) {
+      store.addModuleToSubArray(sa.id, place(0, 0));
+      return;
+    }
+    const table = Array.from({ length: sa.tableRows }, (_, r) => Array.from({ length: sa!.tableCols }, (_, c) => place(r, c))).flat();
+    store.updateSubArray(sa.id, { modules: [...sa.modules, ...table] });
+    store.updateBOM(sa.id);
   };
 
   // ─── Zoom / Pan ────────────────────────────────────────────────────────────
@@ -897,10 +944,35 @@ export default function DesignCanvas() {
 
   // ─── Render ────────────────────────────────────────────────────────────────
 
-  const isDrawingTool = store.activeTool.startsWith('model_') || store.activeTool.startsWith('obstruction_');
-  const drawingHint = store.isDrawing
-    ? 'Click to place vertices · Enter to close · Esc to cancel'
-    : isDrawingTool ? 'Click on canvas to start drawing' : '';
+  const zoomBy = (factor: number) => {
+    const { canvasScale, canvasOffset, setCanvasScale, setCanvasOffset } = useDesignStore.getState();
+    const scale = Math.max(0.02, Math.min(30, canvasScale * factor));
+    const middle = { x: dims.w / 2, y: dims.h / 2 };
+    setCanvasScale(scale);
+    setCanvasOffset({
+      x: middle.x - ((middle.x - canvasOffset.x) / canvasScale) * scale,
+      y: middle.y - ((middle.y - canvasOffset.y) / canvasScale) * scale,
+    });
+  };
+
+  const fitDesign = () => {
+    const { roofs, subArrays, setCanvasScale, setCanvasOffset, pxPerMeter } = useDesignStore.getState();
+    const points = [...roofs.flatMap(r => r.vertices), ...subArrays.flatMap(sa => sa.modules)];
+    if (points.length === 0) points.push({ x: -20 * pxPerMeter, y: -20 * pxPerMeter }, { x: 20 * pxPerMeter, y: 20 * pxPerMeter });
+    const box = points.reduce(
+      (b, p) => ({ x0: Math.min(b.x0, p.x), x1: Math.max(b.x1, p.x), y0: Math.min(b.y0, p.y), y1: Math.max(b.y1, p.y) }),
+      { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity },
+    );
+    const room = 80;
+    const scale = Math.max(0.02, Math.min(5,
+      (dims.w - room * 2) / Math.max(1, box.x1 - box.x0),
+      (dims.h - room * 2) / Math.max(1, box.y1 - box.y0),
+    ));
+    setCanvasScale(scale);
+    setCanvasOffset({ x: dims.w / 2 - ((box.x0 + box.x1) / 2) * scale, y: dims.h / 2 - ((box.y0 + box.y1) / 2) * scale });
+  };
+
+  const drawingHint = getDrawingHint(store.activeTool, store.isDrawing, store.drawingVertices.length);
 
   return (
     <div className="studio-canvas-area" ref={containerRef}>
@@ -957,7 +1029,7 @@ export default function DesignCanvas() {
       {/* Irradiance map legend — roof faces, by orientation */}
       {store.irradianceMap.enabled && (
         <div style={{
-          position: 'absolute', bottom: 44, left: 16, zIndex: 30,
+          position: 'absolute', bottom: store.solarAccessRun || store.solarAccessStale ? 146 : 44, left: 16, zIndex: 30,
           background: '#1a1d27cc', backdropFilter: 'blur(8px)',
           border: '1px solid #2a2d3a', borderRadius: 8, padding: '8px 12px',
           display: 'flex', flexDirection: 'column', gap: 4,
@@ -1028,24 +1100,8 @@ export default function DesignCanvas() {
         }}
         style={{ cursor: isPanning ? 'grabbing' : 'default', position: 'relative', zIndex: 1 }}
       >
-        {/* Grid layer */}
         <Layer listening={false}>
-          {Array.from({ length: Math.ceil(dims.w / store.canvasScale / GRID_SIZE) + 40 }, (_, i) => (
-            <Line
-              key={`gv-${i}`}
-              points={[(i - 20) * GRID_SIZE, -20 * GRID_SIZE, (i - 20) * GRID_SIZE, (Math.ceil(dims.h / store.canvasScale / GRID_SIZE) + 20) * GRID_SIZE]}
-              stroke="#1e2030"
-              strokeWidth={0.5}
-            />
-          ))}
-          {Array.from({ length: Math.ceil(dims.h / store.canvasScale / GRID_SIZE) + 40 }, (_, i) => (
-            <Line
-              key={`gh-${i}`}
-              points={[-20 * GRID_SIZE, (i - 20) * GRID_SIZE, (Math.ceil(dims.w / store.canvasScale / GRID_SIZE) + 20) * GRID_SIZE, (i - 20) * GRID_SIZE]}
-              stroke="#1e2030"
-              strokeWidth={0.5}
-            />
-          ))}
+          <GridShape width={dims.w} height={dims.h} />
         </Layer>
 
         {/* Map background layer — inside Konva, perfectly synced with canvas */}
@@ -1448,83 +1504,9 @@ export default function DesignCanvas() {
           </Layer>
         )}
 
-        {/* Modules layer */}
-        <Layer>
-          {store.subArrays.map(sa => {
-            const spec = MODULE_DATABASE.find(m => m.id === sa.moduleSpecId);
-            if (!spec) return null;
-            let mw = spec.widthMm / 1000 * store.pxPerMeter;
-            let mh = spec.lengthMm / 1000 * store.pxPerMeter;
-            if (sa.orientation === 'landscape') [mw, mh] = [mh, mw];
+        <ModulesLayer stringColors={moduleStringColorMap} />
 
-            return sa.modules.map(mod => {
-              const isSelected = store.selectedIds.includes(mod.id);
-              const solarPct = store.solarAccess[mod.id];
-              // Panels show SOLAR ACCESS (shading %) once it has run, their string until then. The irradiance map
-              // is a separate roof-face overlay and does not recolour panels.
-              const fill = store.solarAccessRun && solarPct !== undefined
-                ? solarAccessColor(solarPct)
-                : (store.layers.stringing && moduleStringColorMap.get(mod.id)) || '#1e3a5f';
-              return (
-                <Rect
-                  key={mod.id}
-                  id={mod.id}
-                  name="module"
-                  data-type="module"
-                  x={mod.x}
-                  y={mod.y}
-                  offsetX={mw / 2}
-                  offsetY={mh / 2}
-                  width={mw}
-                  height={mh}
-                  rotation={sa.azimuth - 180}
-                  fill={fill}
-                  stroke={isSelected ? '#fbbf24' : '#171717'}
-                  strokeWidth={isSelected ? 2 : 0.5}
-                  cornerRadius={1}
-                />
-              );
-            });
-          })}
-        </Layer>
-
-        {/* Strings layer */}
-        {store.layers.stringing && (
-          <Layer listening={false}>
-            {(() => {
-              let globalIndex = 0;
-              return store.inverters.map(inv => {
-                const invSpec = INVERTER_DATABASE.find(s => s.id === inv.inverterSpecId);
-                return inv.strings.map((str, si) => {
-                  const modulePositions: Point2D[] = [];
-                  for (const modId of str.moduleIds) {
-                    for (const sa of store.subArrays) {
-                      const mod = sa.modules.find(m => m.id === modId);
-                      if (mod) modulePositions.push({ x: mod.x, y: mod.y });
-                    }
-                  }
-                  modulePositions.push({ x: inv.x, y: inv.y });
-                  
-                  const lineColor = STRING_COLORS[globalIndex % STRING_COLORS.length];
-                  globalIndex++;
-
-                  if (modulePositions.length < 2) return null;
-                  const flat = modulePositions.flatMap(p => [p.x, p.y]);
-                  const isValid = invSpec ? str.moduleIds.length >= invSpec.minString && str.moduleIds.length <= invSpec.maxString : true;
-                  return (
-                    <Line
-                      key={`${inv.id}-s${si}`}
-                      points={flat}
-                      stroke={isValid ? lineColor : '#ef4444'}
-                      strokeWidth={1.5}
-                      opacity={0.7}
-                    />
-                  );
-                });
-              });
-            })()}
-          </Layer>
-        )}
+        {store.layers.stringing && <StringsLayer />}
 
         {/* Inverters layer */}
         <Layer>
@@ -1661,49 +1643,7 @@ export default function DesignCanvas() {
           })}
         </Layer>
 
-        {/* Drawing preview */}
-        {store.drawingVertices.length > 0 && (
-          <Layer listening={false}>
-            {(() => {
-              const cursorPt = { x: store.canvasUI.cursorX * store.pxPerMeter, y: store.canvasUI.cursorY * store.pxPerMeter };
-              const pts = store.isDrawing ? [...store.drawingVertices, cursorPt] : store.drawingVertices;
-              return (
-                <>
-                  <Line
-                    points={pts.flatMap(v => [v.x, v.y])}
-                    stroke="#f59e0b"
-                    strokeWidth={2}
-                    dash={[6, 3]}
-                  />
-                  {pts.map((v, i) => {
-                    const els: JSX.Element[] = [];
-                    const size = 10 / store.canvasScale;
-                    els.push(<Rect key={`v-${i}`} x={v.x - size / 2} y={v.y - size / 2} width={size} height={size} fill="#f59e0b" />);
-                    if (i > 0) {
-                      const prev = pts[i - 1];
-                      const d = distance(prev, v) / store.pxPerMeter;
-                      els.push(
-                        <Text
-                          key={`l-${i}`}
-                          x={(prev.x + v.x) / 2 - 15 / store.canvasScale}
-                          y={(prev.y + v.y) / 2 - 10 / store.canvasScale}
-                          text={d.toFixed(2)}
-                          fontSize={14 / store.canvasScale}
-                          fontStyle="bold"
-                          fill="#ffffff"
-                          stroke="#000000"
-                          strokeWidth={3 / store.canvasScale}
-                          fillAfterStrokeEnabled={true}
-                        />
-                      );
-                    }
-                    return els;
-                  })}
-                </>
-              );
-            })()}
-          </Layer>
-        )}
+        {store.drawingVertices.length > 0 && <DrawingPreview />}
 
         {/* Lasso / Text Box selection preview */}
         {store.isDrawing && (store.activeTool === 'lasso' || store.activeTool === 'text_block') && lassoEnd && store.drawingVertices.length > 0 && (
@@ -1729,69 +1669,205 @@ export default function DesignCanvas() {
         background: '#1a1d27ee', borderTop: '1px solid #2a2d3a',
         padding: '4px 12px', gap: 8,
       }}>
-        {/* Left: map source buttons */}
         <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-          {(['satellite', 'hybrid', 'roadmap'] as const).map(src => (
+          {([['satellite', 'Satellite'], ['hybrid', 'Satellite + names'], ['roadmap', 'Street map']] as const).map(([src, label]) => (
             <button
               key={src}
+              className={`canvas-chip ${store.canvasUI.mapSource === src ? 'active' : ''}`}
               onClick={() => store.setCanvasUI({ mapSource: src })}
-              style={{
-                padding: '3px 8px', borderRadius: 4, border: '1px solid',
-                fontSize: 10, cursor: 'pointer', transition: 'all 0.15s',
-                background: store.canvasUI.mapSource === src ? '#171717' : 'transparent',
-                borderColor: store.canvasUI.mapSource === src ? '#2563eb' : '#2a2d3a',
-                color: store.canvasUI.mapSource === src ? 'white' : '#64748b',
-              }}
             >
-              {src.charAt(0).toUpperCase() + src.slice(1)}
+              {label}
             </button>
           ))}
-          <div style={{ width: 1, height: 16, background: '#2a2d3a', margin: '0 4px' }} />
           <button
+            className={`canvas-chip ${store.canvasUI.dualMapEnabled ? 'active' : ''}`}
             onClick={() => store.setCanvasUI({ dualMapEnabled: !store.canvasUI.dualMapEnabled })}
-            style={{
-              padding: '3px 8px', borderRadius: 4, border: '1px solid',
-              fontSize: 10, cursor: 'pointer', transition: 'all 0.15s',
-              background: store.canvasUI.dualMapEnabled ? '#7c3aed' : 'transparent',
-              borderColor: store.canvasUI.dualMapEnabled ? '#6d28d9' : '#2a2d3a',
-              color: store.canvasUI.dualMapEnabled ? 'white' : '#64748b',
-            }}
+            title="Satellite on the left, street map on the right"
           >
-            ⊞ Dual Map
-          </button>
-          <button
-            onClick={() => store.toggleIrradianceMap()}
-            style={{
-              padding: '3px 8px', borderRadius: 4, border: '1px solid',
-              fontSize: 10, cursor: 'pointer', transition: 'all 0.15s',
-              background: store.irradianceMap.enabled ? '#f59e0b' : 'transparent',
-              borderColor: store.irradianceMap.enabled ? '#d97706' : '#2a2d3a',
-              color: store.irradianceMap.enabled ? '#0f1117' : '#64748b',
-            }}
-          >
-            ☀ Irradiance
+            Split map
           </button>
         </div>
 
-        {/* Center: scale info */}
-        <div style={{ display: 'flex', gap: 12, fontSize: 10, color: '#64748b' }}>
-          <span>Scale: {(store.canvasScale * 100).toFixed(0)}%</span>
-          <span>1px = {(1 / store.pxPerMeter).toFixed(3)}m</span>
-          <span>Tool: {store.activeTool}</span>
-          {store.selectedIds.length > 0 && (
-            <span style={{ color: '#fbbf24' }}>{store.selectedIds.length} selected</span>
-          )}
-        </div>
-
-        {/* Right: X/Y/Z coordinate display */}
-        <div style={{ display: 'flex', gap: 8, fontSize: 10, color: '#64748b', fontFamily: 'monospace' }}>
-          <span>X: <span style={{ color: '#94a3b8' }}>{store.canvasUI.cursorX.toFixed(2)}m</span></span>
-          <span>Y: <span style={{ color: '#94a3b8' }}>{store.canvasUI.cursorY.toFixed(2)}m</span></span>
-          <span>Z: <span style={{ color: '#94a3b8' }}>0.00m</span></span>
+        <div className="canvas-zoom">
+          {store.selectedIds.length > 0 && <span style={{ color: '#fbbf24' }}>{store.selectedIds.length} selected</span>}
+          <CursorPosition />
+          <button onClick={() => zoomBy(1 / 1.25)} title="Zoom out" aria-label="Zoom out">−</button>
+          <span style={{ minWidth: 40, textAlign: 'center' }}>{(store.canvasScale * 100).toFixed(0)}%</span>
+          <button onClick={() => zoomBy(1.25)} title="Zoom in" aria-label="Zoom in">+</button>
+          <button onClick={fitDesign} title="Show the whole design">Fit</button>
         </div>
       </div>
     </div>
   );
+}
+
+// ─── Layers that redraw on their own, so panning and zooming stay light ──────
+
+/** Grid lines for the part that is on screen, at least 16 screen pixels apart. */
+function GridShape({ width, height }: { width: number; height: number }) {
+  const store = useStudioStore();
+  const { canvasScale: scale, canvasOffset: offset } = store;
+  return (
+    <Shape
+      perfectDraw={false}
+      stroke="#1e2030"
+      strokeWidth={0.5 / scale}
+      sceneFunc={(ctx, shape) => {
+        let step = GRID_SIZE;
+        while (step * scale < 16) step *= 2;
+        const left = -offset.x / scale, top = -offset.y / scale;
+        const right = left + width / scale, bottom = top + height / scale;
+        ctx.beginPath();
+        for (let x = Math.ceil(left / step) * step; x <= right; x += step) { ctx.moveTo(x, top); ctx.lineTo(x, bottom); }
+        for (let y = Math.ceil(top / step) * step; y <= bottom; y += step) { ctx.moveTo(left, y); ctx.lineTo(right, y); }
+        ctx.strokeShape(shape);
+      }}
+    />
+  );
+}
+
+const ModuleRect = memo(function ModuleRect({ id, x, y, width, height, rotation, fill, isSelected }: {
+  id: string; x: number; y: number; width: number; height: number; rotation: number; fill: string; isSelected: boolean;
+}) {
+  return (
+    <Rect
+      id={id}
+      name="module"
+      data-type="module"
+      x={x}
+      y={y}
+      offsetX={width / 2}
+      offsetY={height / 2}
+      width={width}
+      height={height}
+      rotation={rotation}
+      fill={fill}
+      stroke={isSelected ? '#fbbf24' : '#171717'}
+      strokeWidth={isSelected ? 2 : 0.5}
+      perfectDraw={false}
+      shadowForStrokeEnabled={false}
+    />
+  );
+});
+
+const ModulesLayer = memo(function ModulesLayer({ stringColors }: { stringColors: Map<string, string> }) {
+  const store = useStudioStore();
+  const selected = new Set(store.selectedIds);
+  const { solarAccess, solarAccessRun, pxPerMeter } = store;
+  return (
+    <Layer>
+      {store.subArrays.map(sa => {
+        const spec = MODULE_DATABASE.find(m => m.id === sa.moduleSpecId);
+        if (!spec) return null;
+        let mw = spec.widthMm / 1000 * pxPerMeter;
+        let mh = spec.lengthMm / 1000 * pxPerMeter;
+        if (sa.orientation === 'landscape') [mw, mh] = [mh, mw];
+        return sa.modules.map(mod => {
+          // Panels show SOLAR ACCESS (shading %) once it has run, their string until then. The irradiance map
+          // is a separate roof-face overlay and does not recolour panels.
+          const solarPct = solarAccess[mod.id];
+          return (
+            <ModuleRect
+              key={mod.id}
+              id={mod.id}
+              x={mod.x}
+              y={mod.y}
+              width={mw}
+              height={mh}
+              rotation={sa.azimuth - 180}
+              fill={solarAccessRun && solarPct !== undefined ? solarAccessColor(solarPct) : stringColors.get(mod.id) || '#1e3a5f'}
+              isSelected={selected.has(mod.id)}
+            />
+          );
+        });
+      })}
+    </Layer>
+  );
+});
+
+const StringsLayer = memo(function StringsLayer() {
+  const store = useStudioStore();
+  const positions = new Map<string, Point2D>();
+  for (const sa of store.subArrays) for (const mod of sa.modules) positions.set(mod.id, mod);
+  let index = 0;
+  return (
+    <Layer listening={false}>
+      {store.inverters.map(inv => {
+        const spec = INVERTER_DATABASE.find(s => s.id === inv.inverterSpecId);
+        return inv.strings.map((str, si) => {
+          const lineColor = STRING_COLORS[index++ % STRING_COLORS.length];
+          const points = str.moduleIds.flatMap(id => {
+            const p = positions.get(id);
+            return p ? [p.x, p.y] : [];
+          });
+          if (points.length === 0) return null;
+          const isValid = !spec || (str.moduleIds.length >= spec.minString && str.moduleIds.length <= spec.maxString);
+          return (
+            <Line
+              key={`${inv.id}-s${si}`}
+              points={[...points, inv.x, inv.y]}
+              stroke={isValid ? lineColor : '#ef4444'}
+              strokeWidth={1.5}
+              opacity={0.7}
+              perfectDraw={false}
+            />
+          );
+        });
+      })}
+    </Layer>
+  );
+});
+
+/** The shape being drawn, up to the mouse. */
+function DrawingPreview() {
+  const store = useStudioStore();
+  return (
+    <Layer listening={false}>
+      {(() => {
+        const cursorPt = { x: store.cursor.x * store.pxPerMeter, y: store.cursor.y * store.pxPerMeter };
+        const pts = store.isDrawing ? [...store.drawingVertices, cursorPt] : store.drawingVertices;
+        return (
+          <>
+            <Line
+              points={pts.flatMap(v => [v.x, v.y])}
+              stroke="#f59e0b"
+              strokeWidth={2}
+              dash={[6, 3]}
+            />
+            {pts.map((v, i) => {
+              const els: JSX.Element[] = [];
+              const size = 10 / store.canvasScale;
+              els.push(<Rect key={`v-${i}`} x={v.x - size / 2} y={v.y - size / 2} width={size} height={size} fill="#f59e0b" />);
+              if (i > 0) {
+                const prev = pts[i - 1];
+                const d = distance(prev, v) / store.pxPerMeter;
+                els.push(
+                  <Text
+                    key={`l-${i}`}
+                    x={(prev.x + v.x) / 2 - 15 / store.canvasScale}
+                    y={(prev.y + v.y) / 2 - 10 / store.canvasScale}
+                    text={d.toFixed(2)}
+                    fontSize={14 / store.canvasScale}
+                    fontStyle="bold"
+                    fill="#ffffff"
+                    stroke="#000000"
+                    strokeWidth={3 / store.canvasScale}
+                    fillAfterStrokeEnabled={true}
+                  />
+                );
+              }
+              return els;
+            })}
+          </>
+        );
+      })()}
+    </Layer>
+  );
+}
+
+function CursorPosition() {
+  const cursor = useDesignStore(s => s.cursor);
+  return <span style={{ fontVariantNumeric: 'tabular-nums' }}>{cursor.x.toFixed(2)} m, {cursor.y.toFixed(2)} m</span>;
 }
 
 // ─── Map Background Konva Layer — draws tiled & static imagery cleanly inside Konva ──
@@ -1838,7 +1914,7 @@ function MapTile({ urls, x, y, width, height, opacity }: { urls: string[]; x: nu
   return <KonvaImage image={img} x={x} y={y} width={width} height={height} opacity={opacity} />;
 }
 
-function SatelliteKonvaLayer({
+const SatelliteKonvaLayer = memo(function SatelliteKonvaLayer({
   lat,
   lng,
   pxPerMeter,
@@ -1933,4 +2009,4 @@ function SatelliteKonvaLayer({
       )}
     </Layer>
   );
-}
+});

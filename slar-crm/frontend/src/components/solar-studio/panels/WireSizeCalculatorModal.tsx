@@ -9,6 +9,7 @@
 // V-Drop, Power Loss, %Power Loss, %V-Drop.
 // =============================================================================
 
+import { useStudioStore } from '../hooks/useStudioStore';
 import { useState, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronRight } from 'lucide-react';
@@ -18,7 +19,7 @@ import {
   type PhaseType,
   type SegmentResult,
 } from '../engine/WireSizeCalc';
-import { useDesignStore, MODULE_DATABASE, INVERTER_DATABASE, getEffectiveInverters } from '../store/designStore';
+import { MODULE_DATABASE, INVERTER_DATABASE, getEffectiveInverters } from '../store/designStore';
 import { calculateStringWireLength3D } from '../engine/WireRoutingEngine';
 import { useIsMobile } from '../hooks/useIsMobile';
 
@@ -97,7 +98,7 @@ function labelForNode(code: string, nodes: string[], index: number): string {
 }
 
 export default function WireSizeCalculatorModal({ isOpen, onClose }: WireSizeCalculatorModalProps) {
-  const store = useDesignStore();
+  const store = useStudioStore();
   const isMobile = useIsMobile();
   const [activeTab, setActiveTab] = useState<'dc' | 'ac'>('dc');
   const [acConfig, setAcConfig] = useState<string>('PM-AC');

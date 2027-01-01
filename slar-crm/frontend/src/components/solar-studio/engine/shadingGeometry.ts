@@ -210,15 +210,101 @@ export function combineAccess(
   return (visibleBeam + svf * totalDiffuse) / denom;
 }
 
+function rayHitsOccluder(ray: Ray, occ: Occluder): boolean {
+  if (!rayHitsAABB3(ray, occ.aabb)) return false; // broad phase
+  if (occ.kind === 'cylinder') return rayIntersectsCylinder(ray, occ);
+  if (occ.kind === 'prism') return rayIntersectsPrism(ray, occ);
+  return rayIntersectsQuad(ray, occ);
+}
+
 export function isOccluded(ray: Ray, occluders: Occluder[], excludeOwnerId?: string): boolean {
-  for (const occ of occluders) {
-    if (occ.ownerId !== undefined && occ.ownerId === excludeOwnerId) continue;
-    if (!rayHitsAABB3(ray, occ.aabb)) continue; // broad phase
-    if (occ.kind === 'cylinder') { if (rayIntersectsCylinder(ray, occ)) return true; }
-    else if (occ.kind === 'prism') { if (rayIntersectsPrism(ray, occ)) return true; }
-    else { if (rayIntersectsQuad(ray, occ)) return true; }
+  return occluders.some(occ =>
+    (occ.ownerId === undefined || occ.ownerId !== excludeOwnerId) && rayHitsOccluder(ray, occ));
+}
+
+/**
+ * The same answer as `isOccluded`, for the many rays of a whole site. The ground is split into squares, and a ray
+ * only looks at what stands in the squares below it, up to where it rises above everything.
+ */
+export function createOcclusionTest(occluders: Occluder[]): (ray: Ray, excludeOwnerId?: string) => boolean {
+  if (occluders.length === 0) return () => false;
+  const MARGIN = 0.01; // keeps rounding at the edges of a square from losing a hit
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, topZ = -Infinity;
+  for (const { aabb } of occluders) {
+    minX = Math.min(minX, aabb.minX - MARGIN); maxX = Math.max(maxX, aabb.maxX + MARGIN);
+    minY = Math.min(minY, aabb.minY - MARGIN); maxY = Math.max(maxY, aabb.maxY + MARGIN);
+    topZ = Math.max(topZ, aabb.maxZ + MARGIN);
   }
-  return false;
+  // 2 m squares, larger on a huge site so their number stays small
+  const size = Math.max(2, (maxX - minX) / 500, (maxY - minY) / 500);
+  const cols = Math.floor((maxX - minX) / size) + 1;
+  const rows = Math.floor((maxY - minY) / size) + 1;
+  const column = (x: number) => Math.max(0, Math.min(cols - 1, Math.floor((x - minX) / size)));
+  const row = (y: number) => Math.max(0, Math.min(rows - 1, Math.floor((y - minY) / size)));
+  const squares: (number[] | undefined)[] = new Array(cols * rows);
+  occluders.forEach(({ aabb }, i) => {
+    for (let c = column(aabb.minX - MARGIN); c <= column(aabb.maxX + MARGIN); c++) {
+      for (let r = row(aabb.minY - MARGIN); r <= row(aabb.maxY + MARGIN); r++) {
+        const key = c * rows + r;
+        const square = squares[key];
+        if (square) square.push(i);
+        else squares[key] = [i];
+      }
+    }
+  });
+  const seenBy = new Uint32Array(occluders.length); // the last ray that looked at each one
+  let rayNumber = 0;
+
+  return (ray, excludeOwnerId) => {
+    const { origin: o, direction: d } = ray;
+    // The part of the ray that is over the squares and not yet above everything
+    let from = 0, to = Infinity;
+    if (d.z > 1e-12) to = (topZ - o.z) / d.z;
+    if (Math.abs(d.x) < 1e-12) {
+      if (o.x < minX || o.x > maxX) return false;
+    } else {
+      const t1 = (minX - o.x) / d.x, t2 = (maxX - o.x) / d.x;
+      from = Math.max(from, Math.min(t1, t2));
+      to = Math.min(to, Math.max(t1, t2));
+    }
+    if (Math.abs(d.y) < 1e-12) {
+      if (o.y < minY || o.y > maxY) return false;
+    } else {
+      const t1 = (minY - o.y) / d.y, t2 = (maxY - o.y) / d.y;
+      from = Math.max(from, Math.min(t1, t2));
+      to = Math.min(to, Math.max(t1, t2));
+    }
+    if (to < from) return false;
+    if (to === Infinity) to = from; // straight down: one square
+
+    rayNumber += 1;
+    const xFrom = o.x + d.x * from, xTo = o.x + d.x * to;
+    const yFrom = o.y + d.y * from, yTo = o.y + d.y * to;
+    const slope = Math.abs(d.x) < 1e-12 ? 0 : d.y / d.x;
+    const first = column(Math.min(xFrom, xTo) - MARGIN), last = column(Math.max(xFrom, xTo) + MARGIN);
+    const yLow = Math.min(yFrom, yTo), yHigh = Math.max(yFrom, yTo);
+    for (let c = first; c <= last; c++) {
+      let low = yLow, high = yHigh;
+      if (slope !== 0) {
+        const ya = o.y + (minX + c * size - MARGIN - o.x) * slope;
+        const yb = o.y + (minX + (c + 1) * size + MARGIN - o.x) * slope;
+        low = Math.max(low, Math.min(ya, yb));
+        high = Math.min(high, Math.max(ya, yb));
+      }
+      for (let r = row(low - MARGIN), end = row(high + MARGIN); r <= end; r++) {
+        const square = squares[c * rows + r];
+        if (!square) continue;
+        for (const i of square) {
+          if (seenBy[i] === rayNumber) continue;
+          seenBy[i] = rayNumber;
+          const occ = occluders[i];
+          if (occ.ownerId !== undefined && occ.ownerId === excludeOwnerId) continue;
+          if (rayHitsOccluder(ray, occ)) return true;
+        }
+      }
+    }
+    return false;
+  };
 }
 
 // ─── Occluder builders ───────────────────────────────────────────────────────

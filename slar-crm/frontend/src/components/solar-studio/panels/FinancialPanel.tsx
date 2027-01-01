@@ -7,8 +7,9 @@
 // lifetime savings and CO₂ offset via the shared FinancialEngine.
 // =============================================================================
 
+import { useStudioStore } from '../hooks/useStudioStore';
 import { useMemo, useState } from 'react';
-import { useDesignStore, MODULE_DATABASE, INVERTER_DATABASE, getEffectiveInverters } from '../store/designStore';
+import { MODULE_DATABASE, INVERTER_DATABASE, getEffectiveInverters, getWiredSubArrays } from '../store/designStore';
 import { calculateFinancials } from '../engine/FinancialEngine';
 import type { ProposalData } from './ProposalDocument';
 
@@ -35,14 +36,10 @@ const inputStyle: React.CSSProperties = {
 };
 
 export default function FinancialPanel() {
-  const store = useDesignStore();
+  const store = useStudioStore();
   const { energyResults, annualConsumptionKwh } = store;
 
-  // Editable assumptions (kept local — no store schema change required).
-  const [tariffRate, setTariffRate] = useState(8);     // ₹/kWh
-  const [capExPerWp, setCapExPerWp] = useState(52);    // ₹/Wp turnkey
-  const [exportRate, setExportRate] = useState(2);     // ₹/kWh surplus export
-  const [subsidyOn, setSubsidyOn] = useState(true);    // PM Surya Ghar
+  const { tariffPerKwh: tariffRate, costPerWp: capExPerWp, exportPerKwh: exportRate, pmSuryaGhar: subsidyOn } = store.financeOptions;
 
   const annualGenerationKwh = energyResults.annualGenerationMWh * 1000;
   const systemKwp = energyResults.systemKWp;
@@ -66,7 +63,7 @@ export default function FinancialPanel() {
     if (!result) return;
     setGenerating(true);
     try {
-      const subArrays = store.subArrays;
+      const subArrays = getWiredSubArrays(store.inverters, store.subArrays);
       const moduleCount = subArrays.reduce((n, sa) => n + sa.modules.length, 0);
       const firstSpec = subArrays
         .map(sa => (sa.modules.length ? MODULE_DATABASE.find(m => m.id === sa.moduleSpecId) : undefined))
@@ -113,70 +110,75 @@ export default function FinancialPanel() {
     }
   };
 
-  if (!energyResults.calculated) {
-    return (
-      <div style={{ padding: '12px 16px', color: '#64748b', fontSize: 12 }}>
-        Run <strong style={{ color: '#94a3b8' }}>Calculate Generation</strong> first to see the financial analysis.
-      </div>
-    );
-  }
-
   return (
     <div style={{ padding: '12px 16px' }}>
+      <div style={{ marginBottom: 12 }}>
+        <label htmlFor="yearly-use" style={{ color: '#94a3b8', fontSize: 12, display: 'block', marginBottom: 4 }}>
+          Customer's electricity use (units a year)
+        </label>
+        <input id="yearly-use" type="number" min={0} placeholder="e.g. 6000" value={annualConsumptionKwh ?? ''} style={inputStyle}
+          onChange={(e) => store.setAnnualConsumptionKwh(e.target.value === '' ? null : Math.max(0, Number(e.target.value)))} />
+        {annualConsumptionKwh === null && (
+          <div className="panel-hint" style={{ marginTop: 4 }}>Until this is filled in, the savings assume that all the power is used.</div>
+        )}
+      </div>
+
       {/* Assumptions */}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 14 }}>
         <div>
-          <label style={{ color: '#94a3b8', fontSize: 11, display: 'block', marginBottom: 4 }}>Tariff (₹/kWh)</label>
+          <label style={{ color: '#94a3b8', fontSize: 11, display: 'block', marginBottom: 4 }}>Electricity price (₹/unit)</label>
           <input type="number" min={0} step={0.5} value={tariffRate} style={inputStyle}
-            onChange={(e) => setTariffRate(Math.max(0, Number(e.target.value)))} />
+            onChange={(e) => store.setFinanceOptions({ tariffPerKwh: Math.max(0, Number(e.target.value)) })} />
         </div>
         <div>
-          <label style={{ color: '#94a3b8', fontSize: 11, display: 'block', marginBottom: 4 }}>Cost (₹/Wp)</label>
+          <label style={{ color: '#94a3b8', fontSize: 11, display: 'block', marginBottom: 4 }}>System cost (₹/Wp)</label>
           <input type="number" min={0} step={1} value={capExPerWp} style={inputStyle}
-            onChange={(e) => setCapExPerWp(Math.max(0, Number(e.target.value)))} />
+            onChange={(e) => store.setFinanceOptions({ costPerWp: Math.max(0, Number(e.target.value)) })} />
         </div>
         <div>
-          <label style={{ color: '#94a3b8', fontSize: 11, display: 'block', marginBottom: 4 }}>Export (₹/kWh)</label>
+          <label style={{ color: '#94a3b8', fontSize: 11, display: 'block', marginBottom: 4 }}>Paid for extra (₹/unit)</label>
           <input type="number" min={0} step={0.5} value={exportRate} style={inputStyle}
-            onChange={(e) => setExportRate(Math.max(0, Number(e.target.value)))} />
+            onChange={(e) => store.setFinanceOptions({ exportPerKwh: Math.max(0, Number(e.target.value)) })} />
         </div>
         <div style={{ display: 'flex', alignItems: 'flex-end' }}>
           <label style={{ color: '#94a3b8', fontSize: 12, display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
-            <input type="checkbox" checked={subsidyOn} onChange={(e) => setSubsidyOn(e.target.checked)} />
-            PM Surya Ghar
+            <input type="checkbox" checked={subsidyOn} onChange={(e) => store.setFinanceOptions({ pmSuryaGhar: e.target.checked })} />
+            PM Surya Ghar subsidy
           </label>
         </div>
       </div>
 
+      {!result && <div className="panel-hint">Add panels to see the savings.</div>}
+
       {result && (
         <>
           <div style={{ borderTop: '1px solid #2a2d3a', paddingTop: 12, marginBottom: 12 }}>
-            <Row label="Gross CapEx" value={inr(result.capExTotal)} />
+            <Row label="Full cost" value={inr(result.capExTotal)} />
             {result.subsidyAmount > 0 && (
               <Row label="Subsidy" value={'– ' + inr(result.subsidyAmount)} accent="#10b981" />
             )}
-            <Row label="Net Investment" value={inr(result.netCapEx)} accent="#f59e0b" />
+            <Row label="Customer pays" value={inr(result.netCapEx)} accent="#f59e0b" />
           </div>
 
           <div style={{ borderTop: '1px solid #2a2d3a', paddingTop: 12, marginBottom: 12 }}>
-            <Row label="Year-1 Savings" value={inr(result.year1Savings)} accent="#10b981" />
+            <Row label="Saved in the first year" value={inr(result.year1Savings)} accent="#10b981" />
             <Row
-              label="Payback (simple)"
-              value={result.simplePaybackYears !== null ? `${result.simplePaybackYears} yrs` : '—'}
+              label="Money back in"
+              value={result.simplePaybackYears !== null ? `${result.simplePaybackYears} years` : '—'}
             />
             <Row
-              label="Payback (discounted)"
-              value={result.discountedPaybackYears !== null ? `${result.discountedPaybackYears} yrs` : '—'}
+              label="Money back in (discounted)"
+              value={result.discountedPaybackYears !== null ? `${result.discountedPaybackYears} years` : '—'}
             />
-            <Row label="ROI (lifetime)" value={`${result.roiPct}%`} />
-            <Row label="IRR" value={result.irrPct !== null ? `${result.irrPct}%` : '—'} />
-            <Row label="NPV (8%)" value={inr(result.npv)} accent={result.npv >= 0 ? '#10b981' : '#ef4444'} />
-            <Row label="LCOE" value={`₹${result.lcoePerKwh}/kWh`} />
+            <Row label="Total return (ROI)" value={`${result.roiPct}%`} />
+            <Row label="Yearly return (IRR)" value={result.irrPct !== null ? `${result.irrPct}%` : '—'} />
+            <Row label="Value today (NPV, 8%)" value={inr(result.npv)} accent={result.npv >= 0 ? '#10b981' : '#ef4444'} />
+            <Row label="Cost per unit made (LCOE)" value={`₹${result.lcoePerKwh}/kWh`} />
           </div>
 
           <div style={{ borderTop: '1px solid #2a2d3a', paddingTop: 12 }}>
-            <Row label="Lifetime Savings (25 yr)" value={inr(result.lifetimeSavings)} accent="#10b981" />
-            <Row label="CO₂ Offset (lifetime)" value={`${result.co2OffsetTonnesLifetime} t`} />
+            <Row label="Saved over 25 years" value={inr(result.lifetimeSavings)} accent="#10b981" />
+            <Row label="CO₂ avoided over 25 years" value={`${result.co2OffsetTonnesLifetime} t`} />
           </div>
 
           <button
@@ -186,7 +188,7 @@ export default function FinancialPanel() {
               width: '100%',
               marginTop: 14,
               padding: '10px 16px',
-              background: '#0f766e',
+              background: '#2563eb',
               border: 'none',
               borderRadius: 6,
               color: '#fff',
@@ -199,7 +201,7 @@ export default function FinancialPanel() {
             {generating ? 'Generating…' : 'Download Proposal (PDF)'}
           </button>
 
-          <div style={{ marginTop: 10, color: '#64748b', fontSize: 10, lineHeight: 1.5 }}>
+          <div style={{ marginTop: 10, color: '#94a3b8', fontSize: 11, lineHeight: 1.5 }}>
             Net-metering with annual netting; {result.cashflows.length}-yr horizon, 0.5%/yr degradation,
             3% tariff escalation, 8% discount rate. Adjust assumptions above.
           </div>
