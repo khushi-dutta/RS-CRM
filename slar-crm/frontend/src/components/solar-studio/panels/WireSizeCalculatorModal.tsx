@@ -1,550 +1,712 @@
 // =============================================================================
-// Professional Wire Size Calculator Modal (Arka360-style)
-// Comprehensive cable sizing with Indian & IEC standards
+// Wire Size Calculator Modal (Arka360-style)
+// -----------------------------------------------------------------------------
+// Two tabs:
+//   • DC Wire Sizing — one collapsible card per string (Panel → Inverter)
+//   • AC Wire Sizing — configurable component chain (Inverter → … → Utility)
+// Each segment is independently configurable and feeds a live results table
+// with: Calculated/Actual size, Derating, Cable capacity, Derated current,
+// V-Drop, Power Loss, %Power Loss, %V-Drop.
 // =============================================================================
 
-import { useState, useMemo } from 'react';
-import { message } from 'antd';
-import { X, AlertCircle, CheckCircle2, Info } from 'lucide-react';
-import { calculateWireSize, type WireSizeInput } from '../engine/WireSizeCalc';
+import { useState, useMemo, useCallback } from 'react';
+import { createPortal } from 'react-dom';
+import { ChevronDown, ChevronRight } from 'lucide-react';
+import {
+  computeSegment,
+  STANDARD_WIRE_SIZES,
+  type PhaseType,
+  type SegmentResult,
+} from '../engine/WireSizeCalc';
+import { useDesignStore, MODULE_DATABASE, INVERTER_DATABASE, getEffectiveInverters } from '../store/designStore';
+import { calculateStringWireLength3D } from '../engine/WireRoutingEngine';
+import { useIsMobile } from '../hooks/useIsMobile';
 
 interface WireSizeCalculatorModalProps {
   isOpen: boolean;
   onClose: () => void;
-  defaultVoltage?: number;
-  defaultCurrent?: number;
 }
 
-export default function WireSizeCalculatorModal({
-  isOpen,
-  onClose,
-  defaultVoltage = 600,
-  defaultCurrent = 10,
-}: WireSizeCalculatorModalProps) {
-  // Input states
-  const [voltage, setVoltage] = useState(defaultVoltage);
-  const [current, setCurrent] = useState(defaultCurrent);
-  const [wireLength, setWireLength] = useState(20);
-  const [cableType, setCableType] = useState<'copper' | 'aluminium'>('copper');
-  const [allowableDrop, setAllowableDrop] = useState(1.0);
-  const [ambientTemp, setAmbientTemp] = useState(45);
-  const [cablesInConduit, setCablesInConduit] = useState(2);
-  const [installationType, setInstallationType] = useState<'dc_string' | 'dc_main' | 'ac'>('dc_string');
+type CableType = 'copper' | 'aluminium';
 
-  // Calculate result
-  const result = useMemo(() => {
-    return calculateWireSize({
-      stringVoltageVoc: voltage,
-      stringCurrentIsc: current,
-      wireLengthM: wireLength,
-      cableType,
-      allowableDropPercent: allowableDrop,
-      ambientTempC: ambientTemp,
-      cablesInConduit,
+// Per-segment editable parameters
+interface SegmentParams {
+  cableType: CableType;
+  wireLengthM: number;
+  phaseType: PhaseType;
+  allowableDropPercent: number;
+  safetyMarginPercent: number;
+  runs: number;
+  deratingFactor: number;
+  actualSizeMm2: number | 'auto';
+  bomDescription: string;
+}
+
+const DEFAULT_DC_PARAMS: SegmentParams = {
+  cableType: 'copper',
+  wireLengthM: 25,
+  phaseType: 'dc',
+  allowableDropPercent: 2,
+  safetyMarginPercent: 25,
+  runs: 1,
+  deratingFactor: 0.8,
+  actualSizeMm2: 'auto',
+  bomDescription: '',
+};
+
+const DEFAULT_AC_PARAMS: SegmentParams = {
+  ...DEFAULT_DC_PARAMS,
+  phaseType: 'three',
+};
+
+// ─── AC wiring configurations (chain of nodes between Inverter & Utility) ─────
+// Node codes: ACDB = AC Distribution Board, PM = Production Meter, AC = AC Disconnect
+const NODE_LABELS: Record<string, string> = {
+  ACDB: 'ACDB',
+  PM: 'Production Meter',
+  AC: 'AC Disconnect',
+};
+
+const AC_CONFIGURATIONS: { value: string; nodes: string[] }[] = [
+  { value: 'ACDB', nodes: ['ACDB'] },
+  { value: 'ACDB-PM', nodes: ['ACDB', 'PM'] },
+  { value: 'ACDB-PM-AC', nodes: ['ACDB', 'PM', 'AC'] },
+  { value: 'PM-AC', nodes: ['PM', 'AC'] },
+  { value: 'PM-AC-AC', nodes: ['PM', 'AC', 'AC'] },
+  { value: 'AC-PM-AC', nodes: ['AC', 'PM', 'AC'] },
+  { value: 'AC-AC-PM', nodes: ['AC', 'AC', 'PM'] },
+];
+
+// Build ordered segment labels for an AC configuration
+function buildAcSegments(configValue: string): { key: string; from: string; to: string }[] {
+  const config = AC_CONFIGURATIONS.find(c => c.value === configValue) ?? AC_CONFIGURATIONS[0];
+  const chain = ['Inverter 1', ...config.nodes.map((n, i) => labelForNode(n, config.nodes, i)), 'Utility Meter'];
+  const segs: { key: string; from: string; to: string }[] = [];
+  for (let i = 0; i < chain.length - 1; i++) {
+    segs.push({ key: `${configValue}-${i}`, from: chain[i], to: chain[i + 1] });
+  }
+  return segs;
+}
+
+// Disambiguate repeated node codes (e.g. two AC Disconnects)
+function labelForNode(code: string, nodes: string[], index: number): string {
+  const label = NODE_LABELS[code] ?? code;
+  const sameBefore = nodes.slice(0, index).filter(n => n === code).length;
+  const sameTotal = nodes.filter(n => n === code).length;
+  return sameTotal > 1 ? `${label} ${sameBefore + 1}` : label;
+}
+
+export default function WireSizeCalculatorModal({ isOpen, onClose }: WireSizeCalculatorModalProps) {
+  const store = useDesignStore();
+  const isMobile = useIsMobile();
+  const [activeTab, setActiveTab] = useState<'dc' | 'ac'>('dc');
+  const [acConfig, setAcConfig] = useState<string>('PM-AC');
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [dcParams, setDcParams] = useState<Record<string, SegmentParams>>({});
+  const [acParams, setAcParams] = useState<Record<string, SegmentParams>>({});
+
+  // ─── Derive DC string definitions from the design ──────────────────────────
+  const dcStrings = useMemo(() => {
+    const out: {
+      key: string;
+      label: string;
+      moduleCount: number;
+      operatingCurrentA: number;
+      vmppV: number;
+      vocV: number;
+      autoWireLengthM: number;
+    }[] = [];
+
+    const effectiveInverters = getEffectiveInverters(store.inverters, store.subArrays, store.projectConfig);
+    let stringIdx = 0;
+    for (const inv of effectiveInverters) {
+      for (const str of inv.strings) {
+        stringIdx++;
+        // Resolve module spec from the sub-array owning this string's modules
+        const sa = store.subArrays.find(s => str.moduleIds.some(id => s.modules.some(m => m.id === id)));
+        const spec =
+          (sa && MODULE_DATABASE.find(m => m.id === sa.moduleSpecId)) ||
+          MODULE_DATABASE.find(m => m.id === store.projectConfig?.defaultModuleId) ||
+          MODULE_DATABASE[0];
+        const count = str.moduleIds.length || 1;
+        out.push({
+          key: str.id,
+          label: `String ${stringIdx} (${count} panels) → Inverter`,
+          moduleCount: count,
+          operatingCurrentA: spec.impp,
+          vmppV: spec.vmpp * count,
+          vocV: spec.voc * count,
+          autoWireLengthM: calculateStringWireLength3D(store, inv, str),
+        });
+      }
+    }
+
+    // Fallback sample string so the tool is usable before stringing
+    if (out.length === 0) {
+      const spec =
+        MODULE_DATABASE.find(m => m.id === store.projectConfig?.defaultModuleId) || MODULE_DATABASE[0];
+      const count = 10;
+      out.push({
+        key: 'sample-string',
+        label: `String 1 (${count} panels) → Inverter`,
+        moduleCount: count,
+        operatingCurrentA: spec.impp,
+        vmppV: spec.vmpp * count,
+        vocV: spec.voc * count,
+        autoWireLengthM: 25,
+      });
+    }
+    return out;
+  }, [store.inverters, store.subArrays, store.projectConfig]);
+
+  // ─── Derive AC operating current & line voltage from inverters ─────────────
+  const acElectrical = useMemo(() => {
+    const effectiveInverters = getEffectiveInverters(store.inverters, store.subArrays, store.projectConfig);
+    let acKw = 0;
+    let anyThreePhase = false;
+    for (const inv of effectiveInverters) {
+      const spec = INVERTER_DATABASE.find(s => s.id === inv.inverterSpecId);
+      if (spec) {
+        acKw += spec.capacityKw * (inv.quantity || 1);
+        if (spec.phase === 'Three') anyThreePhase = true;
+      }
+    }
+    // Fallback to system DC kWp if no inverter placed
+    if (acKw === 0) {
+      for (const sa of store.subArrays) {
+        const spec = MODULE_DATABASE.find(m => m.id === sa.moduleSpecId);
+        if (spec) acKw += (sa.modules.length * spec.wattage) / 1000;
+      }
+      if (acKw === 0) acKw = 150; // demo default
+      anyThreePhase = acKw > 8;
+    }
+    const phase: PhaseType = anyThreePhase ? 'three' : 'single';
+    const lineVoltage = anyThreePhase ? 415 : 230;
+    const factor = anyThreePhase ? Math.sqrt(3) : 1;
+    const operatingCurrentA = (acKw * 1000) / (factor * lineVoltage);
+    return { acKw, phase, lineVoltage, operatingCurrentA };
+  }, [store.inverters, store.subArrays]);
+
+  const acSegments = useMemo(() => buildAcSegments(acConfig), [acConfig]);
+
+  // ─── Param helpers ─────────────────────────────────────────────────────────
+  const getDcParams = useCallback(
+    (key: string): SegmentParams => {
+      const s = dcStrings.find(d => d.key === key);
+      const wlen = dcParams[key]?.wireLengthM ?? s?.autoWireLengthM ?? 25;
+      return dcParams[key] ?? { ...DEFAULT_DC_PARAMS, wireLengthM: wlen };
+    },
+    [dcParams, dcStrings]
+  );
+  const getAcParams = useCallback(
+    (key: string): SegmentParams =>
+      acParams[key] ?? { ...DEFAULT_AC_PARAMS, phaseType: acElectrical.phase },
+    [acParams, acElectrical.phase]
+  );
+
+  const updateDc = (key: string, patch: Partial<SegmentParams>) =>
+    setDcParams(prev => ({ ...prev, [key]: { ...getDcParams(key), ...patch } }));
+  const updateAc = (key: string, patch: Partial<SegmentParams>) =>
+    setAcParams(prev => ({ ...prev, [key]: { ...getAcParams(key), ...patch } }));
+
+  // ─── Compute results for every segment ─────────────────────────────────────
+  const dcResults = useMemo(() => {
+    const map: Record<string, { result: SegmentResult; label: string }> = {};
+    dcStrings.forEach(s => {
+      const wlen = dcParams[s.key]?.wireLengthM ?? s.autoWireLengthM ?? 25;
+      const p = dcParams[s.key] || { ...DEFAULT_DC_PARAMS, wireLengthM: wlen };
+      const res = computeSegment({
+        operatingCurrentA: s.operatingCurrentA,
+        cableType: p.cableType,
+        wireLengthM: p.wireLengthM,
+        phaseType: 'dc',
+        allowableDropPercent: p.allowableDropPercent,
+        safetyMarginPercent: p.safetyMarginPercent,
+        runs: p.runs,
+        deratingFactor: p.deratingFactor,
+        voltageDropBaseV: s.vmppV,
+        voltageAllowBaseV: s.vocV,
+        actualSizeMm2: p.actualSizeMm2 === 'auto' ? undefined : p.actualSizeMm2,
+      });
+      map[s.key] = { result: res, label: s.label };
     });
-  }, [voltage, current, wireLength, cableType, allowableDrop, ambientTemp, cablesInConduit]);
+    return map;
+  }, [dcStrings, dcParams]);
 
-  // Determine if result is safe
-  const isSafe = result.voltageDropPercent <= allowableDrop;
+  const acResults = useMemo(() => {
+    const map: Record<string, { result: SegmentResult; label: string }> = {};
+    for (const seg of acSegments) {
+      const p = getAcParams(seg.key);
+      const result = computeSegment({
+        operatingCurrentA: acElectrical.operatingCurrentA,
+        cableType: p.cableType,
+        wireLengthM: p.wireLengthM,
+        phaseType: p.phaseType,
+        allowableDropPercent: p.allowableDropPercent,
+        safetyMarginPercent: p.safetyMarginPercent,
+        runs: p.runs,
+        deratingFactor: p.deratingFactor,
+        voltageDropBaseV: acElectrical.lineVoltage,
+        voltageAllowBaseV: acElectrical.lineVoltage,
+        actualSizeMm2: p.actualSizeMm2 === 'auto' ? undefined : p.actualSizeMm2,
+      });
+      map[seg.key] = { result, label: `${seg.from} to ${seg.to}` };
+    }
+    return map;
+  }, [acSegments, getAcParams, acElectrical]);
+
+  const exportToExcel = useCallback(() => {
+    const rows =
+      activeTab === 'dc'
+        ? dcStrings.map(s => ({ label: dcResults[s.key].label, r: dcResults[s.key].result }))
+        : acSegments.map(seg => ({ label: acResults[seg.key].label, r: acResults[seg.key].result }));
+
+    const header = [
+      'Components',
+      'Calculated Wire Size (sqmm)',
+      'Actual Wire Size (sqmm)',
+      'Derating Factor',
+      'Cable Current Carrying Capacity (A)',
+      'Derated Current (A)',
+      'V Drop (V)',
+      'Power Loss (W)',
+      '% Power Loss',
+      '% V Drop',
+    ];
+    const csv = [
+      header.join(','),
+      ...rows.map(({ label, r }) =>
+        [
+          `"${label}"`,
+          r.calculatedSizeMm2,
+          r.actualSizeMm2,
+          r.deratingFactor,
+          r.cableCapacityA,
+          r.operatingCurrentA,
+          r.voltageDropV,
+          r.powerLossW,
+          `${r.powerLossPercent}%`,
+          `${r.voltageDropPercent}%`,
+        ].join(',')
+      ),
+    ].join('\n');
+
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `wire-sizing-${activeTab}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, [activeTab, dcStrings, dcResults, acSegments, acResults]);
+
+  const goToSld = useCallback(() => {
+    store.setViewMode('sld');
+    onClose();
+  }, [store, onClose]);
 
   if (!isOpen) return null;
 
-  return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div 
-        className="modal-container" 
-        style={{ maxWidth: '900px', width: '90%', maxHeight: '90vh', overflow: 'auto' }}
-        onClick={e => e.stopPropagation()}
-      >
+  const toggle = (key: string) => setExpanded(prev => ({ ...prev, [key]: !prev[key] }));
+
+  // Responsive style overrides for phones/tablets: stack the two columns
+  // vertically and let the modal fill the screen.
+  const containerStyle: React.CSSProperties = isMobile
+    ? { ...st.container, width: '100%', height: '100%', maxWidth: '100%', borderRadius: 0 }
+    : st.container;
+  const bodyStyle: React.CSSProperties = isMobile
+    ? { ...st.body, flexDirection: 'column', overflow: 'auto' }
+    : st.body;
+  const leftColStyle: React.CSSProperties = isMobile
+    ? { ...st.leftCol, width: '100%', minWidth: 0, borderRight: 'none', borderBottom: '1px solid #27272a' }
+    : st.leftCol;
+  return createPortal(
+    <div style={st.overlay} onClick={onClose}>
+      <div style={containerStyle} onClick={e => e.stopPropagation()}>
         {/* Header */}
-        <div className="modal-header" style={{ borderBottom: '2px solid #0ea5e9', background: 'linear-gradient(135deg, #0ea5e9 0%, #06b6d4 100%)' }}>
-          <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: 'white', display: 'flex', alignItems: 'center', gap: 10 }}>
-             Professional Wire Size Calculator
-            <span style={{ fontSize: 12, fontWeight: 400, opacity: 0.9 }}>(IS 694, IEC 60364, NEC)</span>
-          </h2>
-          <button onClick={onClose} className="modal-close-btn" style={{ color: 'white' }}>
-            <X size={20} />
+        <div style={st.header}>
+          <button onClick={onClose} style={st.backBtn}>← Back to Design Studio</button>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button style={st.secondaryBtn} onClick={goToSld}>Go TO SLD</button>
+            <button style={st.secondaryBtn} onClick={exportToExcel}>Export Excel</button>
+            <button style={st.primaryBtn} onClick={onClose}>Calculate</button>
+          </div>
+        </div>
+
+        {/* Tabs */}
+        <div style={st.tabs}>
+          <button
+            style={{ ...st.tab, ...(activeTab === 'dc' ? st.tabActive : {}) }}
+            onClick={() => setActiveTab('dc')}
+          >
+            DC Wire Sizing
+          </button>
+          <button
+            style={{ ...st.tab, ...(activeTab === 'ac' ? st.tabActive : {}) }}
+            onClick={() => setActiveTab('ac')}
+          >
+            AC Wire Sizing
           </button>
         </div>
 
-        <div className="modal-body" style={{ padding: '24px' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24 }}>
-            {/* Left Column - Inputs */}
-            <div>
-              <h3 style={{ margin: '0 0 16px 0', fontSize: 16, fontWeight: 600, color: '#0ea5e9' }}>
-                Cable Parameters
-              </h3>
+        {/* Body: split inputs (left) / results table (right) */}
+        <div style={bodyStyle}>
+          {/* Left column — inputs */}
+          <div style={leftColStyle}>
+            {activeTab === 'ac' && (
+              <div style={st.field}>
 
-              {/* Installation Type */}
-              <div style={{ marginBottom: 16 }}>
-                <label style={{ display: 'block', marginBottom: 6, fontSize: 13, fontWeight: 500, color: '#cbd5e1' }}>
-                  Installation Type
-                </label>
-                <select 
-                  value={installationType}
-                  onChange={e => {
-                    setInstallationType(e.target.value as any);
-                    // Auto-adjust defaults based on type
-                    if (e.target.value === 'dc_string') {
-                      setVoltage(600);
-                      setCurrent(10);
-                      setAllowableDrop(1.5);
-                    } else if (e.target.value === 'dc_main') {
-                      setVoltage(650);
-                      setCurrent(50);
-                      setAllowableDrop(1.0);
-                    } else {
-                      setVoltage(230);
-                      setCurrent(25);
-                      setAllowableDrop(1.0);
-                    }
-                  }}
-                  style={{
-                    width: '100%',
-                    padding: '10px',
-                    background: '#1e293b',
-                    border: '1px solid #334155',
-                    borderRadius: '6px',
-                    color: '#e2e8f0',
-                    fontSize: 14,
-                  }}
-                >
-                  <option value="dc_string">DC String Cable (Panel to Combiner)</option>
-                  <option value="dc_main">DC Main Cable (Combiner to Inverter)</option>
-                  <option value="ac">AC Cable (Inverter to Grid)</option>
-                </select>
-              </div>
-
-              {/* Voltage */}
-              <div style={{ marginBottom: 16 }}>
-                <label style={{ display: 'block', marginBottom: 6, fontSize: 13, fontWeight: 500, color: '#cbd5e1' }}>
-                  System Voltage (V)
-                  <span style={{ marginLeft: 8, fontSize: 11, color: '#64748b' }}>
-                    {installationType.startsWith('dc') ? 'Voc for DC' : 'AC Voltage'}
-                  </span>
-                </label>
-                <input
-                  type="number"
-                  value={voltage}
-                  onChange={e => setVoltage(Number(e.target.value))}
-                  style={{
-                    width: '100%',
-                    padding: '10px',
-                    background: '#1e293b',
-                    border: '1px solid #334155',
-                    borderRadius: '6px',
-                    color: '#e2e8f0',
-                    fontSize: 14,
-                  }}
-                />
-              </div>
-
-              {/* Current */}
-              <div style={{ marginBottom: 16 }}>
-                <label style={{ display: 'block', marginBottom: 6, fontSize: 13, fontWeight: 500, color: '#cbd5e1' }}>
-                  Operating Current (A)
-                  <span style={{ marginLeft: 8, fontSize: 11, color: '#64748b' }}>
-                    {installationType.startsWith('dc') ? 'Isc for DC' : 'Rated AC Current'}
-                  </span>
-                </label>
-                <input
-                  type="number"
-                  value={current}
-                  onChange={e => setCurrent(Number(e.target.value))}
-                  step="0.1"
-                  style={{
-                    width: '100%',
-                    padding: '10px',
-                    background: '#1e293b',
-                    border: '1px solid #334155',
-                    borderRadius: '6px',
-                    color: '#e2e8f0',
-                    fontSize: 14,
-                  }}
-                />
-              </div>
-
-              {/* Wire Length */}
-              <div style={{ marginBottom: 16 }}>
-                <label style={{ display: 'block', marginBottom: 6, fontSize: 13, fontWeight: 500, color: '#cbd5e1' }}>
-                  Cable Length (meters)
-                  <span style={{ marginLeft: 8, fontSize: 11, color: '#64748b' }}>One-way distance</span>
-                </label>
-                <input
-                  type="number"
-                  value={wireLength}
-                  onChange={e => setWireLength(Number(e.target.value))}
-                  style={{
-                    width: '100%',
-                    padding: '10px',
-                    background: '#1e293b',
-                    border: '1px solid #334155',
-                    borderRadius: '6px',
-                    color: '#e2e8f0',
-                    fontSize: 14,
-                  }}
-                />
-              </div>
-
-              {/* Cable Type */}
-              <div style={{ marginBottom: 16 }}>
-                <label style={{ display: 'block', marginBottom: 6, fontSize: 13, fontWeight: 500, color: '#cbd5e1' }}>
-                  Conductor Material
-                </label>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                  <button
-                    onClick={() => setCableType('copper')}
-                    style={{
-                      padding: '10px',
-                      background: cableType === 'copper' ? '#0ea5e9' : '#1e293b',
-                      border: `2px solid ${cableType === 'copper' ? '#0ea5e9' : '#334155'}`,
-                      borderRadius: '6px',
-                      color: cableType === 'copper' ? 'white' : '#94a3b8',
-                      fontSize: 13,
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      transition: 'all 0.2s',
-                    }}
-                  >
-                     Copper
-                  </button>
-                  <button
-                    onClick={() => setCableType('aluminium')}
-                    style={{
-                      padding: '10px',
-                      background: cableType === 'aluminium' ? '#0ea5e9' : '#1e293b',
-                      border: `2px solid ${cableType === 'aluminium' ? '#0ea5e9' : '#334155'}`,
-                      borderRadius: '6px',
-                      color: cableType === 'aluminium' ? 'white' : '#94a3b8',
-                      fontSize: 13,
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      transition: 'all 0.2s',
-                    }}
-                  >
-                     Aluminium
-                  </button>
-                </div>
-              </div>
-
-              <h3 style={{ margin: '24px 0 16px 0', fontSize: 16, fontWeight: 600, color: '#0ea5e9' }}>
-                Environmental Factors
-              </h3>
-
-              {/* Allowable Voltage Drop */}
-              <div style={{ marginBottom: 16 }}>
-                <label style={{ display: 'block', marginBottom: 6, fontSize: 13, fontWeight: 500, color: '#cbd5e1' }}>
-                  Max Allowable Voltage Drop (%)
-                  <span style={{ marginLeft: 8, fontSize: 11, color: '#64748b' }}>
-                    IEC: 1-1.5% recommended
-                  </span>
-                </label>
-                <input
-                  type="number"
-                  value={allowableDrop}
-                  onChange={e => setAllowableDrop(Number(e.target.value))}
-                  step="0.1"
-                  style={{
-                    width: '100%',
-                    padding: '10px',
-                    background: '#1e293b',
-                    border: '1px solid #334155',
-                    borderRadius: '6px',
-                    color: '#e2e8f0',
-                    fontSize: 14,
-                  }}
-                />
-              </div>
-
-              {/* Ambient Temperature */}
-              <div style={{ marginBottom: 16 }}>
-                <label style={{ display: 'block', marginBottom: 6, fontSize: 13, fontWeight: 500, color: '#cbd5e1' }}>
-                  Ambient Temperature (°C)
-                  <span style={{ marginLeft: 8, fontSize: 11, color: '#64748b' }}>45°C typical for Indian roofs</span>
-                </label>
-                <input
-                  type="number"
-                  value={ambientTemp}
-                  onChange={e => setAmbientTemp(Number(e.target.value))}
-                  style={{
-                    width: '100%',
-                    padding: '10px',
-                    background: '#1e293b',
-                    border: '1px solid #334155',
-                    borderRadius: '6px',
-                    color: '#e2e8f0',
-                    fontSize: 14,
-                  }}
-                />
-              </div>
-
-              {/* Cables in Conduit */}
-              <div style={{ marginBottom: 16 }}>
-                <label style={{ display: 'block', marginBottom: 6, fontSize: 13, fontWeight: 500, color: '#cbd5e1' }}>
-                  Cables in Conduit/Tray
-                  <span style={{ marginLeft: 8, fontSize: 11, color: '#64748b' }}>Grouping factor</span>
+                <label style={st.label}>
+                  AC Wiring Configuration<span style={st.req}>*</span>
                 </label>
                 <select
-                  value={cablesInConduit}
-                  onChange={e => setCablesInConduit(Number(e.target.value))}
-                  style={{
-                    width: '100%',
-                    padding: '10px',
-                    background: '#1e293b',
-                    border: '1px solid #334155',
-                    borderRadius: '6px',
-                    color: '#e2e8f0',
-                    fontSize: 14,
-                  }}
+                  style={st.select}
+                  value={acConfig}
+                  onChange={e => setAcConfig(e.target.value)}
                 >
-                  <option value={2}>2 cables (Typical +/-)</option>
-                  <option value={3}>3 cables</option>
-                  <option value={4}>4 cables</option>
-                  <option value={6}>6 cables</option>
-                  <option value={8}>8+ cables</option>
+                  {AC_CONFIGURATIONS.map(c => (
+                    <option key={c.value} value={c.value}>{c.value}</option>
+                  ))}
                 </select>
               </div>
-            </div>
+            )}
 
-            {/* Right Column - Results */}
-            <div>
-              <h3 style={{ margin: '0 0 16px 0', fontSize: 16, fontWeight: 600, color: '#10b981' }}>
-                Calculation Results
-              </h3>
+            {activeTab === 'dc' && (
+              <div style={st.sectionTitle}>Strings</div>
+            )}
 
-              {/* Status Badge */}
-              <div style={{
-                padding: '12px 16px',
-                background: isSafe ? 'rgba(16, 185, 129, 0.1)' : 'rgba(239, 68, 68, 0.1)',
-                border: `2px solid ${isSafe ? '#10b981' : '#ef4444'}`,
-                borderRadius: '8px',
-                marginBottom: 20,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 10,
-              }}>
-                {isSafe ? (
-                  <CheckCircle2 size={20} color="#10b981" />
-                ) : (
-                  <AlertCircle size={20} color="#ef4444" />
-                )}
-                <div>
-                  <div style={{ fontSize: 13, fontWeight: 600, color: isSafe ? '#10b981' : '#ef4444' }}>
-                    {isSafe ? 'SAFE - Within Limits' : 'WARNING - Exceeds Voltage Drop Limit'}
-                  </div>
-                  <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
-                    {isSafe 
-                      ? 'Cable size meets all safety requirements'
-                      : 'Consider increasing cable size or reducing length'}
-                  </div>
-                </div>
-              </div>
-
-              {/* Design Current */}
-              <div style={{
-                padding: '12px',
-                background: '#1e293b',
-                borderRadius: '8px',
-                marginBottom: 12,
-              }}>
-                <div style={{ fontSize: 12, color: '#94a3b8', marginBottom: 4 }}>Design Current (125% Safety Factor)</div>
-                <div style={{ fontSize: 20, fontWeight: 700, color: '#0ea5e9' }}>
-                  {(current * 1.25).toFixed(2)} A
-                </div>
-              </div>
-
-              {/* Minimum Area for Voltage Drop */}
-              <div style={{
-                padding: '12px',
-                background: '#1e293b',
-                borderRadius: '8px',
-                marginBottom: 12,
-              }}>
-                <div style={{ fontSize: 12, color: '#94a3b8', marginBottom: 4, display: 'flex', alignItems: 'center', gap: 6 }}>
-                  Min. Cross-Section (Voltage Drop Limit)
-                  <Info size={14} />
-                </div>
-                <div style={{ fontSize: 20, fontWeight: 700, color: '#f59e0b' }}>
-                  {result.minCrossSectionMm2} mm²
-                </div>
-                <div style={{ fontSize: 11, color: '#64748b', marginTop: 4 }}>
-                  ρ = {cableType === 'copper' ? '0.021' : '0.033'} Ω·mm²/m at 70°C
-                </div>
-              </div>
-
-              {/* Required Ampacity */}
-              <div style={{
-                padding: '12px',
-                background: '#1e293b',
-                borderRadius: '8px',
-                marginBottom: 12,
-              }}>
-                <div style={{ fontSize: 12, color: '#94a3b8', marginBottom: 4 }}>Required Ampacity (After Derating)</div>
-                <div style={{ fontSize: 20, fontWeight: 700, color: '#8b5cf6' }}>
-                  {result.requiredAmpacityA} A
-                </div>
-                <div style={{ fontSize: 11, color: '#64748b', marginTop: 4 }}>
-                  Derating Factor: {result.deratingFactor} (temp + grouping)
-                </div>
-              </div>
-
-              {/* Recommended Cable Size - HIGHLIGHTED */}
-              <div style={{
-                padding: '16px',
-                background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.15) 0%, rgba(5, 150, 105, 0.15) 100%)',
-                border: '3px solid #10b981',
-                borderRadius: '10px',
-                marginBottom: 16,
-              }}>
-                <div style={{ fontSize: 13, color: '#6ee7b7', marginBottom: 6, fontWeight: 600 }}>
-                   RECOMMENDED CABLE SIZE
-                </div>
-                <div style={{ fontSize: 32, fontWeight: 900, color: '#10b981', lineHeight: 1 }}>
-                  {result.recommendedSizeMm2} mm²
-                </div>
-                <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8 }}>
-                  {cableType === 'copper' ? 'Copper' : 'Aluminium'} conductor • XLPE 90°C insulation
-                </div>
-              </div>
-
-              {/* Actual Voltage Drop */}
-              <div style={{
-                padding: '12px',
-                background: '#1e293b',
-                borderRadius: '8px',
-                marginBottom: 12,
-              }}>
-                <div style={{ fontSize: 12, color: '#94a3b8', marginBottom: 4 }}>Actual Voltage Drop</div>
-                <div style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
-                  <div style={{ fontSize: 20, fontWeight: 700, color: result.voltageDropPercent <= allowableDrop ? '#10b981' : '#ef4444' }}>
-                    {result.voltageDrop} V
-                  </div>
-                  <div style={{ fontSize: 16, fontWeight: 600, color: result.voltageDropPercent <= allowableDrop ? '#10b981' : '#ef4444' }}>
-                    ({result.voltageDropPercent}%)
-                  </div>
-                </div>
-                <div style={{ fontSize: 11, color: '#64748b', marginTop: 4 }}>
-                  Limit: {allowableDrop}% ({(voltage * allowableDrop / 100).toFixed(2)} V)
-                </div>
-              </div>
-
-              {/* Cable Specification */}
-              <div style={{
-                padding: '12px',
-                background: 'rgba(59, 130, 246, 0.1)',
-                border: '1px solid #3b82f6',
-                borderRadius: '8px',
-              }}>
-                <div style={{ fontSize: 12, fontWeight: 600, color: '#60a5fa', marginBottom: 8 }}>
-                   Cable Specification
-                </div>
-                <div style={{ fontSize: 11, color: '#cbd5e1', lineHeight: 1.6 }}>
-                  {installationType === 'dc_string' && (
-                    <>
-                      • {result.recommendedSizeMm2} mm² {cableType === 'copper' ? 'Copper' : 'Aluminium'}<br />
-                      • Single Core Solar Cable<br />
-                      • XLPE 90°C, 1.8 kV rated<br />
-                      • UV & Weather Resistant<br />
-                      • EN 50618 / IEC 62930 Compliant<br />
-                      • Sunlight resistant outer sheath
-                    </>
-                  )}
-                  {installationType === 'dc_main' && (
-                    <>
-                      • {result.recommendedSizeMm2} mm² {cableType === 'copper' ? 'Copper' : 'Aluminium'}<br />
-                      • Single Core DC Cable<br />
-                      • XLPE 90°C, 1.8 kV rated<br />
-                      • EN 50618 / IEC 62930<br />
-                      • Low smoke, halogen-free (LSZH) optional
-                    </>
-                  )}
-                  {installationType === 'ac' && (
-                    <>
-                      • {result.recommendedSizeMm2} mm² {cableType === 'copper' ? 'Copper' : 'Aluminium'}<br />
-                      • 3-Core or 4-Core (for 3-phase)<br />
-                      • PVC/XLPE 90°C, 1.1 kV<br />
-                      • IS 694 / IEC 60502 Compliant<br />
-                      • FR-LSH Grade for safety
-                    </>
-                  )}
-                </div>
-              </div>
-            </div>
+            {activeTab === 'dc'
+              ? dcStrings.map((s, i) => (
+                  <SegmentCard
+                    key={s.key}
+                    title={dcResults[s.key].label}
+                    expanded={expanded[s.key] ?? i === 0}
+                    onToggle={() => toggle(s.key)}
+                    params={getDcParams(s.key)}
+                    onChange={patch => updateDc(s.key, patch)}
+                    result={dcResults[s.key].result}
+                    lockPhase
+                  />
+                ))
+              : acSegments.map((seg, i) => (
+                  <SegmentCard
+                    key={seg.key}
+                    title={`${seg.from} to ${seg.to}`}
+                    expanded={expanded[seg.key] ?? i === 0}
+                    onToggle={() => toggle(seg.key)}
+                    params={getAcParams(seg.key)}
+                    onChange={patch => updateAc(seg.key, patch)}
+                    result={acResults[seg.key].result}
+                  />
+                ))}
           </div>
 
-          {/* Footer Info */}
-          <div style={{
-            marginTop: 24,
-            padding: '16px',
-            background: 'rgba(100, 116, 139, 0.1)',
-            borderRadius: '8px',
-            border: '1px solid #475569',
-          }}>
-            <div style={{ fontSize: 12, color: '#94a3b8', lineHeight: 1.6 }}>
-              <strong style={{ color: '#cbd5e1' }}>Standards Referenced:</strong><br />
-              • IS 694:2010 - PVC Insulated Cables for Working Voltages up to 1100V<br />
-              • IEC 60364-7-712 - Solar Photovoltaic (PV) Power Supply Systems<br />
-              • IEC 62930 / EN 50618 - DC Cables for Photovoltaic Systems<br />
-              • NEC Article 690 - Solar Photovoltaic Systems (USA)<br />
-              • CEA (Central Electricity Authority) - Installation & Safety of Utilization
-            </div>
+          {/* Right column — results table */}
+          <div style={st.rightCol}>
+            <ResultsTable
+              rows={
+                activeTab === 'dc'
+                  ? dcStrings.map(s => ({ label: dcResults[s.key].label, r: dcResults[s.key].result }))
+                  : acSegments.map(seg => ({ label: acResults[seg.key].label, r: acResults[seg.key].result }))
+              }
+            />
           </div>
-        </div>
-
-        {/* Footer Buttons */}
-        <div className="modal-footer" style={{ borderTop: '1px solid #334155', padding: '16px 24px', display: 'flex', justifyContent: 'flex-end', gap: 12 }}>
-          <button
-            onClick={() => {
-              // Copy results to clipboard
-              const text = `
-Wire Size Calculator Results:
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Installation: ${installationType.replace('_', ' ').toUpperCase()}
-System: ${voltage}V, ${current}A, ${wireLength}m
-Material: ${cableType.charAt(0).toUpperCase() + cableType.slice(1)}
-
-Recommended Cable Size: ${result.recommendedSizeMm2} mm²
-Voltage Drop: ${result.voltageDrop}V (${result.voltageDropPercent}%)
-Design Current: ${(current * 1.25).toFixed(2)}A
-Required Ampacity: ${result.requiredAmpacityA}A
-Derating Factor: ${result.deratingFactor}
-
-Status: ${isSafe ? 'SAFE ' : 'WARNING '}
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-              `.trim();
-              navigator.clipboard.writeText(text);
-              message.success('Results copied to clipboard');
-            }}
-            style={{
-              padding: '10px 20px',
-              background: '#334155',
-              border: '1px solid #475569',
-              borderRadius: '6px',
-              color: '#e2e8f0',
-              fontSize: 14,
-              fontWeight: 600,
-              cursor: 'pointer',
-            }}
-          >
-             Copy Results
-          </button>
-          <button
-            onClick={onClose}
-            style={{
-              padding: '10px 20px',
-              background: '#0ea5e9',
-              border: 'none',
-              borderRadius: '6px',
-              color: 'white',
-              fontSize: 14,
-              fontWeight: 600,
-              cursor: 'pointer',
-            }}
-          >
-            Close
-          </button>
         </div>
       </div>
+    </div>,
+    document.body
+  );
+}
+
+// ─── Segment input card ───────────────────────────────────────────────────────
+
+function SegmentCard({
+  title,
+  expanded,
+  onToggle,
+  params,
+  onChange,
+  result,
+  lockPhase,
+}: {
+  title: string;
+  expanded: boolean;
+  onToggle: () => void;
+  params: SegmentParams;
+  onChange: (patch: Partial<SegmentParams>) => void;
+  result: SegmentResult;
+  lockPhase?: boolean;
+}) {
+  return (
+    <div style={st.card}>
+      <button style={st.cardHead} onClick={onToggle}>
+        <span style={{ fontWeight: 600, fontSize: 13, color: '#f4f4f5' }}>{title}</span>
+        {expanded ? <ChevronDown size={18} color="#a1a1aa" /> : <ChevronRight size={18} color="#a1a1aa" />}
+      </button>
+
+      {expanded && (
+        <div style={st.cardBody}>
+          <div style={st.grid2}>
+            <div style={st.field}>
+              <label style={st.label}>Wire Type<span style={st.req}>*</span></label>
+              <select
+                style={st.select}
+                value={params.cableType}
+                onChange={e => onChange({ cableType: e.target.value as CableType })}
+              >
+                <option value="copper">Copper (Cu)</option>
+                <option value="aluminium">Aluminium (Al)</option>
+              </select>
+            </div>
+            <div style={st.field}>
+              <label style={st.label}>Wire Length<span style={st.req}>*</span></label>
+              <div style={st.inputWrap}>
+                <input
+                  type="number"
+                  style={st.input}
+                  value={params.wireLengthM}
+                  onChange={e => onChange({ wireLengthM: Number(e.target.value) })}
+                />
+                <span style={st.suffix}>m</span>
+              </div>
+            </div>
+          </div>
+
+          <div style={st.grid2}>
+            <div style={st.field}>
+              <label style={st.label}>Phase Type<span style={st.req}>*</span></label>
+              <select
+                style={st.select}
+                value={params.phaseType}
+                disabled={lockPhase}
+                onChange={e => onChange({ phaseType: e.target.value as PhaseType })}
+              >
+                {lockPhase && <option value="dc">DC</option>}
+                {!lockPhase && <option value="single">Single Phase</option>}
+                {!lockPhase && <option value="three">Three Phase</option>}
+              </select>
+            </div>
+            <div style={st.field}>
+              <label style={st.label}>Allowable Voltage Drop (%)<span style={st.req}>*</span></label>
+              <div style={st.inputWrap}>
+                <input
+                  type="number"
+                  step="0.1"
+                  style={st.input}
+                  value={params.allowableDropPercent}
+                  onChange={e => onChange({ allowableDropPercent: Number(e.target.value) })}
+                />
+                <span style={st.suffix}>%</span>
+              </div>
+            </div>
+          </div>
+
+          <div style={st.grid2}>
+            <div style={st.field}>
+              <label style={st.label}>Safety Margin (%)<span style={st.req}>*</span></label>
+              <div style={st.inputWrap}>
+                <input
+                  type="number"
+                  style={st.input}
+                  value={params.safetyMarginPercent}
+                  onChange={e => onChange({ safetyMarginPercent: Number(e.target.value) })}
+                />
+                <span style={st.suffix}>%</span>
+              </div>
+            </div>
+            <div style={st.field}>
+              <label style={st.label}>No. of Runs<span style={st.req}>*</span></label>
+              <input
+                type="number"
+                min={1}
+                style={st.input}
+                value={params.runs}
+                onChange={e => onChange({ runs: Math.max(1, Number(e.target.value)) })}
+              />
+            </div>
+          </div>
+
+          <div style={st.divider} />
+
+          <div style={st.calcLine}>
+            Calculated Wire Size: <strong>{result.calculatedSizeMm2} sqmm</strong>
+          </div>
+
+          <div style={st.grid2}>
+            <div style={st.field}>
+              <label style={st.label}>Actual Wire Size (sqmm)<span style={st.req}>*</span></label>
+              <select
+                style={st.select}
+                value={params.actualSizeMm2}
+                onChange={e =>
+                  onChange({
+                    actualSizeMm2: e.target.value === 'auto' ? 'auto' : Number(e.target.value),
+                  })
+                }
+              >
+                <option value="auto">Auto ({result.recommendedSizeMm2})</option>
+                {STANDARD_WIRE_SIZES.map(s => (
+                  <option key={s} value={s}>{s}</option>
+                ))}
+              </select>
+            </div>
+            <div style={st.field}>
+              <label style={st.label}>Derating Factor<span style={st.req}>*</span></label>
+              <input
+                type="number"
+                step="0.01"
+                min={0.1}
+                max={1}
+                style={st.input}
+                value={params.deratingFactor}
+                onChange={e => onChange({ deratingFactor: Number(e.target.value) })}
+              />
+            </div>
+          </div>
+
+          <div style={st.field}>
+            <label style={st.label}>BOM Description</label>
+            <textarea
+              style={{ ...st.input, minHeight: 70, resize: 'vertical', padding: 10 }}
+              placeholder="Enter BOM description"
+              value={params.bomDescription}
+              onChange={e => onChange({ bomDescription: e.target.value })}
+            />
+          </div>
+
+          {(!result.ampacityOk || !result.voltageDropOk) && (
+            <div style={st.warn}>
+              {!result.ampacityOk && <div>⚠ Cable ampacity is below the design current. Increase size or runs.</div>}
+              {!result.voltageDropOk && <div>⚠ Voltage drop exceeds the allowable limit.</div>}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
+
+// ─── Results table ─────────────────────────────────────────────────────────────
+
+function ResultsTable({ rows }: { rows: { label: string; r: SegmentResult }[] }) {
+  return (
+    <div style={{ overflowX: 'auto' }}>
+      <table style={st.table}>
+        <thead>
+          <tr>
+            {[
+              'Components',
+              'Calculated Wire Size',
+              'Actual Wire Size',
+              'Derating Factor',
+              'Cable Current Carrying Capacity',
+              'Derated Current',
+              'V Drop',
+              'Power Loss',
+              '% Power Loss',
+              '% V Drop',
+            ].map(h => (
+              <th key={h} style={st.th}>{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ label, r }, i) => {
+            const bad = !r.ampacityOk || !r.voltageDropOk;
+            return (
+              <tr key={i} style={{ background: i % 2 ? '#18181b' : '#1f1f22', transition: 'background 0.2s' }}>
+                <td style={{ ...st.td, fontWeight: 500 }}>{label}</td>
+                <td style={st.td}>{r.calculatedSizeMm2}</td>
+                <td style={st.td}>{r.actualSizeMm2}</td>
+                <td style={st.td}>{r.deratingFactor}</td>
+                <td style={st.td}>{r.cableCapacityA}</td>
+                <td style={st.td}>{r.operatingCurrentA}</td>
+                <td style={st.td}>{r.voltageDropV}</td>
+                <td style={st.td}>{r.powerLossW}</td>
+                <td style={{ ...st.td, color: r.powerLossPercent > 1 ? '#ef4444' : '#e4e4e7' }}>
+                  {r.powerLossPercent}%
+                </td>
+                <td style={{ ...st.td, color: bad ? '#ef4444' : '#e4e4e7', fontWeight: bad ? 700 : 400 }}>
+                  {r.voltageDropPercent}%
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// ─── Styles (light theme to match Arka360) ─────────────────────────────────────
+
+const st: Record<string, React.CSSProperties> = {
+  overlay: {
+    position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 2000,
+    display: 'flex', alignItems: 'center', justifyContent: 'center',
+    backdropFilter: 'blur(4px)',
+  },
+  container: {
+    background: '#18181b', borderRadius: 12, width: '94%', maxWidth: 1300, height: '90vh',
+    display: 'flex', flexDirection: 'column', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)', overflow: 'hidden',
+    border: '1px solid #27272a', color: '#f4f4f5'
+  },
+  header: {
+    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+    padding: '16px 24px', borderBottom: '1px solid #27272a',
+  },
+  backBtn: { background: 'none', border: 'none', color: '#a1a1aa', fontSize: 14, fontWeight: 500, cursor: 'pointer', transition: 'color 0.2s' },
+  secondaryBtn: {
+    padding: '8px 16px', background: 'transparent', border: '1px solid #3f3f46', borderRadius: 6,
+    color: '#e4e4e7', fontSize: 13, fontWeight: 500, cursor: 'pointer', transition: 'all 0.2s'
+  },
+  primaryBtn: {
+    padding: '8px 20px', background: '#3b82f6', border: 'none', borderRadius: 6,
+    color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer', transition: 'background 0.2s'
+  },
+  tabs: { display: 'flex', gap: 32, padding: '0 24px', borderBottom: '1px solid #27272a' },
+  tab: {
+    padding: '16px 4px', background: 'none', border: 'none', borderBottom: '2px solid transparent',
+    color: '#a1a1aa', fontSize: 14, fontWeight: 500, cursor: 'pointer', transition: 'all 0.2s'
+  },
+  tabActive: { color: '#3b82f6', borderBottom: '2px solid #3b82f6' },
+  body: { display: 'flex', flex: 1, overflow: 'hidden' },
+  leftCol: {
+    width: 480, minWidth: 420, padding: 24, overflowY: 'auto', borderRight: '1px solid #27272a',
+  },
+  rightCol: { flex: 1, padding: 0, overflowY: 'auto', background: '#121214' },
+  sectionTitle: { fontSize: 14, fontWeight: 600, color: '#e4e4e7', margin: '0 0 16px' },
+  field: { marginBottom: 16, flex: 1 },
+  grid2: { display: 'flex', gap: 16 },
+  label: { display: 'block', marginBottom: 8, fontSize: 12, color: '#a1a1aa', fontWeight: 500 },
+  req: { color: '#ef4444', marginLeft: 2 },
+  select: {
+    width: '100%', padding: '10px 12px', background: '#27272a', border: '1px solid #3f3f46',
+    borderRadius: 6, color: '#f4f4f5', fontSize: 13, outline: 'none'
+  },
+  inputWrap: { position: 'relative', display: 'flex', alignItems: 'center' },
+  input: {
+    width: '100%', padding: '10px 12px', background: '#27272a', border: '1px solid #3f3f46',
+    borderRadius: 6, color: '#f4f4f5', fontSize: 13, boxSizing: 'border-box', outline: 'none'
+  },
+  suffix: { position: 'absolute', right: 12, color: '#71717a', fontSize: 12, pointerEvents: 'none' },
+  card: { border: '1px solid #27272a', borderRadius: 8, marginBottom: 16, overflow: 'hidden', background: '#18181b' },
+  cardHead: {
+    width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+    padding: '14px 16px', background: '#27272a', border: 'none', cursor: 'pointer',
+  },
+  cardBody: { padding: 16, borderTop: '1px solid #27272a' },
+  divider: { height: 1, background: '#27272a', margin: '8px 0 16px' },
+  calcLine: { fontSize: 13, color: '#e4e4e7', marginBottom: 16, background: '#27272a', padding: '12px 16px', borderRadius: 6 },
+  warn: {
+    marginTop: 16, padding: 12, background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.2)',
+    borderRadius: 6, color: '#fca5a5', fontSize: 12, lineHeight: 1.5,
+  },
+  table: { width: '100%', borderCollapse: 'collapse', fontSize: 13 },
+  th: {
+    padding: '16px', textAlign: 'left', color: '#a1a1aa', fontWeight: 600,
+    borderBottom: '1px solid #27272a', fontSize: 12, whiteSpace: 'nowrap', background: '#121214',
+    position: 'sticky', top: 0, zIndex: 10
+  },
+  td: { padding: '16px', textAlign: 'left', color: '#e4e4e7', borderBottom: '1px solid #27272a', whiteSpace: 'nowrap' },
+};

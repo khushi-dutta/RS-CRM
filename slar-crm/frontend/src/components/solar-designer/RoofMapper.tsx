@@ -4,7 +4,7 @@ import 'leaflet/dist/leaflet.css';
 import 'leaflet-draw/dist/leaflet.draw.css';
 import L from 'leaflet';
 import 'leaflet-draw';
-import { Button, Input, InputNumber, Select, Slider, Typography, Card, Divider, Tag, Tooltip } from 'antd';
+import { Button, Input, Slider, Typography, Card, Tag, Tooltip, Select } from 'antd';
 import { DeleteOutlined, PlusOutlined, ExclamationCircleOutlined, AimOutlined } from '@ant-design/icons';
 import { latlngToMeters, shoelaceAreaM2 } from './PanelLayoutEngine';
 
@@ -23,6 +23,7 @@ export interface RoofSection {
   usableAreaSqFt: number;
   color: string;
   obstructions: LatLng[][];
+  structureType?: 'roof' | 'carport' | 'bike_shelter';
 }
 
 interface RoofMapperProps {
@@ -63,7 +64,6 @@ function DrawControls({ sections, setSections, drawMode, setDrawMode }: {
     if (!drawMode) return;
 
     const isObstruction = drawMode === 'obstruction';
-    const activeSectionIdx = sections.length > 0 ? sections.length - 1 : 0;
     const color = isObstruction ? '#ef4444' : SECTION_COLORS[sections.filter(s => s.obstructions.length === 0 || isObstruction).length % SECTION_COLORS.length];
 
     const handler = new (L as any).Draw.Polygon(map, {
@@ -106,6 +106,7 @@ function DrawControls({ sections, setSections, drawMode, setDrawMode }: {
           usableAreaSqFt: Math.round(areaSqFt * usableFactor),
           color: SECTION_COLORS[sections.length % SECTION_COLORS.length],
           obstructions: [],
+          structureType: 'roof',
         };
         setSections([...sections, newSection]);
       }
@@ -133,7 +134,7 @@ export default function RoofMapper({ address, lat = 28.6139, lng = 77.209, onCha
   const [sections, setSections] = useState<RoofSection[]>([]);
   const [drawMode, setDrawMode] = useState<'roof' | 'obstruction' | null>(null);
   const [searchAddress, setSearchAddress] = useState(address || '');
-  const [mapCenter, setMapCenter] = useState<[number, number]>([lat, lng]);
+  const [mapCenter] = useState<[number, number]>([lat, lng]);
   const [flyTarget, setFlyTarget] = useState<[number, number] | null>(null);
 
   // Propagate changes up
@@ -164,7 +165,7 @@ export default function RoofMapper({ address, lat = 28.6139, lng = 77.209, onCha
     <div className="flex flex-col lg:flex-row gap-4 h-[800px]">
       {/* Left Panel */}
       <div className="w-full lg:w-80 flex-shrink-0 overflow-y-auto space-y-3">
-        <Card size="small" title="Location" className="shadow-sm">
+        <Card size="small" title="📍 Location" className="shadow-sm">
           <div className="flex gap-2">
             <Input
               placeholder="Enter address..."
@@ -202,7 +203,7 @@ export default function RoofMapper({ address, lat = 28.6139, lng = 77.209, onCha
           </div>
           {drawMode && (
             <div className={`mt-2 p-2 rounded text-xs font-medium ${drawMode === 'roof' ? 'bg-blue-50 text-blue-700' : 'bg-red-50 text-red-700'}`}>
-              {drawMode === 'roof' ? 'Click to trace roof corners. Double-click to finish.' : 'Click to trace obstruction. Double-click to finish.'}
+              {drawMode === 'roof' ? '✏️ Click to trace roof corners. Double-click to finish.' : '⚠️ Click to trace obstruction. Double-click to finish.'}
             </div>
           )}
         </Card>
@@ -210,7 +211,7 @@ export default function RoofMapper({ address, lat = 28.6139, lng = 77.209, onCha
         {sections.length > 0 && (
           <div className="space-y-2">
             <Title level={5} className="!mb-2">Roof Sections</Title>
-            {sections.map((sec, idx) => (
+            {sections.map((sec) => (
               <Card key={sec.id} size="small" className="shadow-sm border-l-4" style={{ borderLeftColor: sec.color }}>
                 <div className="flex justify-between items-center mb-2">
                   <Input
@@ -228,6 +229,27 @@ export default function RoofMapper({ address, lat = 28.6139, lng = 77.209, onCha
                   {sec.obstructions.length > 0 && (
                     <Tag color="red" className="text-xs">{sec.obstructions.length} obst.</Tag>
                   )}
+                </div>
+
+                <div className="mb-2">
+                  <Text className="text-xs block mb-1">Structure Type</Text>
+                  <Select
+                    size="small"
+                    value={sec.structureType || 'roof'}
+                    onChange={(val) => {
+                      const updates: any = { structureType: val };
+                      if (val === 'carport' || val === 'bike_shelter') {
+                        updates.tiltDeg = 0;
+                      }
+                      updateSection(sec.id, updates);
+                    }}
+                    className="w-full"
+                    options={[
+                      { label: '🏠 Standard Roof', value: 'roof' },
+                      { label: '🚗 Carport Canopy', value: 'carport' },
+                      { label: '🚲 Bike Shelter', value: 'bike_shelter' },
+                    ]}
+                  />
                 </div>
 
                 <div className="space-y-1">

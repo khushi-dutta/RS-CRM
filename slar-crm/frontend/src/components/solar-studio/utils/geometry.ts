@@ -151,6 +151,14 @@ export function obstructionToPolygon(center: Point2D, radius: number, sides: num
 export function insetPolygonPerEdge(polygon: Point2D[], setbacks: { n: number; e: number; s: number; w: number }): Point2D[] {
   if (polygon.length < 3) return polygon;
   const n = polygon.length;
+
+  let signedArea = 0;
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    signedArea += polygon[i].x * polygon[j].y - polygon[j].x * polygon[i].y;
+  }
+  const rightHandPointsOutward = signedArea > 0;
+
   const result: Point2D[] = [];
 
   for (let i = 0; i < n; i++) {
@@ -163,28 +171,36 @@ export function insetPolygonPerEdge(polygon: Point2D[], setbacks: { n: number; e
     const len1 = Math.hypot(e1x, e1y), len2 = Math.hypot(e2x, e2y);
     if (len1 === 0 || len2 === 0) { result.push({ ...curr }); continue; }
 
-    const n1x = e1y / len1, n1y = -e1x / len1;
-    const n2x = e2y / len2, n2y = -e2x / len2;
+    const rh1x = e1y / len1, rh1y = -e1x / len1;
+    const rh2x = e2y / len2, rh2y = -e2x / len2;
+
+    const out1x = rightHandPointsOutward ? rh1x : -rh1x;
+    const out1y = rightHandPointsOutward ? rh1y : -rh1y;
+    const out2x = rightHandPointsOutward ? rh2x : -rh2x;
+    const out2y = rightHandPointsOutward ? rh2y : -rh2y;
+
+    const in1x = -out1x, in1y = -out1y;
+    const in2x = -out2x, in2y = -out2y;
 
     const getOffset = (nx: number, ny: number) => {
       const dotN = -ny, dotS = ny, dotE = nx, dotW = -nx;
       let offset = 0;
-      if (dotN > 0) offset += dotN * setbacks.n;
-      if (dotS > 0) offset += dotS * setbacks.s;
-      if (dotE > 0) offset += dotE * setbacks.e;
-      if (dotW > 0) offset += dotW * setbacks.w;
+      if (dotN > 0) offset += dotN * (setbacks.n || 0);
+      if (dotS > 0) offset += dotS * (setbacks.s || 0);
+      if (dotE > 0) offset += dotE * (setbacks.e || 0);
+      if (dotW > 0) offset += dotW * (setbacks.w || 0);
       return offset;
     };
 
-    const offset1 = getOffset(n1x, n1y);
-    const offset2 = getOffset(n2x, n2y);
+    const offset1 = getOffset(out1x, out1y);
+    const offset2 = getOffset(out2x, out2y);
 
-    const det = n1x * n2y - n1y * n2x;
+    const det = in1x * in2y - in1y * in2x;
     if (Math.abs(det) < 1e-6) {
-       result.push({ x: curr.x + n1x * offset1, y: curr.y + n1y * offset1 });
+       result.push({ x: curr.x + in1x * offset1, y: curr.y + in1y * offset1 });
     } else {
-       const dx = (offset1 * n2y - offset2 * n1y) / det;
-       const dy = (n1x * offset2 - n1y * offset1) / det;
+       const dx = (offset1 * in2y - offset2 * in1y) / det;
+       const dy = (in1x * offset2 - in1y * offset1) / det;
        result.push({ x: curr.x + dx, y: curr.y + dy });
     }
   }

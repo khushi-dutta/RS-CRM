@@ -5,7 +5,7 @@
 import { useEffect, useRef } from 'react';
 import { Play, Info } from 'lucide-react';
 import { useDesignStore } from '../store/designStore';
-import { calculateSolarPosition } from '../../../utils/solar-calculations';
+import { calculateSolarPosition, estimateTimezoneOffsetMinutes } from '../../../utils/solar-calculations';
 
 const MONTHS = ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
 
@@ -17,14 +17,25 @@ export default function SunPathPanel() {
 
   // Calculate sun position whenever date/time changes
   useEffect(() => {
-    if (!sunSimulation.enabled || !locationData) return;
+    if (!sunSimulation.enabled) return;
 
-    // Get timezone offset (you'll need to fetch this from Timezone API)
-    const timezoneOffsetMinutes = new Date().getTimezoneOffset() * -1;
+    // Fall back to the project default (Delhi) if no location is set yet, so the
+    // simulation still produces a moving sun/shadows.
+    const lat = locationData?.lat ?? 28.6139;
+    const lng = locationData?.lng ?? 77.2090;
+
+    // Timezone offset (minutes east of UTC) AT THE PROJECT SITE — not the
+    // browser. Using the browser offset (the old behaviour) made the sun
+    // position wrong for any project outside the user's own timezone. Prefer a
+    // value supplied with the location data; otherwise estimate it from the
+    // longitude (~15° per hour).
+    const timezoneOffsetMinutes =
+      (locationData as any)?.timezoneOffsetMinutes ??
+      estimateTimezoneOffsetMinutes(lng);
 
     const position = calculateSolarPosition(
-      locationData.lat,
-      locationData.lng,
+      lat,
+      lng,
       sunSimulation.day,
       sunSimulation.month,
       sunSimulation.hour,
@@ -46,6 +57,10 @@ export default function SunPathPanel() {
   ]);
 
   // Animation loop
+  // Animation loop.
+  // We read the LIVE store state each frame via getState() instead of closing
+  // over sunSimulation.hour/minute — otherwise the RAF loop captures a stale
+  // value and time only advances a single step before freezing.
   useEffect(() => {
     if (!sunSimulation.isPlaying) {
       if (animationRef.current) {
@@ -55,58 +70,43 @@ export default function SunPathPanel() {
       return;
     }
 
-    let lastTime = Date.now();
+    // Pace the day: advance 15 sim-minutes every ~120ms of wall time, so a full
+    // sunrise→sunset sweep plays in roughly 6 seconds.
+    const STEP_INTERVAL_MS = 120;
+    let lastStep = Date.now();
+
     const animate = () => {
       const now = Date.now();
-      const delta = now - lastTime;
+      if (now - lastStep >= STEP_INTERVAL_MS) {
+        lastStep = now;
+        const sim = useDesignStore.getState().sunSimulation;
 
-      if (delta >= 33) {
-        // ~30 fps
-        lastTime = now;
+        if (sim.playMode === 'hour') {
+          let newMinute = sim.minute + 15;
+          let newHour = sim.hour;
+          if (newMinute >= 60) { newMinute = 0; newHour += 1; }
 
-        if (sunSimulation.playMode === 'hour') {
-          // Increment by 15 minutes
-          let newMinute = sunSimulation.minute + 15;
-          let newHour = sunSimulation.hour;
-
-          if (newMinute >= 60) {
-            newMinute = 0;
-            newHour += 1;
-          }
-
+          // Full 24-hour cycle so the simulation sweeps through day AND night
+          // (sunrise → noon → sunset → darkness → back to midnight). The sky and
+          // lighting in the 3D view react to the sun dropping below the horizon.
           if (newHour >= 24) {
             newHour = 0;
-            // Stop at end of day
-            store.setSunSimulation({ isPlaying: false });
-            return;
+            newMinute = 0;
           }
-
           store.setSunSimulation({ hour: newHour, minute: newMinute });
         } else {
-          // Month mode: increment day
-          let newDay = sunSimulation.day + 1;
-          const daysInMonth = new Date(
-            new Date().getFullYear(),
-            sunSimulation.month,
-            0
-          ).getDate();
-
+          let newDay = sim.day + 1;
+          const daysInMonth = new Date(new Date().getFullYear(), sim.month, 0).getDate();
           if (newDay > daysInMonth) {
             newDay = 1;
-            let newMonth = sunSimulation.month + 1;
-            if (newMonth > 12) {
-              newMonth = 1;
-              // Stop at end of year
-              store.setSunSimulation({ isPlaying: false });
-              return;
-            }
+            let newMonth = sim.month + 1;
+            if (newMonth > 12) newMonth = 1;
             store.setSunSimulation({ month: newMonth, day: newDay });
           } else {
             store.setSunSimulation({ day: newDay });
           }
         }
       }
-
       animationRef.current = requestAnimationFrame(animate);
     };
 
@@ -115,8 +115,10 @@ export default function SunPathPanel() {
     return () => {
       if (animationRef.current) {
         cancelAnimationFrame(animationRef.current);
+        animationRef.current = null;
       }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sunSimulation.isPlaying, sunSimulation.playMode]);
 
   const handleToggle = () => {
@@ -166,7 +168,7 @@ export default function SunPathPanel() {
             height: 20,
             borderRadius: 10,
             border: 'none',
-            background: sunSimulation.enabled ? '#3b82f6' : '#2a2d3a',
+            background: sunSimulation.enabled ? '#171717' : '#2a2d3a',
             position: 'relative',
             cursor: 'pointer',
             transition: 'background 0.2s',
@@ -245,7 +247,7 @@ export default function SunPathPanel() {
               <button
                 onClick={handlePlayMonth}
                 style={{
-                  background: sunSimulation.isPlaying && sunSimulation.playMode === 'month' ? '#3b82f6' : '#2a2d3a',
+                  background: sunSimulation.isPlaying && sunSimulation.playMode === 'month' ? '#171717' : '#2a2d3a',
                   border: 'none',
                   borderRadius: 4,
                   padding: 6,
@@ -264,7 +266,7 @@ export default function SunPathPanel() {
                 <span
                   key={i}
                   style={{
-                    color: sunSimulation.month === i + 1 ? '#f59e0b' : '#475569',
+                    color: sunSimulation.month === i + 1 ? '#f59e0b' : '#404040',
                     fontSize: 10,
                     fontWeight: sunSimulation.month === i + 1 ? 600 : 400,
                   }}
@@ -331,7 +333,7 @@ export default function SunPathPanel() {
               <button
                 onClick={handlePlayHour}
                 style={{
-                  background: sunSimulation.isPlaying && sunSimulation.playMode === 'hour' ? '#3b82f6' : '#2a2d3a',
+                  background: sunSimulation.isPlaying && sunSimulation.playMode === 'hour' ? '#171717' : '#2a2d3a',
                   border: 'none',
                   borderRadius: 4,
                   padding: 6,
@@ -350,7 +352,7 @@ export default function SunPathPanel() {
                 <span
                   key={h}
                   style={{
-                    color: '#475569',
+                    color: '#404040',
                     fontSize: 10,
                   }}
                 >
@@ -372,7 +374,7 @@ export default function SunPathPanel() {
             </div>
             {sunSimulation.sunElevation <= 0 && (
               <div style={{ color: '#ef4444', fontSize: 10, marginTop: 4 }}>
-                 Sun below horizon
+                ⚠ Sun below horizon
               </div>
             )}
           </div>

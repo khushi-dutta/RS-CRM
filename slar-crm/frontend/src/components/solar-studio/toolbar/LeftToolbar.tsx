@@ -8,12 +8,13 @@ import type { ToolType } from '../store/types';
 import { 
   MousePointer2, Box, Layers, Grid, Cpu, Shuffle, Cable, 
   Sun, SunDim, Ruler, Crosshair, MessageSquare,
-  Hexagon, Triangle, Edit3, PenTool,
+  Hexagon, Triangle, Edit3, PenTool, Car, Bike,
   Circle, Square, GripHorizontal, MoreHorizontal, Menu, List, TreePine, 
   Database, Satellite, Factory, Building, Droplet, ArrowUpToLine, HelpCircle, Wind,
-  Plus, Minus, PlusSquare
+  Plus, Minus, PlusSquare, Eye, EyeOff, Navigation, DoorOpen, DoorClosed, AppWindow, Lightbulb
 } from 'lucide-react';
 import WireSizeCalculatorModal from '../panels/WireSizeCalculatorModal';
+import AutoStringModal from '../panels/AutoStringModal';
 
 interface ToolDef {
   id: string;
@@ -30,8 +31,11 @@ const TOOLS: (ToolDef | 'divider')[] = [
     sub: [
       { icon: <Hexagon size={14} />, label: 'Flat Roof', tool: 'model_flat', shortcut: 'P' },
       { icon: <Triangle size={14} />, label: 'Pitched Roof', tool: 'model_pitch', shortcut: 'R' },
+      { icon: <Square size={14} />, label: 'Ground', tool: 'model_ground', shortcut: 'G' },
       { icon: <Edit3 size={14} />, label: 'Draw Face', tool: 'model_draw', shortcut: 'Shift + F' },
-      { icon: <PenTool size={14} />, label: 'Pen Tool', tool: 'model_draw', shortcut: 'Shift + A' }, // Assuming Pen Tool maps to drawing
+      { icon: <PenTool size={14} />, label: 'Pen Tool', tool: 'model_draw', shortcut: 'Shift + A' },
+      { icon: <Car size={14} />, label: 'Carport', tool: 'model_carport', shortcut: 'C' },
+      { icon: <Bike size={14} />, label: 'Bike Shelter', tool: 'model_bike_shelter', shortcut: 'B' },
     ],
   },
   {
@@ -54,9 +58,15 @@ const TOOLS: (ToolDef | 'divider')[] = [
       { icon: <Satellite size={14} />, label: 'Dish', tool: 'obstruction_dish' },
       { icon: <Factory size={14} />, label: 'Chimney', tool: 'obstruction_chimney' },
       { icon: <Building size={14} />, label: 'Building', tool: 'obstruction_building' },
+      { icon: <Navigation size={14} />, label: 'Road', tool: 'obstruction_road' },
+      { icon: <DoorOpen size={14} />, label: 'Fence', tool: 'obstruction_gate' },
+      { icon: <DoorClosed size={14} />, label: 'Door', tool: 'obstruction_door' },
+      { icon: <AppWindow size={14} />, label: 'Window', tool: 'obstruction_window' },
+      { icon: <Lightbulb size={14} />, label: 'Street Light', tool: 'obstruction_light' },
       { icon: <Droplet size={14} />, label: 'Solar WH', tool: 'obstruction_solar_wh' },
       { icon: <List size={14} />, label: 'Ladder', tool: 'obstruction_ladder' },
-      { icon: <Wind size={14} />, label: 'Windmill', tool: 'obstruction_windmill' },
+      { icon: <Car size={14} />, label: 'Car (EV/SUV)', tool: 'obstruction_car' },
+      { icon: <Bike size={14} />, label: 'Motorcycle', tool: 'obstruction_motorcycle' },
       { icon: <ArrowUpToLine size={14} />, label: 'Elevated', tool: 'obstruction_elevated' },
       { icon: <HelpCircle size={14} />, label: 'Other', tool: 'obstruction_other' },
     ],
@@ -72,26 +82,53 @@ const TOOLS: (ToolDef | 'divider')[] = [
   { id: 'inverter', icon: <Cpu size={18} strokeWidth={1.5} />, label: 'Inverter', tool: 'component_inverter' },
   { id: 'stringing', icon: <Shuffle size={18} strokeWidth={1.5} />, label: 'Auto Stringing', tool: 'autostring' as any },
   { id: 'wire_size', icon: <Cable size={18} strokeWidth={1.5} />, label: 'Wire Size Calculator', tool: 'wire_size' },
-  { id: 'irradiance_map', icon: <Sun size={18} strokeWidth={1.5} />, label: 'Irradiance Map', tool: 'irradiance_map' },
-  { id: 'solar_access', icon: <SunDim size={18} strokeWidth={1.5} />, label: 'Solar Access', tool: 'solar_access' },
+  {
+    id: 'irradiance_map',
+    icon: <Sun size={18} strokeWidth={1.5} />,
+    label: 'Irradiance Map',
+    sub: [
+      { icon: <Eye size={14} />, label: 'Show', tool: 'irradiance_show' as any },
+      { icon: <EyeOff size={14} />, label: 'Hide', tool: 'irradiance_hide' as any },
+    ]
+  },
+  {
+    id: 'solar_access',
+    icon: <SunDim size={18} strokeWidth={1.5} />,
+    label: 'Solar Access',
+    sub: [
+      { icon: <Eye size={14} />, label: 'Show', tool: 'solar_show' as any },
+      { icon: <EyeOff size={14} />, label: 'Hide', tool: 'solar_hide' as any },
+    ]
+  },
   { id: 'dimension', icon: <Ruler size={18} strokeWidth={1.5} />, label: 'Dimension', tool: 'dimension' },
   { id: 'lasso', icon: <Crosshair size={18} strokeWidth={1.5} />, label: 'Lasso Tool', tool: 'lasso' },
   { id: 'text', icon: <MessageSquare size={18} strokeWidth={1.5} />, label: 'Text Box', tool: 'text_block' },
 ];
 
 export default function LeftToolbar() {
-  const { activeTool, setActiveTool, showIrradianceMap, setShowIrradianceMap, solarAccessRun, setSolarAccessRun } = useDesignStore();
+  const { activeTool, setActiveTool, showIrradianceMap, setShowIrradianceMap, solarAccessRun, setSolarAccessRun, runSolarAnalysis, solarAccess, solarAccessStale, setMobileDrawer } = useDesignStore();
   const [openSub, setOpenSub] = useState<string | null>(null);
   const [hoveredTool, setHoveredTool] = useState<string | null>(null);
   const [isWireSizeModalOpen, setIsWireSizeModalOpen] = useState(false);
+  const [isAutoStringModalOpen, setIsAutoStringModalOpen] = useState(false);
 
   const handleClick = (tool: ToolDef) => {
     if (tool.sub) {
       setOpenSub(openSub === tool.id ? null : tool.id);
     } else if (tool.id === 'stringing') {
-      useDesignStore.getState().autoStringModules();
+      setIsAutoStringModalOpen(true);
     } else if (tool.id === 'wire_size') {
       setIsWireSizeModalOpen(true);
+    } else if (tool.id === 'irradiance_map') {
+      const turningOn = !showIrradianceMap;
+      setShowIrradianceMap(turningOn);
+      if (turningOn && (Object.keys(solarAccess).length === 0 || solarAccessStale)) runSolarAnalysis();
+      setOpenSub(null);
+    } else if (tool.id === 'solar_access') {
+      const turningOn = !solarAccessRun;
+      setSolarAccessRun(turningOn);
+      if (turningOn && (Object.keys(solarAccess).length === 0 || solarAccessStale)) runSolarAnalysis();
+      setOpenSub(null);
     } else if (tool.tool) {
       setActiveTool(tool.tool);
       setOpenSub(null);
@@ -100,13 +137,40 @@ export default function LeftToolbar() {
 
   const handleSubClick = (subTool: ToolType) => {
     // Handle special analysis tools
+    const sTool = subTool as string;
+    if (sTool === 'irradiance_show') {
+      setShowIrradianceMap(true);
+      if (Object.keys(solarAccess).length === 0 || solarAccessStale) runSolarAnalysis();
+      setOpenSub(null);
+      return;
+    }
+    if (sTool === 'irradiance_hide') {
+      setShowIrradianceMap(false);
+      setOpenSub(null);
+      return;
+    }
+    if (sTool === 'solar_show') {
+      setSolarAccessRun(true);
+      if (Object.keys(solarAccess).length === 0 || solarAccessStale) runSolarAnalysis();
+      setOpenSub(null);
+      return;
+    }
+    if (sTool === 'solar_hide') {
+      setSolarAccessRun(false);
+      setOpenSub(null);
+      return;
+    }
     if (subTool === 'irradiance_map') {
-      setShowIrradianceMap(!showIrradianceMap);
+      const turningOn = !showIrradianceMap;
+      setShowIrradianceMap(turningOn);
+      if (turningOn && (Object.keys(solarAccess).length === 0 || solarAccessStale)) runSolarAnalysis();
       setOpenSub(null);
       return;
     }
     if (subTool === 'solar_access') {
-      setSolarAccessRun(!solarAccessRun);
+      const turningOn = !solarAccessRun;
+      setSolarAccessRun(turningOn);
+      if (turningOn && (Object.keys(solarAccess).length === 0 || solarAccessStale)) runSolarAnalysis();
       setOpenSub(null);
       return;
     }
@@ -116,6 +180,8 @@ export default function LeftToolbar() {
   };
 
   const isActive = (tool: ToolDef) => {
+    if (tool.id === 'irradiance_map') return showIrradianceMap;
+    if (tool.id === 'solar_access') return solarAccessRun;
     if (tool.tool && tool.tool === activeTool) return true;
     if (tool.sub) {
       // Check if any sub-tool is active
@@ -129,6 +195,11 @@ export default function LeftToolbar() {
   };
 
   const isSubActive = (subTool: ToolType) => {
+    const sTool = subTool as string;
+    if (sTool === 'irradiance_show') return showIrradianceMap;
+    if (sTool === 'irradiance_hide') return !showIrradianceMap;
+    if (sTool === 'solar_show') return solarAccessRun;
+    if (sTool === 'solar_hide') return !solarAccessRun;
     if (subTool === 'irradiance_map') return showIrradianceMap;
     if (subTool === 'solar_access') return solarAccessRun;
     return activeTool === subTool;
@@ -136,6 +207,13 @@ export default function LeftToolbar() {
 
   return (
     <div className="studio-left-toolbar">
+      <button
+        className="mobile-drawer-close"
+        onClick={() => setMobileDrawer(null)}
+        aria-label="Close tools"
+      >
+        &times;
+      </button>
       {TOOLS.map((item, idx) => {
         if (item === 'divider') return <div key={`d-${idx}`} className="tool-divider" />;
         const tool = item as ToolDef;
@@ -161,10 +239,10 @@ export default function LeftToolbar() {
               <div className="tool-submenu">
                 {tool.sub.map(s => (
                   <button
-                    key={s.tool}
+                    key={s.label}
                     className={`tool-submenu-item ${isSubActive(s.tool) ? 'active' : ''}`}
                     onClick={() => handleSubClick(s.tool)}
-                    style={isSubActive(s.tool) ? { background: 'rgba(59, 130, 246, 0.15)', color: '#60a5fa' } : {}}
+                    style={isSubActive(s.tool) ? { background: 'rgba(59, 130, 246, 0.15)', color: '#404040' } : {}}
                   >
                     <span style={{ display: 'flex', alignItems: 'center' }}>{s.icon}</span>
                     <span style={{ flex: 1, textAlign: 'left', marginLeft: 8 }}>{s.label}</span>
@@ -182,6 +260,11 @@ export default function LeftToolbar() {
         isOpen={isWireSizeModalOpen}
         onClose={() => setIsWireSizeModalOpen(false)}
       />
+      
+      {/* Auto String Modal */}
+      {isAutoStringModalOpen && (
+        <AutoStringModal onClose={() => setIsAutoStringModalOpen(false)} />
+      )}
     </div>
   );
 }

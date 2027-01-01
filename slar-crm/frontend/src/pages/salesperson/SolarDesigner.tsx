@@ -28,6 +28,7 @@ import { api } from '../../lib/api';
 import { generateSLDConfiguration, SLDConfiguration } from '../../utils/sld-calculator';
 import SLDViewer from '../../components/solar-designer/SLDViewer';
 import { errorText, saveFile } from '../../lib/documents';
+import type { DesignSummary } from '../../components/solar-studio/store/designStore';
 import { useShareProposal } from '../../components/proposal/useShareProposal';
 
 const { Title, Text } = Typography;
@@ -106,6 +107,8 @@ const INVERTERS: LocalInverter[] = [
 ];
 
 const panelBrands = [...new Set(PANELS.map(p => p.brand))];
+/** An inverter can take somewhat more panel power than its own rating. */
+const MAX_DC_PER_AC = 1.3;
 const inverterBrands = [...new Set(INVERTERS.map(i => i.brand))];
 
 function fmt(n: number) { return `₹${n.toLocaleString('en-IN')}`; }
@@ -202,6 +205,7 @@ export default function SolarDesigner() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const leadId = searchParams.get('leadId');
+  const designId = searchParams.get('designId');
   const [step, setStep] = useState(0);
 
   const { data: leadData } = useQuery({
@@ -211,6 +215,20 @@ export default function SolarDesigner() {
   });
 
   const address = leadData?.address || leadData?.city || '';
+
+  // A design made in the 3D studio
+  const { data: studioDesign, isError: designFailed } = useQuery({
+    queryKey: ['studio-design', designId],
+    queryFn: () => api.get(`/solar-projects/${designId}`).then((r) => r.data.data.project as {
+      id: string; name: string; lat: number; lng: number; designData: { summary?: DesignSummary };
+    }),
+    enabled: !!designId,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
+  const design = studioDesign?.designData.summary?.panelCount ? studioDesign.designData.summary : null;
+  const studioLink = `/studio${designId ? `/${designId}` : ''}${leadId ? `?leadId=${leadId}` : ''}`;
 
   const [state, setState] = useState<ProposalState>({
     roofSections: [], address, lat: 28.6139, lng: 77.2090,
@@ -257,7 +275,7 @@ export default function SolarDesigner() {
     }
   };
 
-  const { data: proposalConfig } = useQuery({
+  const { data: proposalConfig, isFetched: proposalSettled } = useQuery({
     queryKey: ['proposal-config'],
     queryFn: () => api.get('/solar-engine/proposal-config').then((r) => r.data.data),
   });
@@ -286,12 +304,32 @@ export default function SolarDesigner() {
   const filteredPanels = livePanels.filter((p: any) => p.brand === state.panelBrand);
   const filteredInverters = liveInverters.filter((i: any) => i.brand === state.inverterBrand);
 
+  // Take over the size and panel of the 3D design, once it and the price list are both here
+  const designTaken = useRef<string | null>(null);
+  useEffect(() => {
+    if (!studioDesign || !design || !proposalSettled || designTaken.current === studioDesign.id) return;
+    designTaken.current = studioDesign.id;
+    const wattage = design.panel?.wattage ?? 540;
+    const panel =
+      livePanels.find((p: any) => p.brand === design.panel?.brand && p.model === design.panel?.model) ??
+      [...livePanels].sort((a: any, b: any) => Math.abs(a.wattage - wattage) - Math.abs(b.wattage - wattage))[0];
+    const bySize = [...liveInverters].sort((a: any, b: any) => a.capacityKw - b.capacityKw);
+    const inverter = bySize.find((i: any) => i.capacityKw * MAX_DC_PER_AC >= design.systemKw) ?? bySize[bySize.length - 1];
+    set({
+      inverterBrand: inverter.brand, inverterModel: inverter.model,
+      systemKw: design.systemKw, panelBrand: panel.brand, panelModel: panel.model,
+      lat: studioDesign.lat, lng: studioDesign.lng,
+    });
+    setLocationConfirmed(true);
+    setStep(1);
+  }, [studioDesign, design, proposalSettled, livePanels, liveInverters]);
+
   // ─── Auto-calculations ────────────────────────────────────────────────────
 
   useEffect(() => {
     const { systemKw, tariff } = state;
     // Panel count
-    const panelCount = Math.ceil(systemKw * 1000 / selectedPanel.wattage);
+    const panelCount = Math.ceil(systemKw * 1000 / selectedPanel.wattage - 1e-6); // 6.6 kW of 550 W is 12 panels, not 13
     // Annual generation: Delhi default 5.5 PSH, 80% PR
     const annualKwh = Math.round(systemKw * 5.5 * 0.80 * 365);
     const annualSavings = Math.round(annualKwh * tariff);
@@ -499,9 +537,9 @@ export default function SolarDesigner() {
             {/* System size slider */}
             <Form.Item label={<span>System Size <strong>{fmtKw(state.systemKw)}</strong></span>} className="!mb-1">
               <div className="flex gap-3 items-center">
-                <Slider min={1} max={25} step={0.5} value={state.systemKw} className="flex-1"
+                <Slider min={1} max={Math.max(25, Math.ceil(design?.systemKw ?? 0))} step={0.5} value={state.systemKw} className="flex-1"
                   onChange={v => set({ systemKw: v })} />
-                <InputNumber min={1} max={25} step={0.5} value={state.systemKw} className="w-24"
+                <InputNumber min={1} max={Math.max(25, Math.ceil(design?.systemKw ?? 0))} step={0.5} value={state.systemKw} className="w-24"
                   onChange={v => set({ systemKw: v || 1 })} />
               </div>
             </Form.Item>
@@ -567,7 +605,7 @@ export default function SolarDesigner() {
               </div>
             </div>
 
-            <Button type="primary" block size="large" icon={<ReloadOutlined />} onClick={runLayout}>
+            <Button type="primary" block size="large" icon={<ReloadOutlined />} onClick={runLayout} disabled={state.roofSections.length === 0}>
               Auto-Layout {state.panelCount} Panels on Roof
             </Button>
 
@@ -614,6 +652,33 @@ export default function SolarDesigner() {
               </div>
             </div>
           }>
+          {design && state.roofSections.length === 0 ? (
+            <div className="min-h-96 flex flex-col items-center justify-center gap-3 text-center p-6">
+              <Text strong className="text-lg">{design.panelCount} panels · {design.systemKw.toFixed(2)} kW</Text>
+              <Text type="secondary">
+                {design.panel ? `${design.panel.brand} ${design.panel.model}, ` : ''}from the 3D design &ldquo;{studioDesign?.name}&rdquo;
+              </Text>
+              {(state.panelCount !== design.panelCount || selectedPanel.model !== design.panel?.model) && (
+                <Alert
+                  type="warning"
+                  showIcon
+                  className="text-left max-w-md"
+                  message="This proposal differs from the 3D design"
+                  description={`It is priced for ${state.panelCount} × ${selectedPanel.brand} ${selectedPanel.model} (${selectedPanel.wattage} W). Check that the panel and system size are what you want to sell.`}
+                />
+              )}
+              {selectedInverter.capacityKw * MAX_DC_PER_AC < state.systemKw && (
+                <Alert
+                  type="warning"
+                  showIcon
+                  className="text-left max-w-md"
+                  message="The inverter is too small for this system"
+                  description={`The price includes one ${selectedInverter.capacityKw} kW inverter for ${state.systemKw.toFixed(2)} kW of panels. Choose a bigger one before you quote.`}
+                />
+              )}
+              <Button onClick={() => navigate(studioLink)}>Edit in 3D Studio</Button>
+            </div>
+          ) : (
           <Suspense fallback={<div className="h-96 flex items-center justify-center"><Spin /></div>}>
             <Solar3DViewer
               roofSections={state.roofSections}
@@ -623,6 +688,7 @@ export default function SolarDesigner() {
               showShading={state.showShading}
             />
           </Suspense>
+          )}
         </Card>
       </Col>
 
@@ -997,14 +1063,19 @@ export default function SolarDesigner() {
             {leadData?.name ? `For: ${leadData.name} · ${address}` : leadId ? 'Loading lead details...' : 'Not linked to a lead'}
           </Text>
         </div>
-        <div className="flex gap-2">
+        <div className="flex gap-2 items-center flex-wrap justify-end">
+          <Button onClick={() => navigate(studioLink)}>Open 3D Studio</Button>
           {state.panelCount > 0 && <Tag color="blue" className="text-sm px-3 py-1">{state.panelCount} Panels</Tag>}
           {state.systemKw > 0 && <Tag color="green" className="text-sm px-3 py-1">{fmtKw(state.systemKw)}</Tag>}
           {state.netCost > 0 && <Tag color="purple" className="text-sm px-3 py-1">{fmt(state.netCost)}</Tag>}
         </div>
       </div>
 
-      <Steps current={step} onChange={setStep} items={steps.map((s, i) => ({ title: s.title, icon: s.icon, disabled: i > 1 && state.roofSections.length === 0 }))} className="mb-2" />
+      <Steps current={step} onChange={setStep} items={steps.map((s, i) => ({ title: s.title, icon: s.icon, disabled: i > 1 && state.roofSections.length === 0 && !design }))} className="mb-2" />
+
+      {(designFailed || (studioDesign && !design)) && (
+        <Alert type="warning" showIcon message="The 3D design could not be used here. Open it in the 3D Studio and check that it has panels." />
+      )}
 
       {steps[step].content}
 
@@ -1023,7 +1094,7 @@ export default function SolarDesigner() {
       {/* Location Modal Popup */}
       <Modal
         title="Where are we installing?"
-        open={!locationConfirmed}
+        open={!locationConfirmed && (!designId || designFailed || (!!studioDesign && !design))}
         onCancel={() => {}}
         closable={false}
         maskClosable={false}
@@ -1062,6 +1133,9 @@ export default function SolarDesigner() {
         </div>
         <Button type="primary" size="large" block icon={<ArrowRightOutlined />} onClick={() => setLocationConfirmed(true)}>
           Confirm Location & Start Mapping
+        </Button>
+        <Button type="link" block className="mt-2" onClick={() => navigate(studioLink)}>
+          Or design the whole system in the 3D Studio
         </Button>
       </Modal>
     </div>

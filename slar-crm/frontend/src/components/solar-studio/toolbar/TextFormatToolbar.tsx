@@ -16,12 +16,13 @@ export default function TextFormatToolbar() {
   };
 
   return (
-    <div style={{
+    <div className="text-format-toolbar" style={{
       position: 'absolute',
       top: 12,
       left: '50%',
       transform: 'translateX(-50%)',
       zIndex: 100,
+      maxWidth: 'calc(100vw - 24px)',
       background: '#1a1d27ee',
       border: '1px solid #2a2d3a',
       borderRadius: 6,
@@ -33,6 +34,7 @@ export default function TextFormatToolbar() {
       fontSize: 12,
       boxShadow: '0 4px 6px rgba(0,0,0,0.3)',
       backdropFilter: 'blur(4px)',
+      overflowX: 'auto',
     }}>
       {/* Size */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -77,8 +79,8 @@ export default function TextFormatToolbar() {
         <button
           onClick={() => handleUpdate({ isBold: !tb.isBold })}
           style={{
-            padding: 4, borderRadius: 4, background: tb.isBold ? '#3b82f6' : 'transparent',
-            border: '1px solid', borderColor: tb.isBold ? '#3b82f6' : '#2a2d3a', color: 'white',
+            padding: 4, borderRadius: 4, background: tb.isBold ? '#171717' : 'transparent',
+            border: '1px solid', borderColor: tb.isBold ? '#171717' : '#2a2d3a', color: 'white',
             cursor: 'pointer'
           }}
         >
@@ -87,8 +89,8 @@ export default function TextFormatToolbar() {
         <button
           onClick={() => handleUpdate({ isItalic: !tb.isItalic })}
           style={{
-            padding: 4, borderRadius: 4, background: tb.isItalic ? '#3b82f6' : 'transparent',
-            border: '1px solid', borderColor: tb.isItalic ? '#3b82f6' : '#2a2d3a', color: 'white',
+            padding: 4, borderRadius: 4, background: tb.isItalic ? '#171717' : 'transparent',
+            border: '1px solid', borderColor: tb.isItalic ? '#171717' : '#2a2d3a', color: 'white',
             cursor: 'pointer'
           }}
         >

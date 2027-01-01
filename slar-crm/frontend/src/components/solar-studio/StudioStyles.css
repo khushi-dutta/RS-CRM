@@ -2,6 +2,18 @@
    Solar Design Studio — Styles (Apple/Tesla Aesthetic)
    ============================================================================= */
 
+/* Scoped border-box reset. The full-width bars (top bar, canvas bottom bar,
+   left toolbar) add horizontal padding on top of a 100%/fixed width and assume
+   border-box. A third-party reset (MUI/antd) flips the default back to
+   content-box, which made those bars render wider than their container and
+   overflow/clip their right-hand controls. Enforce border-box for the studio. */
+.studio-container,
+.studio-container *,
+.studio-container *::before,
+.studio-container *::after {
+  box-sizing: border-box;
+}
+
 .studio-container {
   display: flex;
   flex-direction: column;
@@ -34,7 +46,7 @@
   min-height: 52px;
   width: 100%;
   padding: 0 16px;
-  background: #0f172a;
+  background: #000000;
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
   z-index: 100;
 }
@@ -43,18 +55,35 @@
   display: flex;
   align-items: center;
   gap: 16px;
+  flex-shrink: 0;
 }
 
 .studio-topbar-center {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
 }
 
+/* The action group is allowed to shrink below its content width and scroll
+   horizontally instead of overflowing/clipping the top bar. Without this the
+   right-hand buttons (Save, undo, redo …) get cut off on any viewport narrower
+   than the full toolbar (tablets, phones, and even ~1440px laptops). */
 .studio-topbar-right {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;            /* Firefox */
+  -webkit-overflow-scrolling: touch;
+}
+.studio-topbar-right::-webkit-scrollbar {
+  display: none;                    /* WebKit */
+}
+.studio-topbar-right > * {
+  flex-shrink: 0;                   /* keep each control its natural size */
 }
 
 .studio-title {
@@ -82,7 +111,7 @@
 }
 
 .view-btn.active {
-  background: #3b82f6;
+  background: #171717;
   color: white;
   box-shadow: 0 2px 12px rgba(59, 130, 246, 0.4);
 }
@@ -133,7 +162,7 @@
   width: 50px;
   min-width: 50px;
   height: 100%;
-  background: #0f172a;
+  background: #000000;
   border-right: 1px solid rgba(255, 255, 255, 0.1);
   padding: 6px 4px;
   gap: 2px;
@@ -163,7 +192,7 @@
 
 .tool-btn.active {
   background: rgba(59, 130, 246, 0.15);
-  color: #60a5fa;
+  color: #404040;
   border-color: rgba(59, 130, 246, 0.3);
   box-shadow: inset 0 0 0 1px rgba(59, 130, 246, 0.2);
 }
@@ -261,7 +290,7 @@
   top: 12px;
   left: 50%;
   transform: translateX(-50%);
-  background: #3b82f6dd;
+  background: #171717dd;
   color: white;
   padding: 6px 16px;
   border-radius: 20px;
@@ -283,7 +312,7 @@
   width: 340px;
   min-width: 340px;
   height: 100%;
-  background: #0f172a;
+  background: #000000;
   border-left: 1px solid rgba(255, 255, 255, 0.1);
   display: flex;
   flex-direction: column;
@@ -360,7 +389,7 @@
 }
 
 .panel-input:focus {
-  border-color: #3b82f6;
+  border-color: #171717;
   background: rgba(0, 0, 0, 0.4);
   box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
 }
@@ -379,7 +408,7 @@
 }
 
 .panel-input-sm:focus {
-  border-color: #3b82f6;
+  border-color: #171717;
   background: rgba(0, 0, 0, 0.4);
 }
 
@@ -396,11 +425,11 @@
 }
 
 .panel-select:focus {
-  border-color: #3b82f6;
+  border-color: #171717;
 }
 
 .panel-select option {
-  background: #1e293b;
+  background: #171717;
   color: #f8fafc;
 }
 
@@ -423,12 +452,12 @@
 
 .panel-btn.active {
   background: rgba(59, 130, 246, 0.15);
-  color: #60a5fa;
+  color: #404040;
   border-color: rgba(59, 130, 246, 0.3);
 }
 
 .panel-btn-primary {
-  background: #3b82f6;
+  background: #171717;
   border-color: #2563eb;
   color: white;
 }
@@ -467,7 +496,7 @@
 }
 
 .quick-az-btn:hover, .quick-az-btn.active {
-  background: #3b82f6;
+  background: #171717;
   color: white;
   border-color: #2563eb;
   box-shadow: 0 2px 8px rgba(59, 130, 246, 0.3);
@@ -655,7 +684,7 @@
 }
 
 .layer-checkbox input[type="checkbox"] {
-  accent-color: #3b82f6;
+  accent-color: #171717;
   width: 16px;
   height: 16px;
 }
@@ -716,9 +745,9 @@
 }
 
 .tree-model-card.selected {
-  border-color: #3b82f6;
+  border-color: #171717;
   background: rgba(59, 130, 246, 0.15);
-  color: #60a5fa;
+  color: #404040;
   box-shadow: 0 4px 12px rgba(59, 130, 246, 0.2);
 }
 
@@ -752,12 +781,12 @@
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
   max-height: 90vh;
   overflow: auto;
-  border: 1px solid #1e293b;
+  border: 1px solid #171717;
 }
 
 .modal-header {
   padding: 20px 24px;
-  border-bottom: 1px solid #1e293b;
+  border-bottom: 1px solid #171717;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -787,10 +816,591 @@
 }
 
 .modal-footer {
-  border-top: 1px solid #1e293b;
+  border-top: 1px solid #171717;
   padding: 16px 24px;
   display: flex;
   justify-content: flex-end;
   gap: 12px;
   background: #0a0c10;
+}
+
+/* Custom Toggle Switch */
+.switch { position: relative; display: inline-block; width: 34px; height: 20px; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: #262626; transition: .4s; border-radius: 20px; }
+.slider:before { position: absolute; content: ""; height: 16px; width: 16px; left: 2px; bottom: 2px; background-color: white; transition: .4s; border-radius: 50%; }
+input:checked + .slider { background-color: #f1f5f9; }
+input:checked + .slider:before { transform: translateX(14px); background-color: #000000; }
+
+
+/* =============================================================================
+   Module Selector Modal
+============================================================================= */
+.module-selector-modal {
+  width: 650px;
+  background: #0a0a0a;
+  border: 1px solid #262626;
+  border-radius: 8px;
+  overflow: hidden;
+  color: #f1f5f9;
+  display: flex;
+  flex-direction: column;
+}
+
+.module-selector-header {
+  display: flex;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid #262626;
+  align-items: center;
+}
+.module-selector-header h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.module-close-btn {
+  background: transparent;
+  border: none;
+  color: #a3a3a3;
+  cursor: pointer;
+  padding: 4px;
+}
+.module-close-btn:hover {
+  color: #fff;
+}
+
+.module-selector-filters {
+  display: flex;
+  gap: 16px;
+  padding: 12px 20px;
+  border-bottom: 1px solid #262626;
+  background: #000000;
+}
+.module-filter-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.module-filter-group label {
+  font-size: 12px;
+  color: #a3a3a3;
+}
+.module-filter-search {
+  flex: 1;
+}
+.module-search-input {
+  display: flex;
+  align-items: center;
+  background: #171717;
+  border: 1px solid #262626;
+  border-radius: 4px;
+  padding: 0 10px;
+  gap: 8px;
+}
+.module-search-input input {
+  background: transparent;
+  border: none;
+  color: #fff;
+  padding: 8px 0;
+  outline: none;
+  flex: 1;
+}
+.module-watt-input {
+  width: 80px;
+  background: #171717;
+  border: 1px solid #262626;
+  color: #fff;
+  border-radius: 4px;
+  padding: 8px 8px;
+  outline: none;
+}
+
+.module-selector-list {
+  max-height: 450px;
+  overflow-y: auto;
+  background: #000000;
+}
+.module-list-section-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #a3a3a3;
+  text-transform: uppercase;
+  padding: 12px 20px 8px;
+}
+.module-row {
+  display: flex;
+  align-items: center;
+  padding: 12px 20px;
+  border-bottom: 1px solid #171717;
+  cursor: pointer;
+  gap: 12px;
+}
+.module-row:hover {
+  background: #171717;
+}
+.module-row-active {
+  background: #262626;
+}
+
+.module-fav-btn {
+  background: transparent;
+  border: none;
+  color: #525252;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  padding: 4px;
+}
+.module-fav-btn.active {
+  color: #fbbf24;
+}
+
+.module-row-make {
+  width: 140px;
+  font-weight: 600;
+}
+.module-row-model {
+  flex: 1;
+  color: #a3a3a3;
+}
+.module-row-watt {
+  width: 60px;
+  text-align: right;
+  font-weight: 500;
+  color: #10b981;
+}
+
+.module-row-datasheet {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: #fff;
+  text-decoration: none;
+  font-size: 12px;
+  padding: 4px 8px;
+  background: #262626;
+  border-radius: 4px;
+}
+.module-row-datasheet:hover {
+  background: #404040;
+}
+.module-row-datasheet-empty {
+  opacity: 0.3;
+  background: transparent;
+}
+
+.module-list-empty {
+  padding: 32px;
+  text-align: center;
+  color: #737373;
+}
+
+
+/* ─── Floating text-format toolbar ──────────────────────────────────────────
+   Constrained to the viewport (maxWidth set inline) and scrolls horizontally on
+   narrow screens so its fields never spill off either edge. */
+.text-format-toolbar {
+  flex-wrap: nowrap;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.text-format-toolbar::-webkit-scrollbar {
+  display: none;
+}
+.text-format-toolbar > * {
+  flex-shrink: 0;
+}
+
+/* =============================================================================
+   MOBILE RESPONSIVENESS
+   -----------------------------------------------------------------------------
+   The studio is a desktop-first layout (fixed left toolbar + flexible canvas +
+   fixed right panel). The rules below progressively adapt it for tablets and
+   phones (Android + iOS) without changing desktop behaviour.
+
+   Strategy:
+     • Desktop (> 900px): unchanged.
+     • Mobile (<= 900px): the left toolbar and right panel become slide-in
+       overlay drawers, toggled from a fixed bottom navigation bar. The canvas
+       fills the whole screen. Modals go full-width. Touch targets grow.
+   ============================================================================= */
+
+/* Elements that only matter on mobile are hidden on desktop by default */
+.studio-mobile-nav,
+.studio-mobile-backdrop,
+.mobile-drawer-close,
+.mobile-drawer-close-inline {
+  display: none;
+}
+
+/* Honour the iOS safe-area so the layout isn't hidden behind notches/home bar */
+.studio-container {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  /* Use dynamic viewport height where supported so mobile browser chrome
+     (address bar) doesn't cause the layout to be clipped or scroll. */
+  height: 100vh;
+  height: 100dvh;
+}
+
+/* ─── Tablet / large-phone landscape (<= 900px) ──────────────────────────── */
+@media (max-width: 900px) {
+  /* Backdrop behind open drawers */
+  .studio-mobile-backdrop {
+    display: block;
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+    z-index: 150;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s ease;
+  }
+  .studio-mobile-backdrop.visible {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  /* Make room for the bottom navigation bar */
+  .studio-body {
+    padding-bottom: 0;
+  }
+
+  /* ── Left toolbar → slide-in drawer from the left ── */
+  .studio-left-toolbar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 64px;
+    min-width: 64px;
+    flex-direction: column;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 14px 8px;
+    gap: 6px;
+    transform: translateX(-110%);
+    transition: transform 0.28s cubic-bezier(0.4, 0, 0.2, 1);
+    box-shadow: 8px 0 32px rgba(0, 0, 0, 0.5);
+    z-index: 200;
+    -webkit-overflow-scrolling: touch;
+  }
+  .studio-body[data-mobile-drawer='tools'] .studio-left-toolbar {
+    transform: translateX(0);
+  }
+
+  /* ── Right panel → slide-in drawer from the right ── */
+  .studio-right-panel-wrapper {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(86vw, 360px);
+    min-width: 0;
+    transform: translateX(110%);
+    transition: transform 0.28s cubic-bezier(0.4, 0, 0.2, 1);
+    box-shadow: -8px 0 32px rgba(0, 0, 0, 0.5);
+    z-index: 200;
+  }
+  .studio-body[data-mobile-drawer='properties'] .studio-right-panel-wrapper {
+    transform: translateX(0);
+  }
+
+  /* Canvas always fills the body underneath the drawers */
+  .studio-canvas-area {
+    width: 100%;
+  }
+
+  /* Bottom navigation bar */
+  .studio-mobile-nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    height: 60px;
+    min-height: 60px;
+    padding: 0 12px calc(env(safe-area-inset-bottom, 0px));
+    background: #000;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+    z-index: 250;
+  }
+  .mobile-nav-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-width: 60px;
+    height: 48px;
+    padding: 4px 8px;
+    border: none;
+    border-radius: 10px;
+    background: transparent;
+    color: #94a3b8;
+    font-size: 10px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .mobile-nav-btn.active {
+    color: #f8fafc;
+    background: rgba(255, 255, 255, 0.08);
+  }
+  .mobile-nav-views {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    background: rgba(255, 255, 255, 0.05);
+    border-radius: 10px;
+    padding: 4px;
+  }
+  .mobile-nav-view-btn {
+    min-width: 44px;
+    height: 40px;
+    padding: 0 10px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: #94a3b8;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .mobile-nav-view-btn.active {
+    background: #2563eb;
+    color: #fff;
+  }
+
+  /* Drawer close buttons */
+  .mobile-drawer-close {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    margin: 0 auto 6px;
+    border: none;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.08);
+    color: #f1f5f9;
+    font-size: 24px;
+    line-height: 1;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .mobile-drawer-close-inline {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border: none;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.08);
+    color: #f1f5f9;
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  /* Bigger touch targets for tools */
+  .tool-btn {
+    width: 48px;
+    height: 48px;
+  }
+  .tool-btn .tool-icon {
+    width: 22px;
+    height: 22px;
+  }
+
+  /* Submenus & tooltips: anchor relative to the wider drawer, drop tooltips */
+  .tool-submenu {
+    left: 56px;
+    min-width: 180px;
+  }
+  .tool-tooltip {
+    display: none;
+  }
+
+  /* Solar-access legend no longer needs to dodge a fixed right panel */
+  .solar-access-legend {
+    right: 12px;
+    top: 12px;
+    max-width: calc(100vw - 24px);
+    flex-wrap: wrap;
+  }
+
+  /* Keep the canvas info bar clear of the bottom nav */
+  .canvas-info-bar {
+    bottom: 12px;
+    max-width: calc(100vw - 24px);
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  /* ── Top bar: allow horizontal scroll instead of overflow ── */
+  .studio-topbar {
+    padding: 0 10px;
+    gap: 8px;
+  }
+  .studio-topbar-center {
+    display: none; /* view switching lives in the bottom nav on mobile */
+  }
+  .studio-topbar-right {
+    gap: 8px;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .studio-topbar-right::-webkit-scrollbar {
+    display: none;
+  }
+  .studio-topbar-right > * {
+    flex-shrink: 0;
+  }
+
+  /* ── Modals: go (nearly) full-screen ── */
+  .studio-modal {
+    min-width: 0;
+    width: calc(100vw - 24px);
+    max-width: calc(100vw - 24px);
+    max-height: 88vh;
+    overflow-y: auto;
+    padding: 20px;
+    border-radius: 16px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .module-selector-modal {
+    width: calc(100vw - 24px);
+    max-width: 560px;
+    max-height: 88vh;
+  }
+  .module-selector-list {
+    max-height: 60vh;
+  }
+  .module-selector-filters {
+    flex-direction: column;
+    gap: 10px;
+  }
+  .module-row-make {
+    width: auto;
+    min-width: 90px;
+  }
+}
+
+/* ─── Phones (<= 600px) — tighten further ────────────────────────────────── */
+@media (max-width: 600px) {
+  .studio-topbar {
+    height: 48px;
+    min-height: 48px;
+    padding: 0 8px;
+  }
+  .studio-title {
+    font-size: 13px;
+  }
+  .topbar-action-btn {
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+
+  /* Right panel takes most of the screen on small phones */
+  .studio-right-panel-wrapper {
+    width: 92vw;
+  }
+
+  /* Module rows: drop the datasheet link label, keep it compact */
+  .module-row {
+    padding: 12px 14px;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .module-row-model {
+    flex-basis: 100%;
+    order: 5;
+    font-size: 12px;
+  }
+
+  /* Stats grid: ensure cards don't get too cramped */
+  .stat-value {
+    font-size: 20px;
+  }
+
+  /* Comfortable tap height for all interactive panel controls */
+  .panel-input,
+  .panel-select,
+  .panel-btn,
+  .quick-az-btn {
+    min-height: 40px;
+  }
+}
+
+/* ─── Prevent iOS auto-zoom on input focus ───────────────────────────────────
+   iOS Safari zooms the page when focusing an input whose font-size < 16px.
+   Bumping form controls to 16px on touch devices avoids the jarring zoom. */
+@media (max-width: 900px) {
+  .panel-input,
+  .panel-input-sm,
+  .panel-select,
+  .module-search-input input,
+  .module-watt-input,
+  input[type='text'],
+  input[type='number'],
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/* ─── Touch-device niceties (coarse pointers) ────────────────────────────── */
+@media (pointer: coarse) {
+  /* Larger, easier-to-hit submenu items */
+  .tool-submenu-item {
+    padding: 12px 14px;
+    font-size: 14px;
+  }
+  .view-btn {
+    padding: 8px 16px;
+  }
+  /* Remove the grey tap flash on Android Chrome for studio buttons */
+  .tool-btn,
+  .view-btn,
+  .topbar-action-btn,
+  .panel-btn,
+  .mobile-nav-btn,
+  .mobile-nav-view-btn {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+
+/* ─── Canvas touch behaviour ─────────────────────────────────────────────────
+   Disable browser-native panning/zooming over the Konva stage so our custom
+   pinch-zoom and drag-pan gestures aren't hijacked by the page scroller. */
+.studio-canvas-area canvas {
+  touch-action: none;
+}
+
+/* Bottom map-source / tools bar: allow horizontal scroll on narrow screens
+   instead of wrapping or overflowing off-screen. */
+@media (max-width: 900px) {
+  .canvas-bottom-bar {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+  }
+  .canvas-bottom-bar::-webkit-scrollbar {
+    display: none;
+  }
+  .canvas-bottom-bar > * {
+    flex-shrink: 0;
+  }
 }

@@ -11,8 +11,8 @@ import {
   calculateDCCables,
   calculateACCables,
   calculateProtectionDevices,
-  PanelSpecs,
-  InverterSpecs
+  type PanelSpecs,
+  type InverterSpecs
 } from './sld-calculator';
 
 // ============================================================================
@@ -241,7 +241,10 @@ export const example_cable_sizing = () => {
     stringIsc: 14.2,
     stringImpp: 13.4,
     mpptAssignments: [{ mpptNumber: 1, stringsConnected: 3, totalCurrent: 40.2 }],
-    dcCombinerRequired: true
+    dcCombinerRequired: true,
+    stringVocColdV: 1000,
+    valid: true,
+    warnings: [],
   };
 
   const inverter: InverterSpecs = {

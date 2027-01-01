@@ -1,184 +1,114 @@
 // =============================================================================
-// Location Selector — Google Maps Integration for Solar Studio
+// Location Selector — satellite map for Solar Studio
 // =============================================================================
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { X, Search, MapPin } from 'lucide-react';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 
-const GOOGLE_MAPS_API_KEY = 'AIzaSyDTFhd1yvsVjtVAb34likh6mAoggFibyAM';
+const DELHI = { lat: 28.6139, lng: 77.209 };
+const NOMINATIM = 'https://nominatim.openstreetmap.org';
 
 interface LocationSelectorProps {
   onClose: () => void;
   onLocationSelect: (data: { address: string; lat: number; lng: number; elevation: number; imageUrl: string }) => void;
+  /** Where the map starts: the site chosen before, or the lead's address. */
+  initial?: { lat?: number | null; lng?: number | null; address?: string | null };
 }
 
-// Load Google Maps script once
-function loadGoogleMaps(): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if ((window as any).google?.maps) { resolve(); return; }
-    if (document.getElementById('google-maps-script')) {
-      // Already loading — wait for it
-      const check = setInterval(() => {
-        if ((window as any).google?.maps) { clearInterval(check); resolve(); }
-      }, 100);
-      return;
-    }
-    const script = document.createElement('script');
-    script.id = 'google-maps-script';
-    script.src = `https://maps.googleapis.com/maps/api/js?key=${GOOGLE_MAPS_API_KEY}&libraries=places`;
-    script.async = true;
-    script.defer = true;
-    script.onload = () => resolve();
-    script.onerror = () => reject(new Error('Failed to load Google Maps'));
-    document.head.appendChild(script);
-  });
-}
+const coordinates = (lat: number, lng: number) => `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
 
-export default function LocationSelector({ onClose, onLocationSelect }: LocationSelectorProps) {
+export default function LocationSelector({ onClose, onLocationSelect, initial }: LocationSelectorProps) {
   const mapContainer = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<any>(null);
-  const markerRef = useRef<any>(null);
-  const autocompleteRef = useRef<any>(null);
-  const searchInputRef = useRef<HTMLInputElement>(null);
+  const mapRef = useRef<L.Map | null>(null);
+  const markerRef = useRef<L.CircleMarker | null>(null);
+  const latestPick = useRef(0);
 
-  const [searchText, setSearchText] = useState('');
+  const [searchText, setSearchText] = useState(initial?.address ?? '');
   const [lat, setLat] = useState('');
   const [lng, setLng] = useState('');
-  const [selectedLocation, setSelectedLocation] = useState<{ lat: number; lng: number; elevation: number; address: string } | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [selectedLocation, setSelectedLocation] = useState<{ lat: number; lng: number; address: string } | null>(null);
+  const [searching, setSearching] = useState(false);
   const [error, setError] = useState('');
 
-  const placeMarker = useCallback((latitude: number, longitude: number, address: string) => {
-    const google = (window as any).google;
-    const pos = { lat: latitude, lng: longitude };
-
-    if (markerRef.current) markerRef.current.setMap(null);
-    markerRef.current = new google.maps.Marker({
-      position: pos,
-      map: mapRef.current,
-      title: address,
-      animation: google.maps.Animation.DROP,
-      icon: {
-        path: google.maps.SymbolPath.CIRCLE,
-        scale: 10,
-        fillColor: '#f59e0b',
-        fillOpacity: 1,
-        strokeColor: '#ffffff',
-        strokeWeight: 2,
-      }
-    });
-
-    mapRef.current.panTo(pos);
-    mapRef.current.setZoom(19);
-
+  /** Marks a place. Without an address, the nearest one is looked up. */
+  const selectPlace = useCallback(async (latitude: number, longitude: number, address?: string) => {
+    const pick = ++latestPick.current;
+    const map = mapRef.current;
+    if (!map) return;
+    markerRef.current?.remove();
+    markerRef.current = L.circleMarker([latitude, longitude], {
+      radius: 10, color: '#ffffff', weight: 2, fillColor: '#f59e0b', fillOpacity: 1,
+    }).addTo(map);
+    map.setView([latitude, longitude], Math.max(map.getZoom(), 19));
+    setError('');
     setLat(latitude.toFixed(6));
     setLng(longitude.toFixed(6));
-    setSearchText(address);
-    const elevator = new google.maps.ElevationService();
-    elevator.getElevationForLocations({
-      locations: [pos]
-    }, (results: any, status: any) => {
-      let elevation = 0;
-      if (status === 'OK' && results && results[0]) {
-        elevation = results[0].elevation;
+    setSelectedLocation({ lat: latitude, lng: longitude, address: address || coordinates(latitude, longitude) });
+    if (address) {
+      setSearchText(address);
+      return;
+    }
+    try {
+      const res = await fetch(`${NOMINATIM}/reverse?lat=${latitude}&lon=${longitude}&format=json`);
+      const found = (await res.json()).display_name;
+      if (found && pick === latestPick.current) {
+        setSearchText(found);
+        setSelectedLocation({ lat: latitude, lng: longitude, address: found });
       }
-      setSelectedLocation({ lat: latitude, lng: longitude, elevation, address });
-    });
-
+    } catch {
+      // The place works without its address; the coordinates are shown instead
+    }
   }, []);
 
   useEffect(() => {
-    loadGoogleMaps()
-      .then(() => {
-        const google = (window as any).google;
-        if (!mapContainer.current) return;
-
-        // Init map — satellite view, high zoom
-        mapRef.current = new google.maps.Map(mapContainer.current, {
-          center: { lat: 28.6139, lng: 77.2090 },
-          zoom: 18,
-          mapTypeId: 'satellite',
-          tilt: 0,
-          disableDefaultUI: false,
-          zoomControl: true,
-          mapTypeControl: true,
-          streetViewControl: false,
-          fullscreenControl: false,
-          mapTypeControlOptions: {
-            mapTypeIds: ['satellite', 'hybrid', 'roadmap'],
-          },
-        });
-
-        // Click to select
-        mapRef.current.addListener('click', async (e: any) => {
-          const latitude = e.latLng.lat();
-          const longitude = e.latLng.lng();
-
-          // Reverse geocode
-          const geocoder = new google.maps.Geocoder();
-          geocoder.geocode({ location: { lat: latitude, lng: longitude } }, (results: any, status: any) => {
-            const address = status === 'OK' && results[0]
-              ? results[0].formatted_address
-              : `${latitude.toFixed(6)}, ${longitude.toFixed(6)}`;
-            placeMarker(latitude, longitude, address);
-          });
-        });
-
-        // Autocomplete on search input
-        if (searchInputRef.current) {
-          autocompleteRef.current = new google.maps.places.Autocomplete(searchInputRef.current, {
-            fields: ['geometry', 'formatted_address', 'name'],
-          });
-          autocompleteRef.current.addListener('place_changed', () => {
-            const place = autocompleteRef.current.getPlace();
-            if (place.geometry?.location) {
-              placeMarker(
-                place.geometry.location.lat(),
-                place.geometry.location.lng(),
-                place.formatted_address || place.name || ''
-              );
-            }
-          });
-        }
-
-        setLoading(false);
-      })
-      .catch((err) => {
-        setError('Failed to load Google Maps. Check your API key.');
-        setLoading(false);
-        console.error(err);
-      });
-
+    if (!mapContainer.current) return;
+    const map = L.map(mapContainer.current).setView([DELHI.lat, DELHI.lng], 18);
+    L.tileLayer('https://mt{s}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}', {
+      subdomains: ['0', '1', '2', '3'], attribution: 'Google Maps', maxZoom: 21,
+    }).addTo(map);
+    map.on('click', (e: L.LeafletMouseEvent) => { void selectPlace(e.latlng.lat, e.latlng.lng); });
+    mapRef.current = map;
+    if (initial?.lat && initial?.lng) void selectPlace(initial.lat, initial.lng, initial.address || undefined);
     return () => {
-      if (markerRef.current) markerRef.current.setMap(null);
+      map.remove();
+      mapRef.current = null;
+      markerRef.current = null;
     };
-  }, [placeMarker]);
+    // The map is made once; `initial` only says where it starts
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectPlace]);
+
+  const handleAddressSearch = async () => {
+    const query = searchText.trim();
+    if (!query) return;
+    setSearching(true);
+    setError('');
+    try {
+      const res = await fetch(`${NOMINATIM}/search?q=${encodeURIComponent(query)}&format=json&limit=1`);
+      const [place] = await res.json();
+      if (place) await selectPlace(parseFloat(place.lat), parseFloat(place.lon), place.display_name);
+      else setError('Address not found. Try a shorter one, or click the roof on the map.');
+    } catch {
+      setError('The address search did not answer. Click the roof on the map instead.');
+    } finally {
+      setSearching(false);
+    }
+  };
 
   const handleCoordSearch = () => {
     const latitude = parseFloat(lat);
     const longitude = parseFloat(lng);
-    if (isNaN(latitude) || isNaN(longitude)) return;
-
-    const google = (window as any).google;
-    const geocoder = new google.maps.Geocoder();
-    geocoder.geocode({ location: { lat: latitude, lng: longitude } }, (results: any, status: any) => {
-      const address = status === 'OK' && results[0]
-        ? results[0].formatted_address
-        : `${latitude.toFixed(6)}, ${longitude.toFixed(6)}`;
-      placeMarker(latitude, longitude, address);
-    });
+    if (!(Math.abs(latitude) <= 85) || !(Math.abs(longitude) <= 180)) {
+      setError('Enter a valid latitude and longitude');
+      return;
+    }
+    void selectPlace(latitude, longitude);
   };
 
   const handleConfirm = () => {
-    if (!selectedLocation) return;
-    const { lat, lng, elevation, address } = selectedLocation;
-
-    // Google Static Maps API for satellite cutout
-    const zoom = 19;
-    const size = '800x800';
-    const imageUrl = `https://maps.googleapis.com/maps/api/staticmap?center=${lat},${lng}&zoom=${zoom}&size=${size}&maptype=satellite&key=${GOOGLE_MAPS_API_KEY}`;
-
-    onLocationSelect({ address, lat, lng, elevation, imageUrl });
+    if (selectedLocation) onLocationSelect({ ...selectedLocation, elevation: 0, imageUrl: '' });
   };
 
   return (
@@ -236,10 +166,10 @@ export default function LocationSelector({ onClose, onLocationSelect }: Location
           <div style={{ position: 'relative' }}>
             <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#64748b', pointerEvents: 'none' }} />
             <input
-              ref={searchInputRef}
               type="text"
               value={searchText}
               onChange={e => setSearchText(e.target.value)}
+              onKeyDown={e => e.key === 'Enter' && handleAddressSearch()}
               placeholder="e.g. Connaught Place, New Delhi"
               style={{
                 width: '100%', boxSizing: 'border-box',
@@ -250,6 +180,17 @@ export default function LocationSelector({ onClose, onLocationSelect }: Location
             />
           </div>
         </div>
+
+        <button
+          onClick={handleAddressSearch}
+          disabled={searching}
+          style={{
+            background: '#2563eb', border: 'none', borderRadius: 6, padding: '8px 18px', color: 'white',
+            fontSize: 13, fontWeight: 500, cursor: 'pointer', flexShrink: 0,
+          }}
+        >
+          {searching ? 'Searching...' : 'Search'}
+        </button>
 
         {/* Divider */}
         <div style={{ color: '#2a2d3a', fontSize: 20, paddingBottom: 4 }}>|</div>
@@ -297,12 +238,12 @@ export default function LocationSelector({ onClose, onLocationSelect }: Location
         <button
           onClick={handleCoordSearch}
           style={{
-            background: '#3b82f6', border: 'none', borderRadius: 6,
+            background: '#171717', border: 'none', borderRadius: 6,
             padding: '8px 18px', color: 'white', fontSize: 13,
             fontWeight: 500, cursor: 'pointer', flexShrink: 0,
           }}
           onMouseEnter={e => (e.currentTarget.style.background = '#2563eb')}
-          onMouseLeave={e => (e.currentTarget.style.background = '#3b82f6')}
+          onMouseLeave={e => (e.currentTarget.style.background = '#171717')}
         >
           Go
         </button>
@@ -310,41 +251,17 @@ export default function LocationSelector({ onClose, onLocationSelect }: Location
 
       {/* ── Map ── */}
       <div style={{ flex: 1, position: 'relative', minHeight: 0 }}>
-        {loading && (
-          <div style={{
-            position: 'absolute', inset: 0, display: 'flex',
-            alignItems: 'center', justifyContent: 'center',
-            background: '#0f1419', zIndex: 10, flexDirection: 'column', gap: 12,
-          }}>
-            <div style={{
-              width: 36, height: 36, border: '3px solid #2a2d3a',
-              borderTopColor: '#f59e0b', borderRadius: '50%',
-              animation: 'spin 0.8s linear infinite',
-            }} />
-            <div style={{ color: '#64748b', fontSize: 13 }}>Loading Google Maps...</div>
-            <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
-          </div>
-        )}
-        {error && (
-          <div style={{
-            position: 'absolute', inset: 0, display: 'flex',
-            alignItems: 'center', justifyContent: 'center',
-            background: '#0f1419', zIndex: 10,
-          }}>
-            <div style={{ color: '#ef4444', fontSize: 14 }}>{error}</div>
-          </div>
-        )}
         <div ref={mapContainer} style={{ width: '100%', height: '100%' }} />
 
         {/* Crosshair hint */}
-        {!loading && !selectedLocation && (
+        {(error || !selectedLocation) && (
           <div style={{
             position: 'absolute', bottom: 20, left: '50%', transform: 'translateX(-50%)',
             background: '#1a1d27cc', border: '1px solid #2a2d3a',
             borderRadius: 8, padding: '8px 16px',
-            color: '#94a3b8', fontSize: 12, pointerEvents: 'none',
+            color: error ? '#f87171' : '#94a3b8', fontSize: 12, pointerEvents: 'none', zIndex: 1000,
           }}>
-            Click anywhere on the map to select a location
+            {error || 'Click anywhere on the map to select a location'}
           </div>
         )}
       </div>
@@ -361,9 +278,9 @@ export default function LocationSelector({ onClose, onLocationSelect }: Location
       }}>
         <div style={{ color: '#94a3b8', fontSize: 13, flex: 1, marginRight: 16, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {selectedLocation ? (
-            <><span style={{ color: '#f59e0b', fontWeight: 600 }}> </span>{selectedLocation.address}</>
+            <><span style={{ color: '#f59e0b', fontWeight: 600 }}>📍 </span>{selectedLocation.address}</>
           ) : (
-            <span style={{ color: '#475569' }}>No location selected yet</span>
+            <span style={{ color: '#404040' }}>No location selected yet</span>
           )}
         </div>
         <div style={{ display: 'flex', gap: 10, flexShrink: 0 }}>
@@ -385,7 +302,7 @@ export default function LocationSelector({ onClose, onLocationSelect }: Location
             style={{
               background: selectedLocation ? '#f59e0b' : '#1e2030',
               border: 'none', borderRadius: 6,
-              padding: '8px 22px', color: selectedLocation ? '#000' : '#475569',
+              padding: '8px 22px', color: selectedLocation ? '#000' : '#404040',
               fontSize: 13, fontWeight: 600,
               cursor: selectedLocation ? 'pointer' : 'not-allowed',
               transition: 'all 0.15s',

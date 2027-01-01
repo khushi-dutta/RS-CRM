@@ -3,14 +3,14 @@ import { Card, Button, Select, Steps, Typography, Divider, Switch, Row, Col, Tag
 import { ArrowRightOutlined, ArrowLeftOutlined, BulbOutlined, ThunderboltOutlined, SearchOutlined, AimOutlined } from '@ant-design/icons';
 import { MapContainer, TileLayer, useMap } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
-import RoofMapper, { RoofSection } from '../../components/solar-designer/RoofMapper';
+import RoofMapper, { type RoofSection } from '../../components/solar-designer/RoofMapper';
 import Solar3DViewer from '../../components/solar-designer/Solar3DViewer';
 import {
   generatePanelLayout,
   computeShadingAnalysis,
   latlngToMeters,
-  PanelLayoutResult,
-  PanelPosition,
+  type PanelLayoutResult,
+  type PanelPosition,
 } from '../../components/solar-designer/PanelLayoutEngine';
 
 const { Title, Text } = Typography;
@@ -38,11 +38,11 @@ function MapEvents({ onMove }: { onMove: (lat: number, lng: number) => void }) {
 
 // Import panel database inline (bundled reference)
 const PANEL_OPTIONS = [
-  { label: 'Waaree 580W (2382×1134mm)', value: '580', pw: 1.134, ph: 2.382 },
-  { label: 'Waaree 540W (2272×1134mm)', value: '540', pw: 1.134, ph: 2.272 },
-  { label: 'Waaree 440W (2108×1048mm)', value: '440', pw: 1.048, ph: 2.108 },
-  { label: 'JinkoSolar 580W (2465×1134mm)', value: 'jinko580', pw: 1.134, ph: 2.465 },
-  { label: 'Canadian Solar 545W (2278×1134mm)', value: 'cs545', pw: 1.134, ph: 2.278 },
+  { label: 'Waaree 580W (2382×1134mm)', value: '580', wattage: 580, pw: 1.134, ph: 2.382 },
+  { label: 'Waaree 540W (2272×1134mm)', value: '540', wattage: 540, pw: 1.134, ph: 2.272 },
+  { label: 'Waaree 440W (2108×1048mm)', value: '440', wattage: 440, pw: 1.048, ph: 2.108 },
+  { label: 'JinkoSolar 580W (2465×1134mm)', value: 'jinko580', wattage: 580, pw: 1.134, ph: 2.465 },
+  { label: 'Canadian Solar 545W (2278×1134mm)', value: 'cs545', wattage: 545, pw: 1.134, ph: 2.278 },
 ];
 
 const EMPTY_LAYOUT: PanelLayoutResult = { panels: [], count: 0, coveredAreaSqM: 0, coveredAreaSqFt: 0, layoutEfficiency: 0, roofAreaSqM: 0 };
@@ -98,7 +98,9 @@ export default function SolarDesignerPage() {
 
     for (const section of roofSections) {
       const metersPoly = latlngToMeters(section.polygon, globalCenter);
-      const obsMeters = section.obstructions.map(obs => latlngToMeters(obs, globalCenter));
+      const obsMeters = roofSections.flatMap(sec => 
+        sec.obstructions.map(obs => latlngToMeters(obs, globalCenter))
+      );
 
       const result = generatePanelLayout({
         roofPolygon: metersPoly,
@@ -114,7 +116,15 @@ export default function SolarDesignerPage() {
       });
 
       // Offset panel IDs for multi-section
-      const offsetPanels = result.panels.map(p => ({ ...p, id: allPanels.length + p.id }));
+      const elev = section.structureType === 'carport' ? 3.0 : section.structureType === 'bike_shelter' ? 2.3 : 0;
+      const offsetPanels = result.panels.map(p => ({
+        ...p,
+        id: allPanels.length + p.id,
+        sectionId: section.id,
+        tiltDeg: section.tiltDeg,
+        azimuthDeg: section.azimuthDeg,
+        elevation: elev,
+      }));
       allPanels = [...allPanels, ...offsetPanels];
       totalROofAreaSqM += result.roofAreaSqM;
       totalCoveredSqM += result.coveredAreaSqM;
@@ -122,8 +132,10 @@ export default function SolarDesignerPage() {
 
     // Compute shading analysis
     const section = roofSections[0];
-    const obsMetersAll = section.obstructions.map(obs => latlngToMeters(obs, globalCenter));
-    const analyzedPanels = computeShadingAnalysis(allPanels, obsMetersAll, section.tiltDeg);
+    const obsMetersAll = roofSections.flatMap(sec => 
+      sec.obstructions.map(obs => latlngToMeters(obs, globalCenter))
+    );
+    const analyzedPanels = computeShadingAnalysis(allPanels, obsMetersAll, section.tiltDeg, new Date(), globalCenterLat, globalCenterLng);
 
     setLayout({
       panels: analyzedPanels,
@@ -137,7 +149,7 @@ export default function SolarDesignerPage() {
     setCurrentStep(2);
   }, [roofSections, selectedPanel, orientation]);
 
-  const panelWattage = parseInt(selectedPanel.value) || 540;
+  const panelWattage = selectedPanel.wattage;
   const systemKw = (layout.count * panelWattage) / 1000;
   const avgShading = layout.panels.length > 0
     ? Math.round(layout.panels.reduce((s, p) => s + p.shadingPercent, 0) / layout.panels.length)
@@ -380,7 +392,7 @@ export default function SolarDesignerPage() {
           </MapContainer>
           {/* Crosshair Overlay */}
           <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-[1000] pointer-events-none flex items-center justify-center drop-shadow-md">
-            <AimOutlined className="text-4xl text-blue-500" />
+            <AimOutlined className="text-4xl text-neutral-300" />
           </div>
         </div>
         <Button type="primary" size="large" block icon={<ArrowRightOutlined />} onClick={() => setLocationConfirmed(true)}>

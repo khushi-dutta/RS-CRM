@@ -276,7 +276,7 @@ export function isPointShaded(input: {
 
   // Sun direction vector (normalized, pointing toward the sun)
   // Convention: x=east, y=up, z=south
-  const dx = -Math.cos(elRad) * Math.sin(azRad);  // east component (sin of azimuth from N)
+  const dx = Math.cos(elRad) * Math.sin(azRad);   // east component: a sun in the east (azimuth 90) gives +x
   const dy = Math.sin(elRad);                       // up component
   const dz = -Math.cos(elRad) * Math.cos(azRad);  // south component
 

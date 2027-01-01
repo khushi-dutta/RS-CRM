@@ -2,10 +2,10 @@
  * SLD Viewer Modal - Display and export Single Line Diagram
  */
 
-import React, { useRef } from 'react';
+import React from 'react';
 import { Modal, Button, Tabs, Table, Space, message, Descriptions } from 'antd';
 import { DownloadOutlined, FileTextOutlined, PrinterOutlined, ZoomInOutlined, ZoomOutOutlined } from '@ant-design/icons';
-import { SLDConfiguration } from '../../utils/sld-calculator';
+import type { SLDConfiguration } from '../../utils/sld-calculator';
 import SLDDiagram from './SLDDiagram';
 
 interface SLDViewerProps {
@@ -21,7 +21,6 @@ export const SLDViewer: React.FC<SLDViewerProps> = ({
   config,
   projectName = 'Solar Project'
 }) => {
-  const svgRef = useRef<SVGSVGElement>(null);
   const [zoom, setZoom] = React.useState(100);
 
   const handleDownloadSVG = () => {
@@ -205,7 +204,7 @@ export const SLDViewer: React.FC<SLDViewerProps> = ({
             }}
           >
             <div style={{ transform: `scale(${zoom / 100})`, transformOrigin: 'top left' }}>
-              <SLDDiagram config={config} showTitle={true} />
+              <SLDDiagram config={config} showTitle={true} projectName={projectName} />
             </div>
           </div>
         </div>
@@ -311,7 +310,7 @@ export const SLDViewer: React.FC<SLDViewerProps> = ({
             borderLeft: '4px solid #f59e0b',
             borderRadius: 4 
           }}>
-            <h4 style={{ marginTop: 0, color: '#92400e' }}>Important Compliance Requirements:</h4>
+            <h4 style={{ marginTop: 0, color: '#92400e' }}>⚠️ Important Compliance Requirements:</h4>
             <ul style={{ marginBottom: 0, color: '#78350f' }}>
               <li>All electrical work must be carried out by licensed electricians</li>
               <li>Mandatory inspection by CEA/State Electricity Board before commissioning</li>

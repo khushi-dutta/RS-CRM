@@ -24,6 +24,7 @@ import {
   User,
   UserX,
   AlertCircle,
+  Box,
 } from 'lucide-react';
 import backendApi from '../../lib/axios';
 import { useSalespeople } from '../../api/queries';
@@ -328,6 +329,9 @@ export default function LeadDetail() {
             </Button>
             <Button variant="secondary" size="compact" icon={<Edit3 size={14} />} onClick={handleEditLead}>
               Edit
+            </Button>
+            <Button variant="secondary" size="compact" icon={<Box size={14} />} onClick={() => navigate(`/studio?leadId=${lead.id}`)}>
+              3D Design
             </Button>
             {!lead.customer && (
               <Button

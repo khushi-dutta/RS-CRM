@@ -3,8 +3,12 @@
 // =============================================================================
 
 import { useEffect, lazy, Suspense, useState } from 'react';
-import { useParams } from 'react-router-dom';
-import { useDesignStore } from '../../components/solar-studio/store/designStore';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Spin } from 'antd';
+import { api } from '../../lib/api';
+import { useAuthStore } from '../../store/authStore';
+import { Wrench, SlidersHorizontal } from 'lucide-react';
+import { pendingSave, useDesignStore } from '../../components/solar-studio/store/designStore';
 import { useKeyboardShortcuts } from '../../components/solar-studio/hooks/useKeyboardShortcuts';
 import TopBar from '../../components/solar-studio/toolbar/TopBar';
 import LeftToolbar from '../../components/solar-studio/toolbar/LeftToolbar';
@@ -13,49 +17,129 @@ import RightPanel from '../../components/solar-studio/panels/RightPanel';
 import SLDView from '../../components/solar-studio/views/SLDView';
 import LocationSelector from '../../components/solar-studio/LocationSelector';
 import ProjectSetupWizard from '../../components/solar-studio/ProjectSetupWizard';
-import SolarDebugPanel from '../../components/solar-studio/toolbar/SolarDebugPanel';
 import TextFormatToolbar from '../../components/solar-studio/toolbar/TextFormatToolbar';
 import '../../components/solar-studio/StudioStyles.css';
 
 const ThreeJSView = lazy(() => import('../../components/solar-studio/views/ThreeJSView'));
+const CADEditorView = lazy(() => import('../../components/solar-studio/views/CADEditorView'));
+
+interface Lead {
+  id: string;
+  name: string;
+  address?: string | null;
+  city?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+  customer?: unknown;
+}
+
+const canOpenLead = (role?: string) => ['SALESPERSON', 'DEALER_ADMIN', 'ADMIN'].includes(role ?? '');
 
 export default function StudioPage() {
   const { designId } = useParams<{ designId: string }>();
+  const [searchParams] = useSearchParams();
+  const leadId = searchParams.get('leadId');
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const isDemo = pathname.startsWith('/demo');
+  const role = useAuthStore((s) => s.user?.role);
   const store = useDesignStore();
   const [showLocationSelector, setShowLocationSelector] = useState(false);
+  const [lead, setLead] = useState<Lead | null>(null);
+  const [opening, setOpening] = useState<'busy' | 'ready' | 'failed'>('busy');
 
   // Keyboard shortcuts
   useKeyboardShortcuts();
 
-  // Load design on mount
+  // Open the design in the address, else the lead's latest one, else an empty studio
   useEffect(() => {
-    if (designId) {
-      store.loadDesign(designId);
-    } else {
-      store.setLocationData(null);
+    const studio = useDesignStore.getState();
+    if (designId && studio.projectId === designId) {
+      setOpening('ready'); // just saved for the first time, which put its id in the address
+      return;
     }
-    
-    if (!useDesignStore.getState().locationData) {
-      setShowLocationSelector(true);
-    }
-  }, [designId]);
+    let active = true;
+    const open = async () => {
+      setOpening('busy');
+      setLead(null);
+      studio.startDesign();
+      await pendingSave();
+      if (!active) return;
+      let id = designId;
+      if (leadId) {
+        const [leadAnswer, designs] = await Promise.all([
+          api.get(`/leads/${leadId}`),
+          id ? null : api.get('/solar-projects', { params: { leadId } }),
+        ]);
+        if (!active) return;
+        setLead(leadAnswer.data.data);
+        id ??= designs?.data.data[0]?.id;
+        if (!id) studio.startDesign(leadAnswer.data.data);
+      }
+      if (id && !(await studio.loadDesign(id))) throw new Error('Design not opened');
+      if (!active) return;
+      setShowLocationSelector(!useDesignStore.getState().locationData);
+      setOpening('ready');
+    };
+    // A design that did not open must not look like an empty one: saving that would hide the real one
+    open().catch(() => { if (active) setOpening('failed'); });
+    return () => { active = false; };
+  }, [designId, leadId]);
 
-  // Auto-save debounce
+  // Keep the last changes when the studio is left
+  useEffect(() => () => {
+    const studio = useDesignStore.getState();
+    if (studio.isDirty) void studio.saveDesign({ quiet: true });
+  }, []);
+
+  // Auto-save debounce. The whole store is watched, so any edit restarts the wait.
   useEffect(() => {
-    if (!store.isDirty) return;
-    const timer = setTimeout(() => {
-      store.saveDesign();
-    }, 3000);
+    if (opening !== 'ready' || !store.isDirty) return;
+    const timer = setTimeout(() => void store.saveDesign({ quiet: true }), 3000);
     return () => clearTimeout(timer);
-  }, [store.isDirty, store.roofs, store.obstructions, store.subArrays,
-      store.inverters, store.dimensions, store.textBlocks]);
+  }, [opening, store.isDirty, store.saveFailed, store.roofs, store.obstructions, store.subArrays,
+      store.inverters, store.dimensions, store.textBlocks, store.locationData, store.projectConfig]);
+
+  // After the first save the address names the design, so reloading the page opens it again
+  useEffect(() => {
+    if (opening !== 'ready' || isDemo || !store.projectId || store.projectId === designId) return;
+    navigate(`/studio/${store.projectId}${leadId ? `?leadId=${leadId}` : ''}`, { replace: true });
+  }, [opening, isDemo, store.projectId, designId, leadId, navigate]);
 
   const handleLocationSelect = (data: { address: string; lat: number; lng: number; elevation: number; imageUrl: string }) => {
-    console.log('Location selected:', data);
-    // Store the location data
     store.setLocationData(data);
     setShowLocationSelector(false);
   };
+
+  const linkedLead = leadId ?? store.leadId;
+  const canPropose = !!linkedLead && !lead?.customer && canOpenLead(role);
+
+  const handleBack = () => {
+    if (isDemo) navigate('/demo');
+    else if (linkedLead && canOpenLead(role)) navigate(`/salesperson/leads/${linkedLead}`);
+    else navigate('/');
+  };
+
+  const handleUseInProposal = async () => {
+    const id = await store.saveDesign({ quiet: true });
+    if (id) navigate(`/salesperson/solar-designer?leadId=${linkedLead}&designId=${id}`);
+  };
+
+  if (opening !== 'ready') {
+    return (
+      <div className="studio-container" style={{ alignItems: 'center', justifyContent: 'center', gap: 16, color: '#cbd5e1' }}>
+        {opening === 'busy' ? <Spin size="large" /> : (
+          <>
+            <div>This design could not be opened.</div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button className="topbar-action-btn" onClick={() => window.location.reload()}>Try again</button>
+              <button className="topbar-action-btn" onClick={handleBack}>Go back</button>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="studio-container">
@@ -65,14 +149,23 @@ export default function StudioPage() {
         <LocationSelector
           onClose={() => setShowLocationSelector(false)}
           onLocationSelect={handleLocationSelect}
+          initial={store.locationData ?? { lat: lead?.lat, lng: lead?.lng, address: lead?.address || lead?.city }}
         />
       )}
       
-      {/* Developer Diagnostic Tooltip */}
-      {store.diagnosticPoint && <SolarDebugPanel />}
-      
-      <TopBar onOpenLocationSelector={() => setShowLocationSelector(true)} />
-      <div className="studio-body">
+      <TopBar
+        onOpenLocationSelector={() => setShowLocationSelector(true)}
+        onBack={handleBack}
+        onUseInProposal={canPropose ? handleUseInProposal : undefined}
+      />
+      <div className="studio-body" data-mobile-drawer={store.mobileDrawer ?? 'none'}>
+        {/* Backdrop shown behind slide-in drawers on mobile */}
+        <div
+          className={`studio-mobile-backdrop ${store.mobileDrawer ? 'visible' : ''}`}
+          onClick={() => store.setMobileDrawer(null)}
+          aria-hidden={!store.mobileDrawer}
+        />
+
         <LeftToolbar />
         <TextFormatToolbar />
 
@@ -90,10 +183,51 @@ export default function StudioPage() {
           )}
 
           {store.viewMode === 'sld' && <SLDView />}
+
+          {store.viewMode === 'cad' && (
+            <Suspense fallback={
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+                <div style={{ color: '#64748b', fontSize: 14 }}>Loading CAD Editor...</div>
+              </div>
+            }>
+              <CADEditorView />
+            </Suspense>
+          )}
         </div>
 
         <RightPanel />
       </div>
+
+      {/* Mobile bottom navigation — only visible on small screens (CSS controlled) */}
+      <nav className="studio-mobile-nav" aria-label="Studio navigation">
+        <button
+          className={`mobile-nav-btn ${store.mobileDrawer === 'tools' ? 'active' : ''}`}
+          onClick={() => store.setMobileDrawer(store.mobileDrawer === 'tools' ? null : 'tools')}
+        >
+          <Wrench size={20} />
+          <span>Tools</span>
+        </button>
+
+        <div className="mobile-nav-views">
+          {(['2d', '3d', 'sld', 'cad'] as const).map(mode => (
+            <button
+              key={mode}
+              className={`mobile-nav-view-btn ${store.viewMode === mode ? 'active' : ''}`}
+              onClick={() => store.setViewMode(mode)}
+            >
+              {mode.toUpperCase()}
+            </button>
+          ))}
+        </div>
+
+        <button
+          className={`mobile-nav-btn ${store.mobileDrawer === 'properties' ? 'active' : ''}`}
+          onClick={() => store.setMobileDrawer(store.mobileDrawer === 'properties' ? null : 'properties')}
+        >
+          <SlidersHorizontal size={20} />
+          <span>Details</span>
+        </button>
+      </nav>
     </div>
   );
 }

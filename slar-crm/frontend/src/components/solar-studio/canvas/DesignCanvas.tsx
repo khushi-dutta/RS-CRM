@@ -2,13 +2,99 @@
 // Design Canvas — Konva Stage with all layers
 // =============================================================================
 
-import { useRef, useCallback, useEffect, useState } from 'react';
-import { Stage, Layer, Line, Circle, Rect, Text, Group, Arrow, Image as KonvaImage, Ellipse } from 'react-konva';
-import { useDesignStore, MODULE_DATABASE, INVERTER_DATABASE } from '../store/designStore';
-import type { Point2D, DesignRoof, DesignObstruction, DesignSubArray, ToolType } from '../store/types';
-import { uid, distance, isNearPoint, polygonArea, insetPolygon, getMercatorMetersPerPixel, pointInPolygon } from '../utils/geometry';
-import { irradianceAccessColor, solarAccessColor } from '../engine/SolarAccessEngine';
-import { runPlacement, autoRowSpacingPx } from '../engine/PlacementEngine';
+import { useEffect, useRef, useState, useMemo, useCallback } from 'react';
+import { Stage, Layer, Line, Circle, Rect, Text, Group, Image as KonvaImage, Ellipse } from 'react-konva';
+import { useDesignStore, MODULE_DATABASE, INVERTER_DATABASE, matchesProjectType } from '../store/designStore';
+import type { Point2D, DesignRoof, DesignObstruction, ToolType } from '../store/types';
+import { uid, distance, isNearPoint, insetPolygon, getMercatorMetersPerPixel, pointInPolygon } from '../utils/geometry';
+
+function snapToNearestWall(point: {x: number, y: number}, store: any) {
+  const pxPerMeter = store.pxPerMeter;
+  const INVERTER_BODY_W = 0.6;
+  const INVERTER_BODY_H = 0.8;
+  const INVERTER_BODY_D = 0.25;
+
+  let bestGlobal: any = null;
+
+  for (const roof of store.roofs) {
+    if (!roof.vertices || roof.vertices.length < 2) continue;
+    const verts = roof.vertices.map((v: any) => ({ x: v.x / pxPerMeter, y: v.y / pxPerMeter }));
+    const baseHeight = roof.baseHeight || 0;
+    const buildingHeight = roof.height || 3;
+    
+    const cx = verts.reduce((s: number, p: any) => s + p.x, 0) / verts.length;
+    const cy = verts.reduce((s: number, p: any) => s + p.y, 0) / verts.length;
+
+    const pt = { x: point.x / pxPerMeter, y: point.y / pxPerMeter };
+
+    for (let i = 0; i < verts.length; i++) {
+      const a = verts[i];
+      const b = verts[(i + 1) % verts.length];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len = Math.sqrt(dx*dx + dy*dy);
+      if (len < 1e-6) continue;
+      const dir = { x: dx/len, y: dy/len };
+      
+      let t = ((pt.x - a.x) * dir.x + (pt.y - a.y) * dir.y) / len;
+      t = Math.max(0, Math.min(1, t));
+      const proj = { x: a.x + dir.x * t * len, y: a.y + dir.y * t * len };
+      const dist = Math.sqrt((proj.x - pt.x)**2 + (proj.y - pt.y)**2);
+      
+      if (!bestGlobal || dist < bestGlobal.dist) {
+        bestGlobal = { dist, roof, i, a, b, dir, len, t, cx, cy, baseHeight, buildingHeight, proj };
+      }
+    }
+  }
+
+  // Snap threshold: within 1.5 meters from wall
+  if (!bestGlobal || bestGlobal.dist > 1.5) return null;
+
+  const { roof, i, a, b, dir, len, t, cx, cy, baseHeight, buildingHeight } = bestGlobal;
+  
+  let nx = dir.y;
+  let ny = -dir.x;
+  const midX = (a.x + b.x) / 2;
+  const midY = (a.y + b.y) / 2;
+  const toCx = cx - midX;
+  const toCy = cy - midY;
+  if (nx * toCx + ny * toCy > 0) {
+    nx = -nx;
+    ny = -ny;
+  }
+
+  const halfW = INVERTER_BODY_W / 2;
+  const margin = Math.min(halfW + 0.05, len / 2);
+  let along = t * len;
+  along = Math.max(margin, Math.min(len - margin, along));
+
+  const posOnEdgeX = a.x + dir.x * along;
+  const posOnEdgeY = a.y + dir.y * along;
+  
+  const offset = INVERTER_BODY_D / 2 + 0.02;
+  const finalX = posOnEdgeX + nx * offset;
+  const finalY = posOnEdgeY + ny * offset;
+
+  const halfH = INVERTER_BODY_H / 2;
+  const minEl = baseHeight + halfH + 0.05;
+  const maxEl = baseHeight + buildingHeight - halfH - 0.05;
+  let elevation = baseHeight + buildingHeight / 2;
+  if (maxEl >= minEl) elevation = Math.max(minEl, Math.min(maxEl, elevation));
+
+  const rotation = (Math.atan2(nx, ny) * 180) / Math.PI;
+
+  return {
+    x: finalX * pxPerMeter,
+    y: finalY * pxPerMeter,
+    elevation,
+    rotation,
+    wallIndex: i,
+    roofId: roof.id,
+    mountType: 'wall' as const
+  };
+}
+import { solarAccessColor } from '../engine/SolarAccessEngine';
+import { monthlyPoaIrradiation } from '../engine/EnergyYield';
 import {
   calculateShadowVector,
   calculateCylinderShadow,
@@ -18,13 +104,119 @@ import {
 import Konva from 'konva';
 
 const GRID_SIZE = 20;
-const ROOF_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4'];
+const ROOF_COLORS = ['#171717', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4'];
+
+const STRING_COLORS = [
+  '#ef4444', '#f97316', '#f59e0b', '#eab308', '#84cc16', 
+  '#22c55e', '#10b981', '#14b8a6', '#06b6d4', '#0ea5e9', 
+  '#3b82f6', '#6366f1', '#8b5cf6', '#a855f7', '#d946ef', 
+  '#ec4899', '#f43f5e'
+];
 
 export default function DesignCanvas() {
   const stageRef = useRef<Konva.Stage>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [dims, setDims] = useState({ w: 800, h: 600 });
   const store = useDesignStore();
+
+  // Tracks the previous two-finger pinch state for touch zoom on mobile.
+  const lastPinchRef = useRef<{ dist: number; center: { x: number; y: number } } | null>(null);
+  const pinchingRef = useRef(false);
+
+  const moduleStringColorMap = useMemo(() => {
+    const map = new Map<string, string>();
+    if (!store.layers.stringing) return map;
+    let globalIndex = 0;
+    store.inverters.forEach(inv => {
+      inv.strings.forEach(str => {
+        const color = STRING_COLORS[globalIndex % STRING_COLORS.length];
+        str.moduleIds.forEach(id => map.set(id, color));
+        globalIndex++;
+      });
+    });
+    return map;
+  }, [store.inverters, store.layers.stringing]);
+
+  // Irradiance Map rendering data for roof faces:
+  //  - flatColors: one orientation-only colour per roof (annual plane-of-array
+  //    irradiation from tilt/azimuth + site climate). Instant feedback, and the
+  //    fallback until the ray-traced analysis has produced heatmap data.
+  //  - images: per-roof offscreen canvases of the ray-traced shading heatmap
+  //    (per-cell solar access × orientation flux), so obstruction, panel and
+  //    inverter shadows darken the 2D map — like ARKA.
+  const { flatColors: roofIrradianceColor, images: roofHeatmapImages } = useMemo(() => {
+    const flatColors = new Map<string, string>();
+    const images = new Map<string, { canvas: HTMLCanvasElement; x: number; y: number; width: number; height: number }>();
+    if (!store.irradianceMap.enabled) return { flatColors, images };
+
+    const lat = store.locationData?.lat ?? store.latitude ?? 28.6;
+    const clearness = store.weatherData.monthlyClearness ?? undefined;
+    const annualFor = (tilt: number, az: number) =>
+      monthlyPoaIrradiation(lat, tilt, az, clearness).reduce((s, v) => s + v, 0);
+
+    // Reference best/worst at this site to normalise the colour scale.
+    const optimalTilt = Math.min(Math.abs(lat), 35);
+    const bestAz = lat >= 0 ? 180 : 0;
+    const best = annualFor(optimalTilt, bestAz);
+    const worst = annualFor(optimalTilt, bestAz + 180); // facing away from equator
+    const range = Math.max(1, best - worst);
+
+    const ramp = (t: number) => {
+      const stops = [
+        [37, 99, 235],   // blue (low)
+        [124, 58, 237],  // purple
+        [234, 179, 8],   // amber
+        [249, 115, 22],  // orange
+        [239, 68, 68],   // red (high)
+      ];
+      const x = Math.max(0, Math.min(1, t));
+      const seg = x * (stops.length - 1);
+      const i = Math.min(Math.floor(seg), stops.length - 2);
+      const f = seg - i;
+      const [r1, g1, b1] = stops[i];
+      const [r2, g2, b2] = stops[i + 1];
+      return `rgb(${Math.round(r1 + (r2 - r1) * f)},${Math.round(g1 + (g2 - g1) * f)},${Math.round(b1 + (b2 - b1) * f)})`;
+    };
+
+    for (const roof of store.roofs) {
+      const annual = annualFor(roof.tilt || 0, roof.azimuth || 180);
+      flatColors.set(roof.id, ramp((annual - worst) / range));
+
+      // Ray-traced per-cell heatmap (points are in world metres, access 0..1).
+      const heatmapData = store.roofHeatmaps?.[roof.id];
+      if (!heatmapData || Object.keys(heatmapData).length === 0 || roof.vertices.length < 3) continue;
+
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const v of roof.vertices) {
+        if (v.x < minX) minX = v.x; if (v.x > maxX) maxX = v.x;
+        if (v.y < minY) minY = v.y; if (v.y > maxY) maxY = v.y;
+      }
+      const wPx = maxX - minX, hPx = maxY - minY;
+      if (wPx <= 0 || hPx <= 0) continue;
+
+      const res = 4; // offscreen px per metre (matches the 0.25 m sampling grid)
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.ceil((wPx / store.pxPerMeter) * res));
+      canvas.height = Math.max(1, Math.ceil((hPx / store.pxPerMeter) * res));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) continue;
+
+      // Unshaded orientation colour fills the gaps between samples.
+      ctx.fillStyle = ramp((annual - worst) / range);
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      const cellPx = Math.ceil(0.5 * res); // 0.5 m cells cover the 0.25 m grid
+      for (const d of Object.values(heatmapData) as any[]) {
+        const access = d.solarAccess ?? (d.relativeIrradiance ?? 0) / 100;
+        const px = Math.floor(((d.x * store.pxPerMeter - minX) / wPx) * canvas.width) - cellPx / 2;
+        const py = Math.floor(((d.y * store.pxPerMeter - minY) / hPx) * canvas.height) - cellPx / 2;
+        ctx.fillStyle = ramp((annual * access - worst) / range);
+        ctx.fillRect(px, py, cellPx, cellPx);
+      }
+      images.set(roof.id, { canvas, x: minX, y: minY, width: wPx, height: hPx });
+    }
+    return { flatColors, images };
+  }, [store.irradianceMap.enabled, store.roofs, store.roofHeatmaps, store.pxPerMeter, store.locationData, store.latitude, store.weatherData.monthlyClearness]);
 
   // Resize observer
   useEffect(() => {
@@ -37,6 +229,24 @@ export default function DesignCanvas() {
     setDims({ w: el.clientWidth, h: el.clientHeight });
     return () => obs.disconnect();
   }, []);
+
+  // The chosen site is at 0,0. Show it (or the roofs, once drawn) in the middle, unless the user moved the view already.
+  const site = store.locationData ? `${store.locationData.lat},${store.locationData.lng}` : null;
+  const centredSite = useRef<string | null>(null);
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || !site || centredSite.current === site) return;
+    const isFirst = centredSite.current === null;
+    centredSite.current = site;
+    const { canvasOffset, canvasScale, roofs, setCanvasOffset } = useDesignStore.getState();
+    if (isFirst && (canvasOffset.x || canvasOffset.y)) return;
+    const points = roofs.flatMap((r) => r.vertices);
+    const middle = (values: number[]) => (values.length ? (Math.min(...values) + Math.max(...values)) / 2 : 0);
+    setCanvasOffset({
+      x: el.clientWidth / 2 - middle(points.map((p) => p.x)) * canvasScale,
+      y: el.clientHeight / 2 - middle(points.map((p) => p.y)) * canvasScale,
+    });
+  }, [site]);
 
   // ─── Pan state ──────────────────────────────────────────────────────────────
   const [isPanning, setIsPanning] = useState(false);
@@ -72,7 +282,7 @@ export default function DesignCanvas() {
     const pos = stage.getPointerPosition();
     if (!pos) return;
 
-    // Adjust for stage position/scale 
+    // Adjust for stage position/scale  
     const scale = store.canvasScale;
     const offset = store.canvasOffset;
     const x = (pos.x - offset.x) / scale;
@@ -101,7 +311,7 @@ export default function DesignCanvas() {
     }
 
     // ─── ROOF DRAWING TOOLS ──────────────────────────────────────────
-    if (tool === 'model_flat' || tool === 'model_pitch' || tool === 'model_draw') {
+    if (tool === 'model_flat' || tool === 'model_pitch' || tool === 'model_draw' || tool === 'model_ground' || tool === 'model_carport' || tool === 'model_bike_shelter') {
       if (!store.isDrawing) {
         store.setIsDrawing(true);
         store.addDrawingVertex(point);
@@ -184,15 +394,43 @@ export default function DesignCanvas() {
 
     // ─── INVERTER ────────────────────────────────────────────────────
     if (tool === 'component_inverter') {
-      const defaultSpec = INVERTER_DATABASE[3]; // Growatt 10kW
-      store.addInverter({
-        id: uid(),
-        inverterSpecId: defaultSpec.id,
-        x: point.x,
-        y: point.y,
-        quantity: 1,
-        strings: [],
-      });
+      // Pick a default inverter matching the project type (falls back gracefully).
+      const projType = store.projectConfig?.type;
+      const defaultSpec =
+        INVERTER_DATABASE.find(i => i.id === store.projectConfig?.defaultInverterId) ||
+        INVERTER_DATABASE.find(i => matchesProjectType(i, projType)) ||
+        INVERTER_DATABASE[0];
+      const newInvId = uid();
+      
+      const mount = snapToNearestWall(point, store);
+      
+      if (mount) {
+        store.addInverter({
+          id: newInvId,
+          inverterSpecId: defaultSpec.id,
+          x: mount.x,
+          y: mount.y,
+          elevation: mount.elevation,
+          rotation: mount.rotation,
+          mountType: 'wall',
+          roofId: mount.roofId,
+          wallIndex: mount.wallIndex,
+          quantity: 1,
+          strings: [],
+        });
+      } else {
+        store.addInverter({
+          id: newInvId,
+          inverterSpecId: defaultSpec.id,
+          x: point.x,
+          y: point.y,
+          quantity: 1,
+          strings: [],
+        });
+      }
+      
+      store.setActiveTool('select');
+      store.selectObjects([newInvId], 'inverter');
       return;
     }
 
@@ -210,7 +448,7 @@ export default function DesignCanvas() {
 
   const [lassoEnd, setLassoEnd] = useState<Point2D | null>(null);
 
-  const handleMouseMove = useCallback((e: Konva.KonvaEventObject<MouseEvent>) => {
+  const handleMouseMove = useCallback((_e: Konva.KonvaEventObject<MouseEvent>) => {
     const stage = stageRef.current;
     if (!stage) return;
     const pos = stage.getPointerPosition();
@@ -313,23 +551,60 @@ export default function DesignCanvas() {
   const finishRoof = () => {
     if (store.drawingVertices.length < 3) return;
     const colorIdx = store.roofs.length % ROOF_COLORS.length;
+    
+    let baseHeight = 0;
+    let height = 3;
+    let tilt = 0;
+    let templateType: any = 'tilted_mount';
+    let structureType: any = 'default';
+    
+    if (store.activeTool === 'model_pitch') {
+      baseHeight = 0;
+      height = 5;
+      tilt = 20;
+      templateType = 'roof_mount';
+    } else if (store.activeTool === 'model_ground') {
+      baseHeight = 0;
+      height = 0;
+      tilt = 0;
+      templateType = 'ground_mount';
+    } else if (store.activeTool === 'model_carport') {
+      baseHeight = 3.0;
+      height = 0.2;
+      tilt = 0;
+      templateType = 'tilted_mount';
+      structureType = 'carport';
+    } else if (store.activeTool === 'model_bike_shelter') {
+      baseHeight = 2.3;
+      height = 0.2;
+      tilt = 0;
+      templateType = 'tilted_mount';
+      structureType = 'bike_shelter';
+    } else { // model_flat
+      baseHeight = 0;
+      height = 3;
+      tilt = 0;
+      templateType = 'tilted_mount';
+    }
+
     const roof: DesignRoof = {
       id: uid(),
       name: `Roof ${store.roofs.length + 1}`,
       vertices: [...store.drawingVertices],
-      height: 3,
+      height,
       parapetHeight: 0.3,
-      tilt: 10,
+      tilt,
       azimuth: 180,
       setbacks: { n: 0.5, e: 0.5, s: 0.5, w: 0.5 },
       flashType: false,
-      baseHeight: 0,
-      templateType: 'tilted_mount',
-      structureType: 'default',
+      baseHeight,
+      templateType,
+      structureType,
       color: ROOF_COLORS[colorIdx],
     };
     store.addRoof(roof);
     store.clearDrawing();
+    store.setActiveTool('select');
     store.selectObjects([roof.id], 'roof');
   };
 
@@ -362,10 +637,11 @@ export default function DesignCanvas() {
     };
     store.addObstruction(obs);
     store.clearDrawing();
+    store.setActiveTool('select');
     store.selectObjects([obs.id], 'obstruction');
   };
 
-  const handleObstructionClick = (tool: ToolType, point: Point2D, e: any) => {
+  const handleObstructionClick = (tool: ToolType, point: Point2D, _e: any) => {
     let roofId = '';
     for (let i = store.roofs.length - 1; i >= 0; i--) {
       if (pointInPolygon(point, store.roofs[i].vertices)) {
@@ -374,16 +650,19 @@ export default function DesignCanvas() {
       }
     }
 
-    if (['obstruction_cylinder', 'obstruction_tank', 'obstruction_dish', 'obstruction_chimney', 'obstruction_windmill'].includes(tool)) {
+    if (['obstruction_cylinder', 'obstruction_tank', 'obstruction_dish', 'obstruction_chimney', 'obstruction_windmill', 'obstruction_light'].includes(tool)) {
       const type = tool.replace('obstruction_', '') as DesignObstruction['type'];
+      const newId = uid();
       store.addObstruction({
-        id: uid(), type, roofId,
-        vertices: [], center: point, radius: 15, height: type === 'windmill' ? 8 : (type === 'tank' ? 2 : 0.6),
+        id: newId, type, roofId,
+        vertices: [], center: point, radius: 12, height: type === 'windmill' ? 8 : (type === 'light' ? 4.5 : (type === 'tank' ? 2 : 0.6)), lightType: 'solar_led',
       });
+      store.setActiveTool('select');
+      store.selectObjects([newId], 'obstruction');
       return;
     }
 
-    if (['obstruction_rectangle', 'obstruction_elevated', 'obstruction_building', 'obstruction_solar_wh', 'obstruction_ladder', 'obstruction_other'].includes(tool)) {
+    if (['obstruction_rectangle', 'obstruction_elevated', 'obstruction_building', 'obstruction_solar_wh', 'obstruction_other', 'obstruction_road', 'obstruction_gate', 'obstruction_window', 'obstruction_door'].includes(tool)) {
       if (!store.isDrawing) {
         store.setIsDrawing(true);
         store.addDrawingVertex(point);
@@ -396,10 +675,34 @@ export default function DesignCanvas() {
             p1, { x: point.x, y: p1.y },
             point, { x: p1.x, y: point.y },
           ],
-          height: type === 'building' ? 6 : (type === 'solar_wh' ? 1.2 : 0.6),
+          height: type === 'building' ? 6 : (type === 'solar_wh' ? 1.2 : (type === 'gate' ? 2.5 : (type === 'door' ? 2.1 : (type === 'window' ? 1.2 : (type === 'road' ? 0.05 : 0.6))))),
+          elevation: type === 'window' ? 1.0 : 0,
+          azimuth: 0,
+          width: Math.abs(point.x - p1.x) / store.pxPerMeter,
+          length: Math.abs(point.y - p1.y) / store.pxPerMeter,
         };
         store.addObstruction(obs);
         store.clearDrawing();
+        store.setActiveTool('select');
+        store.selectObjects([obs.id], 'obstruction');
+      }
+      return;
+    }
+
+    if (tool === 'obstruction_ladder') {
+      if (!store.isDrawing) {
+        store.setIsDrawing(true);
+        store.addDrawingVertex(point);
+      } else {
+        const p1 = store.drawingVertices[0];
+        const obs: DesignObstruction = {
+          id: uid(), type: 'ladder', roofId,
+          vertices: [p1, point],
+          height: 3,
+        };
+        store.addObstruction(obs);
+        store.clearDrawing();
+        store.setActiveTool('select');
         store.selectObjects([obs.id], 'obstruction');
       }
       return;
@@ -421,17 +724,28 @@ export default function DesignCanvas() {
         };
         store.addObstruction(obs);
         store.clearDrawing();
+        store.setActiveTool('select');
+        store.selectObjects([obs.id], 'obstruction');
       }
       return;
     }
 
-    if (tool === 'obstruction_tree') {
+    if (tool === 'obstruction_tree' || tool === 'obstruction_car' || tool === 'obstruction_motorcycle') {
       const newId = uid();
+      let type: any = 'tree';
+      let height = 5;
+      let width = 2.5;
+      let radius = 2.5;
+      if (tool === 'obstruction_car') {
+        type = 'car'; height = 1.6; width = 2.0; radius = 4.5;
+      } else if (tool === 'obstruction_motorcycle') {
+        type = 'motorcycle'; height = 1.2; width = 0.8; radius = 2.0;
+      }
       store.addObstruction({
-        id: newId, type: 'tree', roofId,
-        vertices: [], center: point, height: 5,
+        id: newId, type, roofId,
+        vertices: [], center: point, height, width, radius,
         trunkHeight: 3, crownHeight: 4, crownRadius: 2.5,
-        treeModel: 'oak',
+        treeModel: 'ficus', azimuth: 0,
       });
       store.setActiveTool('select');
       store.selectObjects([newId], 'obstruction');
@@ -468,9 +782,22 @@ export default function DesignCanvas() {
       store.addSubArray(sa);
     }
 
+    // Derive grid indices from the drop position so the BOM engine's
+    // clamp/table math sees adjacent hand-placed panels as one table
+    // instead of every panel claiming row 0 / col 0.
+    const saSpec = MODULE_DATABASE.find(m => m.id === sa.moduleSpecId) || defaultSpec;
+    let wPx = saSpec.widthMm / 1000 * store.pxPerMeter;
+    let hPx = saSpec.lengthMm / 1000 * store.pxPerMeter;
+    if (sa.orientation === 'landscape') [wPx, hPx] = [hPx, wPx];
+    const pitchX = wPx + (sa.hSpacing ?? 0.02) * store.pxPerMeter;
+    const pitchY = hPx + (sa.vSpacing ?? 0.02) * store.pxPerMeter;
+    const anchor = sa.modules[0];
+    const row = anchor ? anchor.row + Math.round((point.y - anchor.y) / pitchY) : 0;
+    const col = anchor ? anchor.col + Math.round((point.x - anchor.x) / pitchX) : 0;
+
     const mod = {
       id: uid(), subArrayId: sa.id,
-      x: point.x, y: point.y, row: 0, col: 0,
+      x: point.x, y: point.y, row, col,
     };
     store.addModuleToSubArray(sa.id, mod);
   };
@@ -511,6 +838,57 @@ export default function DesignCanvas() {
     });
   }, [store]);
 
+  // ─── Touch pinch-to-zoom (mobile) ──────────────────────────────────────────
+  // Two-finger pinch zooms toward the midpoint between fingers and pans with it,
+  // mirroring native map gestures. Single-finger touches fall through to Konva's
+  // built-in drag (pan) / tap (select) behaviour.
+  const handleTouchMove = useCallback((e: Konva.KonvaEventObject<TouchEvent>) => {
+    const touches = e.evt.touches;
+    if (touches.length < 2) return;
+
+    e.evt.preventDefault();
+    const stage = stageRef.current;
+    if (!stage) return;
+
+    const [t1, t2] = [touches[0], touches[1]];
+    const box = stage.container().getBoundingClientRect();
+    const p1 = { x: t1.clientX - box.left, y: t1.clientY - box.top };
+    const p2 = { x: t2.clientX - box.left, y: t2.clientY - box.top };
+    const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+    const center = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+
+    // Disable Konva's own dragging while pinching so the two gestures don't fight.
+    if (!pinchingRef.current) {
+      pinchingRef.current = true;
+      stage.stopDrag();
+    }
+
+    const last = lastPinchRef.current;
+    if (last && last.dist > 0) {
+      const oldScale = store.canvasScale;
+      const newScale = Math.max(0.02, Math.min(30, oldScale * (dist / last.dist)));
+
+      // Keep the point under the pinch center anchored while zooming.
+      const pointTo = {
+        x: (center.x - store.canvasOffset.x) / oldScale,
+        y: (center.y - store.canvasOffset.y) / oldScale,
+      };
+      store.setCanvasScale(newScale);
+      store.setCanvasOffset({
+        x: center.x - pointTo.x * newScale + (center.x - last.center.x),
+        y: center.y - pointTo.y * newScale + (center.y - last.center.y),
+      });
+    }
+    lastPinchRef.current = { dist, center };
+  }, [store]);
+
+  const handleTouchEnd = useCallback((e: Konva.KonvaEventObject<TouchEvent>) => {
+    if (e.evt.touches.length < 2) {
+      lastPinchRef.current = null;
+      pinchingRef.current = false;
+    }
+  }, []);
+
   // ─── Render ────────────────────────────────────────────────────────────────
 
   const isDrawingTool = store.activeTool.startsWith('model_') || store.activeTool.startsWith('obstruction_');
@@ -522,15 +900,36 @@ export default function DesignCanvas() {
     <div className="studio-canvas-area" ref={containerRef}>
       {drawingHint && <div className="drawing-hint">{drawingHint}</div>}
 
-      {/* Solar access legend */}
-      {store.solarAccessRun && !store.irradianceMap.enabled && (
+      {store.solarAccessError && (
+        <div style={{
+          position: 'absolute', top: 16, left: 16, right: 16, zIndex: 50,
+          background: '#fee2e2', border: '1px solid #ef4444', color: '#b91c1c',
+          padding: '12px 16px', borderRadius: '6px',
+          display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+          boxShadow: '0 4px 6px rgba(0,0,0,0.1)'
+        }}>
+          <div>
+            <strong>Shading analysis unavailable:</strong> {store.solarAccessError.message}
+          </div>
+          <button onClick={store.clearSolarAccessError} style={{
+            background: 'none', border: 'none', color: '#b91c1c', cursor: 'pointer', fontSize: '18px', fontWeight: 'bold'
+          }}>×</button>
+        </div>
+      )}
+
+      {/* Solar access legend (panels) */}
+      {(store.solarAccessRun || store.solarAccessStale) && (
         <div style={{
           position: 'absolute', bottom: 84, left: 16, zIndex: 30,
           display: 'flex', flexDirection: 'column',
           width: '320px', border: '1px solid #000', backgroundColor: '#fff',
         }}>
+          <div style={{ fontSize: 10, fontWeight: 700, color: '#000', padding: '3px 6px 0', display: 'flex', justifyContent: 'space-between' }}>
+            <span>Solar Access (panels)</span>
+            {store.solarAccessStale && <span style={{ color: '#ef4444' }}>(Stale)</span>}
+          </div>
           <div style={{
-            height: '32px', width: '100%',
+            height: '28px', width: '100%',
             background: 'linear-gradient(to right, #ef4444 0%, #f97316 20%, #facc15 40%, #84cc16 60%, #22c55e 80%, #15803d 100%)',
             borderBottom: '1px solid #000'
           }} />
@@ -539,7 +938,7 @@ export default function DesignCanvas() {
             fontSize: '11px', color: '#000', fontWeight: 'bold', 
             padding: '2px 6px 4px 6px', position: 'relative'
           }}>
-            {[0.7, 0.76, 0.82, 0.88, 0.94, 0].map((val, i) => (
+            {[0.7, 0.76, 0.82, 0.88, 0.94, 1.0].map((val) => (
               <div key={val} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', position: 'relative' }}>
                 <div style={{ position: 'absolute', top: '-6px', width: '1px', height: '6px', backgroundColor: '#000' }} />
                 <span>{val}</span>
@@ -549,7 +948,7 @@ export default function DesignCanvas() {
         </div>
       )}
 
-      {/* Irradiance map legend — bottom left gradient bar */}
+      {/* Irradiance map legend — roof faces, by orientation */}
       {store.irradianceMap.enabled && (
         <div style={{
           position: 'absolute', bottom: 44, left: 16, zIndex: 30,
@@ -558,14 +957,16 @@ export default function DesignCanvas() {
           display: 'flex', flexDirection: 'column', gap: 4,
         }}>
           <div style={{ fontSize: 10, color: '#f59e0b', fontWeight: 600, marginBottom: 2 }}>
-             Irradiance Map
+            ☀ Irradiance Map (roof)
+            {store.solarAnalysisComputing && <span style={{ color: '#94a3b8', fontWeight: 400 }}> · computing…</span>}
+            {!store.solarAnalysisComputing && store.solarAccessStale && <span style={{ color: '#ef4444', fontWeight: 400 }}> · stale</span>}
           </div>
           <div style={{
             width: 140, height: 10, borderRadius: 4,
-            background: 'linear-gradient(to right, #ef4444, #f97316, #eab308, #84cc16, #22c55e)',
+            background: 'linear-gradient(to right, #2563eb, #7c3aed, #eab308, #f97316, #ef4444)',
           }} />
           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 9, color: '#94a3b8' }}>
-            <span>Low</span><span>Medium</span><span>High</span>
+            <span>Low</span><span>kWh/m²/yr</span><span>High</span>
           </div>
         </div>
       )}
@@ -614,6 +1015,8 @@ export default function DesignCanvas() {
         onMouseMove={handleMouseMove}
         onMouseDown={handleMouseDown}
         onMouseUp={handleMouseUp}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
         onDragEnd={(e) => {
           store.setCanvasOffset({ x: e.target.x(), y: e.target.y() });
         }}
@@ -639,20 +1042,28 @@ export default function DesignCanvas() {
           ))}
         </Layer>
 
-        {/* Satellite image layer — inside Konva, perfectly synced with canvas */}
-        {store.locationData && (
-          <SatelliteKonvaLayer
-            lat={store.locationData.lat}
-            lng={store.locationData.lng}
-            pxPerMeter={store.pxPerMeter}
-          />
-        )}
+        {/* Map background layer — inside Konva, perfectly synced with canvas */}
+        {(() => {
+          const lat = store.locationData?.lat ?? store.projectOrigin?.lat ?? store.latitude ?? 28.6139;
+          const lng = store.locationData?.lng ?? store.projectOrigin?.lng ?? 77.2090;
+          return (
+            <SatelliteKonvaLayer
+              lat={lat}
+              lng={lng}
+              pxPerMeter={store.pxPerMeter}
+              imageUrl={store.locationData?.imageUrl}
+              mapSource={store.canvasUI.mapSource || 'satellite'}
+              dualMapEnabled={store.canvasUI.dualMapEnabled}
+            />
+          );
+        })()}
 
         {/* Roofs layer */}
         <Layer>
           {store.roofs.map(roof => {
             const flat = roof.vertices.flatMap(v => [v.x, v.y]);
             const isSelected = store.selectedIds.includes(roof.id);
+            const irrColor = roofIrradianceColor.get(roof.id);
             return (
               <Group key={roof.id}>
                 <Line
@@ -661,24 +1072,57 @@ export default function DesignCanvas() {
                   data-type="roof"
                   points={flat}
                   closed
-                  fill={roof.color + '22'}
+                  fill={irrColor ? irrColor : roof.color + '22'}
+                  opacity={irrColor ? 0.85 : 1}
                   stroke={isSelected ? '#fbbf24' : roof.color}
                   strokeWidth={isSelected ? 2.5 : 1.5}
                   hitStrokeWidth={10}
-                  onClick={() => {
-                    store.setActiveTool('select');
-                    store.setSelectedIds?.([roof.id]);
-                    store.setSelectedType?.('roof');
+                  onClick={(e) => {
+                    if (store.activeTool === 'select') {
+                      e.cancelBubble = true;
+                      store.selectObjects([roof.id], 'roof');
+                    }
                   }}
-                  onTap={() => {
-                    store.setActiveTool('select');
-                    store.setSelectedIds?.([roof.id]);
-                    store.setSelectedType?.('roof');
+                  onTap={(e) => {
+                    if (store.activeTool === 'select') {
+                      e.cancelBubble = true;
+                      store.selectObjects([roof.id], 'roof');
+                    }
                   }}
                 />
-                {/* Setback lines */}
+                {/* Ray-traced shading heatmap overlay (obstruction/panel/inverter shadows) */}
+                {(() => {
+                  const heat = roofHeatmapImages.get(roof.id);
+                  if (!heat) return null;
+                  return (
+                    <Group
+                      listening={false}
+                      clipFunc={(ctx) => {
+                        ctx.beginPath();
+                        roof.vertices.forEach((v, i) => i === 0 ? ctx.moveTo(v.x, v.y) : ctx.lineTo(v.x, v.y));
+                        ctx.closePath();
+                      }}
+                    >
+                      <KonvaImage
+                        image={heat.canvas}
+                        x={heat.x}
+                        y={heat.y}
+                        width={heat.width}
+                        height={heat.height}
+                        opacity={store.solarAccessStale ? 0.5 : 0.9}
+                        listening={false}
+                      />
+                    </Group>
+                  );
+                })()}
                 {store.layers.setbackLines && roof.vertices.length >= 3 && (() => {
-                  const avg = (roof.setbacks.n + roof.setbacks.e + roof.setbacks.s + roof.setbacks.w) / 4;
+                  let avg = (roof.setbacks.n + roof.setbacks.e + roof.setbacks.s + roof.setbacks.w) / 4;
+                  if (roof.templateType === 'tilted_mount') {
+                    const pThick = roof.parapetThickness ?? 0.3;
+                    const pOut = roof.setbackOutside ?? 0.1;
+                    const pIn = roof.setbackInside ?? 0.1;
+                    avg = pOut + pThick + pIn;
+                  }
                   const insetPts = insetPolygon(roof.vertices, avg * store.pxPerMeter);
                   if (insetPts.length < 3) return null;
                   return (
@@ -754,7 +1198,7 @@ export default function DesignCanvas() {
             const isSelected = store.selectedIds.includes(obs.id);
             const strokeColor = isSelected ? '#fbbf24' : '#ef4444';
 
-            if (['cylinder', 'tank', 'dish', 'chimney', 'windmill'].includes(obs.type) && obs.center) {
+            if (['cylinder', 'tank', 'dish', 'chimney', 'windmill', 'light'].includes(obs.type) && obs.center) {
               return (
                 <Circle
                   key={obs.id}
@@ -764,11 +1208,13 @@ export default function DesignCanvas() {
                   x={obs.center.x}
                   y={obs.center.y}
                   radius={obs.radius || 15}
-                  fill="#ef444433"
-                  stroke={strokeColor}
+                  fill={obs.type === 'light' ? '#fef08a66' : '#ef444433'}
+                  stroke={obs.type === 'light' ? '#eab308' : strokeColor}
                   strokeWidth={1.5}
                   hitStrokeWidth={15}
-                  draggable
+                  draggable={store.activeTool === 'select'}
+                  onClick={(e) => { if (store.activeTool === 'select') { e.cancelBubble = true; store.selectObjects([obs.id], 'obstruction'); } }}
+                  onTap={(e) => { if (store.activeTool === 'select') { e.cancelBubble = true; store.selectObjects([obs.id], 'obstruction'); } }}
                   onDragEnd={(e) => {
                     store.updateObstruction(obs.id, {
                       center: { x: e.target.x(), y: e.target.y() },
@@ -778,30 +1224,54 @@ export default function DesignCanvas() {
               );
             }
 
-            if (obs.type === 'tree' && obs.center) {
-              const crownR = (obs.crownRadius || 2.5) * store.pxPerMeter;
+            if ((obs.type === 'tree' || obs.type === 'car' || obs.type === 'motorcycle') && obs.center) {
+              const isCar = obs.type === 'car';
+              const isMotorcycle = obs.type === 'motorcycle';
+              const r = isCar
+                ? Math.max((obs.width || 2.0) / 2, (obs.length || obs.radius || 4.5) / 2) * store.pxPerMeter
+                : isMotorcycle
+                ? Math.max((obs.width || 0.8) / 2, (obs.length || obs.radius || 2.0) / 2) * store.pxPerMeter
+                : (obs.radius || 2.5) * store.pxPerMeter;
+              const icon = isCar ? '🚗' : isMotorcycle ? '🏍️' : '🌳';
+              const color = isCar ? '#3b82f6' : isMotorcycle ? '#f59e0b' : '#16a34a';
+              const bgColor = isCar ? '#3b82f633' : isMotorcycle ? '#f59e0b33' : '#16a34a33';
+
               return (
-                <Group key={obs.id} x={obs.center.x} y={obs.center.y} draggable
+                <Group key={obs.id} x={obs.center.x} y={obs.center.y} draggable={store.activeTool === 'select'}
                   onDragEnd={(e) => {
                     store.updateObstruction(obs.id, {
                       center: { x: e.target.x(), y: e.target.y() },
                     });
                   }}
+                  onClick={(e) => { if (store.activeTool === 'select') { e.cancelBubble = true; store.selectObjects([obs.id], 'obstruction'); } }}
+                  onTap={(e) => { if (store.activeTool === 'select') { e.cancelBubble = true; store.selectObjects([obs.id], 'obstruction'); } }}
                 >
-                  <Circle radius={crownR} fill="#16a34a33" stroke={isSelected ? '#fbbf24' : '#16a34a'} strokeWidth={isSelected ? 3 : 1.5} hitStrokeWidth={15}
+                  <Circle radius={r} fill={bgColor} stroke={isSelected ? '#fbbf24' : color} strokeWidth={isSelected ? 3 : 1.5} hitStrokeWidth={15}
                     id={obs.id} name="obstruction" data-type="obstruction" />
-                  <Circle radius={crownR * 0.35} fill="#8b6b4a55" stroke="#8b6b4a" strokeWidth={1} />
                   {store.layers.obstructionLabels && (
-                    <Text text={` ${obs.treeModel || 'tree'}`} fontSize={9} fill="#16a34a" y={-crownR - 12} x={-20} listening={false} />
+                    <Text text={`${icon} ${obs.type}`} fontSize={10} fill={color} y={-r - 14} x={-20} listening={false} />
                   )}
                 </Group>
               );
             }
 
-            if (obs.type === 'walkway' && obs.vertices.length >= 4) {
+            if (obs.type === 'walkway' && obs.vertices && obs.vertices.length >= 4) {
               const flat = obs.vertices.flatMap(v => [v.x, v.y]);
               return (
-                <Group key={obs.id}>
+                <Group key={obs.id}
+                  draggable={store.activeTool === 'select'}
+                  onDragEnd={(e) => {
+                    const dx = e.target.x();
+                    const dy = e.target.y();
+                    store.updateObstruction(obs.id, {
+                      vertices: obs.vertices.map(v => ({ x: v.x + dx, y: v.y + dy })),
+                    });
+                    e.target.x(0);
+                    e.target.y(0);
+                  }}
+                  onClick={(e) => { if (store.activeTool === 'select') { e.cancelBubble = true; store.selectObjects([obs.id], 'obstruction'); } }}
+                  onTap={(e) => { if (store.activeTool === 'select') { e.cancelBubble = true; store.selectObjects([obs.id], 'obstruction'); } }}
+                >
                   <Line id={obs.id} name="obstruction" data-type="obstruction" points={flat} closed
                     fill="#f59e0b22" stroke="#f59e0b" strokeWidth={1} dash={[4, 4]} hitStrokeWidth={15} />
                   {/* Hatching */}
@@ -823,31 +1293,90 @@ export default function DesignCanvas() {
               );
             }
 
-            if (obs.type === 'safety_line' || obs.type === 'property_line') {
+            if ((obs.type === 'safety_line' || obs.type === 'property_line') && obs.vertices) {
               const flat = obs.vertices.flatMap(v => [v.x, v.y]);
               return (
                 <Line key={obs.id} id={obs.id} name="obstruction" data-type="obstruction"
                   points={flat} stroke={strokeColor} strokeWidth={1.5}
-                  dash={[8, 4]} hitStrokeWidth={15} />
+                  dash={[8, 4]} hitStrokeWidth={15}
+                  draggable={store.activeTool === 'select'}
+                  onDragEnd={(e) => {
+                    const dx = e.target.x();
+                    const dy = e.target.y();
+                    store.updateObstruction(obs.id, {
+                      vertices: obs.vertices.map(v => ({ x: v.x + dx, y: v.y + dy })),
+                    });
+                    e.target.x(0);
+                    e.target.y(0);
+                  }}
+                  onClick={(e) => { if (store.activeTool === 'select') { e.cancelBubble = true; store.selectObjects([obs.id], 'obstruction'); } }}
+                  onTap={(e) => { if (store.activeTool === 'select') { e.cancelBubble = true; store.selectObjects([obs.id], 'obstruction'); } }} />
               );
             }
 
-            if (obs.type === 'handrail') {
+            if (obs.type === 'handrail' && obs.vertices) {
               const flat = obs.vertices.flatMap(v => [v.x, v.y]);
               const isSelected = store.selectedIds.includes(obs.id);
               return (
                 <Line key={obs.id} id={obs.id} name="obstruction" data-type="obstruction"
-                  points={flat} stroke={isSelected ? '#fbbf24' : '#eab308'} strokeWidth={3} hitStrokeWidth={15} />
+                  points={flat} stroke={isSelected ? '#fbbf24' : '#eab308'} strokeWidth={3} hitStrokeWidth={15}
+                  draggable={store.activeTool === 'select'}
+                  onDragEnd={(e) => {
+                    const dx = e.target.x();
+                    const dy = e.target.y();
+                    store.updateObstruction(obs.id, {
+                      vertices: obs.vertices.map(v => ({ x: v.x + dx, y: v.y + dy })),
+                    });
+                    e.target.x(0);
+                    e.target.y(0);
+                  }}
+                  onClick={(e) => { if (store.activeTool === 'select') { e.cancelBubble = true; store.selectObjects([obs.id], 'obstruction'); } }}
+                  onTap={(e) => { if (store.activeTool === 'select') { e.cancelBubble = true; store.selectObjects([obs.id], 'obstruction'); } }} />
+              );
+            }
+
+            if (obs.type === 'ladder' && obs.vertices && obs.vertices.length === 2) {
+              const flat = obs.vertices.flatMap(v => [v.x, v.y]);
+              return (
+                <Line key={obs.id} id={obs.id} name="obstruction" data-type="obstruction"
+                  points={flat} stroke={strokeColor} strokeWidth={4} hitStrokeWidth={15}
+                  dash={[2, 2]} // dashed to look slightly like a ladder in 2D
+                  draggable={store.activeTool === 'select'}
+                  onDragEnd={(e) => {
+                    const dx = e.target.x();
+                    const dy = e.target.y();
+                    store.updateObstruction(obs.id, {
+                      vertices: obs.vertices.map(v => ({ x: v.x + dx, y: v.y + dy })),
+                    });
+                    e.target.x(0);
+                    e.target.y(0);
+                  }}
+                  onClick={(e) => { if (store.activeTool === 'select') { e.cancelBubble = true; store.selectObjects([obs.id], 'obstruction'); } }}
+                  onTap={(e) => { if (store.activeTool === 'select') { e.cancelBubble = true; store.selectObjects([obs.id], 'obstruction'); } }} />
               );
             }
 
             // Polygon / Rectangle
-            if (obs.vertices.length >= 3) {
+            if (obs.vertices && obs.vertices.length >= 3) {
               const flat = obs.vertices.flatMap(v => [v.x, v.y]);
+              const fill = obs.type === 'road' ? '#33415555' : (obs.type === 'gate' ? '#f59e0b55' : (obs.type === 'door' ? '#4b556355' : (obs.type === 'window' ? '#38bdf855' : '#ef444422')));
+              const stroke = obs.type === 'road' ? '#94a3b8' : (obs.type === 'gate' ? '#f59e0b' : (obs.type === 'door' ? '#6b7280' : (obs.type === 'window' ? '#38bdf8' : strokeColor)));
               return (
                 <Line key={obs.id} id={obs.id} name="obstruction" data-type="obstruction"
-                  points={flat} closed fill="#ef444422" stroke={strokeColor}
-                  strokeWidth={1.5} hitStrokeWidth={15} />
+                  points={flat} closed fill={fill} stroke={stroke}
+                  strokeWidth={1.5} hitStrokeWidth={15}
+                  draggable={store.activeTool === 'select'}
+                  onDragEnd={(e) => {
+                    const dx = e.target.x();
+                    const dy = e.target.y();
+                    store.updateObstruction(obs.id, {
+                      vertices: obs.vertices.map(v => ({ x: v.x + dx, y: v.y + dy })),
+                    });
+                    e.target.x(0);
+                    e.target.y(0);
+                  }}
+                  onClick={(e) => { if (store.activeTool === 'select') { e.cancelBubble = true; store.selectObjects([obs.id], 'obstruction'); } }}
+                  onTap={(e) => { if (store.activeTool === 'select') { e.cancelBubble = true; store.selectObjects([obs.id], 'obstruction'); } }} />
               );
             }
 
@@ -870,7 +1399,7 @@ export default function DesignCanvas() {
               );
               if (shadowVec.length === 0) return null;
 
-              if (['cylinder', 'tank', 'dish', 'chimney', 'windmill'].includes(obs.type) && obs.center) {
+              if (['cylinder', 'tank', 'dish', 'chimney', 'windmill', 'light'].includes(obs.type) && obs.center) {
                 const pts = calculateCylinderShadow(obs.center.x, obs.center.y, obs.radius || 15, shadowVec);
                 if (pts.length === 0) return null;
                 return (
@@ -898,7 +1427,7 @@ export default function DesignCanvas() {
                 );
               }
 
-              if (obs.vertices.length >= 2) {
+              if (obs.vertices && obs.vertices.length >= 2) {
                 const flat = obs.vertices.flatMap(v => [v.x, v.y]);
                 const pts = calculatePolygonShadow(flat, obs.height || 0.6, shadowVec);
                 if (pts.length === 0) return null;
@@ -925,9 +1454,10 @@ export default function DesignCanvas() {
             return sa.modules.map(mod => {
               const isSelected = store.selectedIds.includes(mod.id);
               const solarPct = store.solarAccess[mod.id];
-              // Irradiance map takes priority over solar access coloring
-              const fill = store.irradianceMap.enabled && solarPct !== undefined
-                ? irradianceAccessColor(solarPct)
+              // Panels always show SOLAR ACCESS (shading %). The irradiance map
+              // is a separate roof-face overlay and does not recolour panels.
+              const fill = store.layers.stringing && moduleStringColorMap.has(mod.id)
+                ? moduleStringColorMap.get(mod.id)!
                 : store.solarAccessRun && solarPct !== undefined
                   ? solarAccessColor(solarPct)
                   : '#1e3a5f';
@@ -945,7 +1475,7 @@ export default function DesignCanvas() {
                   height={mh}
                   rotation={sa.azimuth - 180}
                   fill={fill}
-                  stroke={isSelected ? '#fbbf24' : '#3b82f6'}
+                  stroke={isSelected ? '#fbbf24' : '#171717'}
                   strokeWidth={isSelected ? 2 : 0.5}
                   cornerRadius={1}
                 />
@@ -957,31 +1487,38 @@ export default function DesignCanvas() {
         {/* Strings layer */}
         {store.layers.stringing && (
           <Layer listening={false}>
-            {store.inverters.map(inv => {
-              const invSpec = INVERTER_DATABASE.find(s => s.id === inv.inverterSpecId);
-              return inv.strings.map((str, si) => {
-                const modulePositions: Point2D[] = [];
-                for (const modId of str.moduleIds) {
-                  for (const sa of store.subArrays) {
-                    const mod = sa.modules.find(m => m.id === modId);
-                    if (mod) modulePositions.push({ x: mod.x, y: mod.y });
+            {(() => {
+              let globalIndex = 0;
+              return store.inverters.map(inv => {
+                const invSpec = INVERTER_DATABASE.find(s => s.id === inv.inverterSpecId);
+                return inv.strings.map((str, si) => {
+                  const modulePositions: Point2D[] = [];
+                  for (const modId of str.moduleIds) {
+                    for (const sa of store.subArrays) {
+                      const mod = sa.modules.find(m => m.id === modId);
+                      if (mod) modulePositions.push({ x: mod.x, y: mod.y });
+                    }
                   }
-                }
-                modulePositions.push({ x: inv.x, y: inv.y });
-                if (modulePositions.length < 2) return null;
-                const flat = modulePositions.flatMap(p => [p.x, p.y]);
-                const isValid = invSpec ? str.moduleIds.length >= invSpec.minString && str.moduleIds.length <= invSpec.maxString : true;
-                return (
-                  <Line
-                    key={`${inv.id}-s${si}`}
-                    points={flat}
-                    stroke={isValid ? '#22c55e' : '#ef4444'}
-                    strokeWidth={1.5}
-                    opacity={0.7}
-                  />
-                );
+                  modulePositions.push({ x: inv.x, y: inv.y });
+                  
+                  const lineColor = STRING_COLORS[globalIndex % STRING_COLORS.length];
+                  globalIndex++;
+
+                  if (modulePositions.length < 2) return null;
+                  const flat = modulePositions.flatMap(p => [p.x, p.y]);
+                  const isValid = invSpec ? str.moduleIds.length >= invSpec.minString && str.moduleIds.length <= invSpec.maxString : true;
+                  return (
+                    <Line
+                      key={`${inv.id}-s${si}`}
+                      points={flat}
+                      stroke={isValid ? lineColor : '#ef4444'}
+                      strokeWidth={1.5}
+                      opacity={0.7}
+                    />
+                  );
+                });
               });
-            })}
+            })()}
           </Layer>
         )}
 
@@ -993,7 +1530,26 @@ export default function DesignCanvas() {
             return (
               <Group key={inv.id} x={inv.x} y={inv.y} draggable
                 onDragEnd={(e) => {
-                  store.updateInverter(inv.id, { x: e.target.x(), y: e.target.y() });
+                  const mount = snapToNearestWall({ x: e.target.x(), y: e.target.y() }, store);
+                  if (mount) {
+                    store.updateInverter(inv.id, { 
+                      x: mount.x, 
+                      y: mount.y,
+                      elevation: mount.elevation,
+                      rotation: mount.rotation,
+                      mountType: 'wall',
+                      roofId: mount.roofId,
+                      wallIndex: mount.wallIndex
+                    });
+                    // Reset Konva node position to the snapped coordinates so the
+                    // internal position matches the store — prevents visual desync.
+                    e.target.position({ x: mount.x, y: mount.y });
+                  } else {
+                    store.updateInverter(inv.id, { 
+                      x: e.target.x(), y: e.target.y(),
+                      mountType: undefined, roofId: undefined, wallIndex: undefined 
+                    });
+                  }
                 }}
               >
                 <Rect
@@ -1009,7 +1565,7 @@ export default function DesignCanvas() {
                   strokeWidth={isSelected ? 2 : 1.5}
                   cornerRadius={4}
                 />
-                <Text text="" fontSize={14} offsetX={7} offsetY={7} listening={false} />
+                <Text text="⚡" fontSize={14} offsetX={7} offsetY={7} listening={false} />
                 <Text text={invSpec?.model || 'INV'} fontSize={8} fill="#a78bfa" y={18} offsetX={15} width={30} align="center" listening={false} />
               </Group>
             );
@@ -1077,7 +1633,7 @@ export default function DesignCanvas() {
                   data-type="textBlock"
                   width={w}
                   height={h}
-                  stroke={isSelected ? '#fbbf24' : (tb.shapeColor || '#334155')}
+                  stroke={isSelected ? '#fbbf24' : (tb.shapeColor || '#262626')}
                   strokeWidth={isSelected ? 2 : (tb.shapeWidth || 1)}
                   fill="transparent"
                 />
@@ -1104,36 +1660,44 @@ export default function DesignCanvas() {
         {/* Drawing preview */}
         {store.drawingVertices.length > 0 && (
           <Layer listening={false}>
-            <Line
-              points={store.drawingVertices.flatMap(v => [v.x, v.y])}
-              stroke="#f59e0b"
-              strokeWidth={2}
-              dash={[6, 3]}
-            />
-            {store.drawingVertices.map((v, i) => {
-              const els: JSX.Element[] = [];
-              const size = 10 / store.canvasScale;
-              els.push(<Rect key={`v-${i}`} x={v.x - size / 2} y={v.y - size / 2} width={size} height={size} fill="#f59e0b" />);
-              if (i > 0) {
-                const prev = store.drawingVertices[i - 1];
-                const d = distance(prev, v) / store.pxPerMeter;
-                els.push(
-                  <Text
-                    key={`l-${i}`}
-                    x={(prev.x + v.x) / 2 - 15 / store.canvasScale}
-                    y={(prev.y + v.y) / 2 - 10 / store.canvasScale}
-                    text={d.toFixed(2)}
-                    fontSize={14 / store.canvasScale}
-                    fontStyle="bold"
-                    fill="#ffffff"
-                    stroke="#000000"
-                    strokeWidth={3 / store.canvasScale}
-                    fillAfterStrokeEnabled={true}
+            {(() => {
+              const cursorPt = { x: store.canvasUI.cursorX * store.pxPerMeter, y: store.canvasUI.cursorY * store.pxPerMeter };
+              const pts = store.isDrawing ? [...store.drawingVertices, cursorPt] : store.drawingVertices;
+              return (
+                <>
+                  <Line
+                    points={pts.flatMap(v => [v.x, v.y])}
+                    stroke="#f59e0b"
+                    strokeWidth={2}
+                    dash={[6, 3]}
                   />
-                );
-              }
-              return els;
-            })}
+                  {pts.map((v, i) => {
+                    const els: JSX.Element[] = [];
+                    const size = 10 / store.canvasScale;
+                    els.push(<Rect key={`v-${i}`} x={v.x - size / 2} y={v.y - size / 2} width={size} height={size} fill="#f59e0b" />);
+                    if (i > 0) {
+                      const prev = pts[i - 1];
+                      const d = distance(prev, v) / store.pxPerMeter;
+                      els.push(
+                        <Text
+                          key={`l-${i}`}
+                          x={(prev.x + v.x) / 2 - 15 / store.canvasScale}
+                          y={(prev.y + v.y) / 2 - 10 / store.canvasScale}
+                          text={d.toFixed(2)}
+                          fontSize={14 / store.canvasScale}
+                          fontStyle="bold"
+                          fill="#ffffff"
+                          stroke="#000000"
+                          strokeWidth={3 / store.canvasScale}
+                          fillAfterStrokeEnabled={true}
+                        />
+                      );
+                    }
+                    return els;
+                  })}
+                </>
+              );
+            })()}
           </Layer>
         )}
 
@@ -1145,8 +1709,8 @@ export default function DesignCanvas() {
               y={Math.min(store.drawingVertices[0].y, lassoEnd.y)}
               width={Math.abs(lassoEnd.x - store.drawingVertices[0].x)}
               height={Math.abs(lassoEnd.y - store.drawingVertices[0].y)}
-              fill={store.activeTool === 'lasso' ? "#3b82f611" : "transparent"}
-              stroke="#3b82f6"
+              fill={store.activeTool === 'lasso' ? "#17171711" : "transparent"}
+              stroke="#94a3b8"
               strokeWidth={1}
               dash={[4, 4]}
             />
@@ -1155,7 +1719,7 @@ export default function DesignCanvas() {
       </Stage>
 
       {/* Bottom bar — Map Source, 3D Source, Dual Map, Resize + coordinate display */}
-      <div style={{
+      <div className="canvas-bottom-bar" style={{
         position: 'absolute', bottom: 0, left: 0, right: 0, zIndex: 30,
         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
         background: '#1a1d27ee', borderTop: '1px solid #2a2d3a',
@@ -1170,7 +1734,7 @@ export default function DesignCanvas() {
               style={{
                 padding: '3px 8px', borderRadius: 4, border: '1px solid',
                 fontSize: 10, cursor: 'pointer', transition: 'all 0.15s',
-                background: store.canvasUI.mapSource === src ? '#3b82f6' : 'transparent',
+                background: store.canvasUI.mapSource === src ? '#171717' : 'transparent',
                 borderColor: store.canvasUI.mapSource === src ? '#2563eb' : '#2a2d3a',
                 color: store.canvasUI.mapSource === src ? 'white' : '#64748b',
               }}
@@ -1201,7 +1765,7 @@ export default function DesignCanvas() {
               color: store.irradianceMap.enabled ? '#0f1117' : '#64748b',
             }}
           >
-             Irradiance
+            ☀ Irradiance
           </button>
         </div>
 
@@ -1226,49 +1790,143 @@ export default function DesignCanvas() {
   );
 }
 
-// ─── Satellite Konva Layer — fetches image via backend proxy, draws inside Konva ──
+// ─── Map Background Konva Layer — draws tiled & static imagery cleanly inside Konva ──
 
-const GMAPS_KEY = 'AIzaSyBg6TPDmHduPZdZmLWoFym6VUwUsvV-i8I';
-
-// Google Static Maps: max 640x640 free, scale=2 gives 1280x1280 image
-function SatelliteKonvaLayer({ lat, lng, pxPerMeter }: { lat: number; lng: number; pxPerMeter: number }) {
+function MapTile({ urls, x, y, width, height, opacity }: { urls: string[]; x: number; y: number; width: number; height: number; opacity: number }) {
   const [img, setImg] = useState<HTMLImageElement | undefined>(undefined);
 
   useEffect(() => {
-    setImg(undefined);
-    // Build static maps URL — fetched directly, CORS allowed for img tags
-    const url = `https://maps.googleapis.com/maps/api/staticmap?center=${lat},${lng}&zoom=19&size=640x640&scale=2&maptype=satellite&key=${GMAPS_KEY}`;
+    let active = true;
+    let idx = 0;
 
-    const image = new window.Image();
-    // No crossOrigin needed — we're not drawing to a tainted canvas via Konva
-    image.onload = () => setImg(image);
-    image.onerror = () => {
-      // Fallback: try without scale
-      const fallback = new window.Image();
-      fallback.onload = () => setImg(fallback);
-      fallback.src = `https://maps.googleapis.com/maps/api/staticmap?center=${lat},${lng}&zoom=19&size=640x640&maptype=satellite&key=${GMAPS_KEY}`;
+    const tryNext = () => {
+      if (!active || idx >= urls.length) return;
+      const url = urls[idx++];
+      const image = new window.Image();
+      // Use anonymous crossOrigin where possible to prevent canvas tainting
+      if (url.includes('arcgisonline.com') || url.includes('openstreetmap.org') || url.includes('google.com')) {
+        image.crossOrigin = 'anonymous';
+      }
+      image.onload = () => {
+        if (active) setImg(image);
+      };
+      image.onerror = () => {
+        if (!active) return;
+        if (idx < urls.length) {
+          tryNext();
+        } else {
+          // Final fallback: load without crossOrigin so at least the image displays cleanly
+          const fallback = new window.Image();
+          fallback.onload = () => {
+            if (active) setImg(fallback);
+          };
+          fallback.src = url;
+        }
+      };
+      image.src = url;
     };
-    image.src = url;
-  }, [lat, lng]);
 
-  // Calculate accurate physical coverage based on zoom 19 and 640 map size.
-  // The 'size=640x640' dictates the coverage. 'scale=2' just returns a higher-res image for the same area.
-  const metersPerPixel = getMercatorMetersPerPixel(lat, 19);
+    tryNext();
+    return () => { active = false; };
+  }, [urls.join('|')]);
+
+  if (!img) return null;
+  return <KonvaImage image={img} x={x} y={y} width={width} height={height} opacity={opacity} />;
+}
+
+function SatelliteKonvaLayer({
+  lat,
+  lng,
+  pxPerMeter,
+  imageUrl,
+  mapSource = 'satellite',
+  dualMapEnabled = false
+}: {
+  lat: number;
+  lng: number;
+  pxPerMeter: number;
+  imageUrl?: string;
+  mapSource?: string;
+  dualMapEnabled?: boolean;
+}) {
+  const zoom = 19;
+  const metersPerPixel = getMercatorMetersPerPixel(lat, zoom);
+  const n = Math.pow(2, zoom);
+  const xTileExact = ((lng + 180) / 360) * n;
+  const latRad = (lat * Math.PI) / 180;
+  const yTileExact = ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
+
+  const centerTx = Math.floor(xTileExact);
+  const centerTy = Math.floor(yTileExact);
+
+  const tiles = useMemo(() => {
+    const list: { key: string; urls: string[]; x: number; y: number; width: number; height: number }[] = [];
+    const radius = 2; // 5x5 grid
+
+    for (let dy = -radius; dy <= radius; dy++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        const tx = centerTx + dx;
+        const ty = centerTy + dy;
+
+        const dxMercatorPx = (tx - xTileExact) * 256;
+        const dyMercatorPx = (ty - yTileExact) * 256;
+        const xCanvas = dxMercatorPx * metersPerPixel * pxPerMeter;
+        const yCanvas = dyMercatorPx * metersPerPixel * pxPerMeter;
+        const widthCanvas = 256 * metersPerPixel * pxPerMeter;
+        const heightCanvas = 256 * metersPerPixel * pxPerMeter;
+
+        const urls: string[] = [];
+
+        // Dual map mode: left side uses satellite, right side uses roadmap/osm
+        const effectiveSource = dualMapEnabled ? (dxMercatorPx < 0 ? 'satellite' : 'roadmap') : mapSource;
+
+        if (effectiveSource === 'osm') {
+          urls.push(`https://tile.openstreetmap.org/${zoom}/${tx}/${ty}.png`);
+        } else if (effectiveSource === 'roadmap') {
+          urls.push(`https://mt0.google.com/vt/lyrs=m&x=${tx}&y=${ty}&z=${zoom}`);
+          urls.push(`https://mt1.google.com/vt/lyrs=m&x=${tx}&y=${ty}&z=${zoom}`);
+          urls.push(`https://tile.openstreetmap.org/${zoom}/${tx}/${ty}.png`);
+        } else if (effectiveSource === 'hybrid') {
+          urls.push(`https://mt0.google.com/vt/lyrs=y&x=${tx}&y=${ty}&z=${zoom}`);
+          urls.push(`https://mt1.google.com/vt/lyrs=y&x=${tx}&y=${ty}&z=${zoom}`);
+          urls.push(`https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${zoom}/${ty}/${tx}`);
+        } else {
+          // satellite (default)
+          urls.push(`https://mt0.google.com/vt/lyrs=s&x=${tx}&y=${ty}&z=${zoom}`);
+          urls.push(`https://mt1.google.com/vt/lyrs=s&x=${tx}&y=${ty}&z=${zoom}`);
+          urls.push(`https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${zoom}/${ty}/${tx}`);
+        }
+
+        list.push({
+          key: `${tx}-${ty}-${effectiveSource}`,
+          urls,
+          x: xCanvas,
+          y: yCanvas,
+          width: widthCanvas,
+          height: heightCanvas
+        });
+      }
+    }
+    return list;
+  }, [centerTx, centerTy, xTileExact, yTileExact, metersPerPixel, pxPerMeter, mapSource, dualMapEnabled]);
+
   const physicalWidthM = 640 * metersPerPixel;
-  
-  // Size in canvas units
   const sizePx = physicalWidthM * pxPerMeter;
 
   return (
     <Layer listening={false}>
-      <KonvaImage
-        image={img}
-        x={-sizePx / 2}
-        y={-sizePx / 2}
-        width={sizePx}
-        height={sizePx}
-        opacity={0.8}
-      />
+      {tiles.map(t => (
+        <MapTile key={t.key} urls={t.urls} x={t.x} y={t.y} width={t.width} height={t.height} opacity={0.85} />
+      ))}
+      {dualMapEnabled && (
+        // Divider line for Dual Map mode
+        <Line
+          points={[0, -sizePx, 0, sizePx]}
+          stroke="#a855f7"
+          strokeWidth={2}
+          dash={[6, 6]}
+        />
+      )}
     </Layer>
   );
 }

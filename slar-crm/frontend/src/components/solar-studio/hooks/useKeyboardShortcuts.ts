@@ -84,7 +84,7 @@ export function useKeyboardShortcuts() {
         return;
       }
 
-      // Number sequences for view switching (22, 33, 44)
+      // Number sequences for view switching (22, 33, 44, 55)
       clearTimeout(bufferTimer.current);
       keyBuffer.current += e.key;
       bufferTimer.current = setTimeout(() => { keyBuffer.current = ''; }, 500);
@@ -101,6 +101,11 @@ export function useKeyboardShortcuts() {
       }
       if (keyBuffer.current === '44') {
         store.setViewMode('sld');
+        keyBuffer.current = '';
+        return;
+      }
+      if (keyBuffer.current === '55') {
+        store.setViewMode('cad');
         keyBuffer.current = '';
         return;
       }

@@ -19,7 +19,29 @@ export interface ShadowVector {
 }
 
 /**
- * Calculate solar position for a given date, time, and location
+ * Estimate the standard timezone offset (in minutes east of UTC) for a given
+ * longitude. Real installations span ~15° per hour, so this gives a solid
+ * default when no IANA/timezone-API data is available. Positive = east of UTC.
+ */
+export function estimateTimezoneOffsetMinutes(lng: number): number {
+  return Math.round(lng / 15) * 60;
+}
+
+/**
+ * Calculate solar position for a given LOCAL clock time at the project site.
+ *
+ * The previous implementation built the Date in the *browser's* timezone and
+ * ignored `timezoneOffsetMinutes` entirely, so the computed sun position
+ * depended on where the user's computer was rather than the project location —
+ * giving wrong azimuth/elevation (and therefore wrong shadows) for any site
+ * outside the user's own timezone.
+ *
+ * A JS Date is an absolute instant stored in UTC. To get the sun position for
+ * a given wall-clock time at the site we must convert that local time to the
+ * correct UTC instant:  UTC = localTime − timezoneOffset.
+ *
+ * @param timezoneOffsetMinutes Minutes east of UTC at the project site
+ *        (e.g. IST = +330). If omitted/NaN it is estimated from longitude.
  */
 export function calculateSolarPosition(
   lat: number,
@@ -31,19 +53,51 @@ export function calculateSolarPosition(
   timezoneOffsetMinutes: number,
   year: number = new Date().getFullYear()
 ): SolarPosition {
-  const date = new Date(year, month - 1, day, hour, minute);
+  const offset = Number.isFinite(timezoneOffsetMinutes)
+    ? timezoneOffsetMinutes
+    : estimateTimezoneOffsetMinutes(lng);
+
+  // Build the absolute UTC instant for the requested local wall-clock time.
+  const utcMillis = Date.UTC(year, month - 1, day, hour, minute) - offset * 60_000;
+  const date = new Date(utcMillis);
+
   const pos = SunCalc.getPosition(date, lat, lng);
-  
+
   // SunCalc returns azimuth where 0 is South, positive is West.
   // We want 0=North, clockwise (standard compass).
-  const azimuthN = (pos.azimuth * 180 / Math.PI + 180) % 360;
+  const azimuthN = (pos.azimuth * 180 / Math.PI + 180 + 360) % 360;
   const elevation = pos.altitude * 180 / Math.PI;
+
+  // SunCalc doesn't expose declination/hour angle, so compute them with the
+  // standard solar-geometry equations for the same UTC instant rather than
+  // returning placeholder zeros (which silently corrupted any consumer reading
+  // these fields).
+  const dayOfYear = Math.floor(
+    (Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()) -
+      Date.UTC(date.getUTCFullYear(), 0, 1)) / 86400000) + 1;
+
+  // Cooper's declination (degrees).
+  const declination = 23.45 * Math.sin((2 * Math.PI / 365) * (284 + dayOfYear));
+
+  // Hour angle from the apparent solar time. SunCalc's elevation already
+  // embeds the equation of time, so derive the hour angle by inverting the
+  // standard elevation relation (more consistent than re-deriving solar time):
+  //   sin(elev) = sinφ·sinδ + cosφ·cosδ·cos(ω)
+  const latRad = lat * Math.PI / 180;
+  const decRad = declination * Math.PI / 180;
+  const elevRad = pos.altitude;
+  const cosH =
+    (Math.sin(elevRad) - Math.sin(latRad) * Math.sin(decRad)) /
+    (Math.cos(latRad) * Math.cos(decRad));
+  const hourAngleMag = Math.acos(Math.max(-1, Math.min(1, cosH))) * 180 / Math.PI;
+  // Morning (sun in the east, azimuth < 180) → negative hour angle.
+  const hourAngle = azimuthN < 180 ? -hourAngleMag : hourAngleMag;
 
   return {
     azimuth: azimuthN,
     elevation,
-    declination: 0, // Not provided directly, but usually not needed if using SunCalc
-    hourAngle: 0,
+    declination,
+    hourAngle,
     isAboveHorizon: elevation > 0,
   };
 }
@@ -115,7 +169,7 @@ export function calculateCylinderShadow(
  */
 export function calculatePolygonShadow(
   vertices: number[],
-  height: number,
+  _height: number,
   shadowVector: ShadowVector
 ): number[] {
   if (shadowVector.length === 0) return [];
@@ -148,9 +202,9 @@ export function calculateTreeShadow(
   crownHeight: number,
   shadowVector: ShadowVector,
   solarPosition: SolarPosition
-): { centerX: number; centerY: number; radiusX: number; radiusY: number } {
+): { centerX: number; centerY: number; radiusX: number; radiusY: number; shadowAzimuthRad: number } {
   if (!solarPosition.isAboveHorizon) {
-    return { centerX, centerY, radiusX: 0, radiusY: 0 };
+    return { centerX, centerY, radiusX: 0, radiusY: 0, shadowAzimuthRad: 0 };
   }
 
   // Crown center height
@@ -162,15 +216,22 @@ export function calculateTreeShadow(
   const shadowCenterX = centerX + shadowVector.dirX * shadowVector.length * centerRatio;
   const shadowCenterY = centerY + shadowVector.dirY * shadowVector.length * centerRatio;
 
-  // Shadow radius (elliptical projection)
+  // Shadow ellipse: semi-major axis aligned with the shadow direction (opposite
+  // to sun azimuth). radiusX is the along-shadow half-length; radiusY is the
+  // across-shadow half-width (equals crownRadius at any elevation). The caller
+  // should rotate the ellipse by shadowAzimuthRad so the long axis follows the
+  // cast shadow rather than always lying along screen-X.
   const elevationRad = solarPosition.elevation * Math.PI / 180;
   const radiusX = crownRadius + crownCenterZ / Math.tan(elevationRad) * 0.3;
   const radiusY = crownRadius;
+  // Shadow direction angle (radians from +X axis, screen-coordinate convention)
+  const shadowAzimuthRad = Math.atan2(shadowVector.dirY, shadowVector.dirX);
 
   return {
     centerX: shadowCenterX,
     centerY: shadowCenterY,
     radiusX,
     radiusY,
+    shadowAzimuthRad,
   };
 }
