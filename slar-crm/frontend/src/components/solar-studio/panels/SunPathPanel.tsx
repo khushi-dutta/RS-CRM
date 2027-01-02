@@ -2,124 +2,14 @@
 // Sun Path Simulation Panel
 // =============================================================================
 
-import { useEffect, useRef } from 'react';
-import { Play, Info } from 'lucide-react';
-import { useDesignStore } from '../store/designStore';
-import { calculateSolarPosition, estimateTimezoneOffsetMinutes } from '../../../utils/solar-calculations';
+import { useStudioStore } from '../hooks/useStudioStore';
+import { Pause, Play, Info } from 'lucide-react';
 
 const MONTHS = ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
 
 export default function SunPathPanel() {
-  const store = useDesignStore();
-  const animationRef = useRef<number | null>(null);
-
-  const { sunSimulation, locationData } = store;
-
-  // Calculate sun position whenever date/time changes
-  useEffect(() => {
-    if (!sunSimulation.enabled) return;
-
-    // Fall back to the project default (Delhi) if no location is set yet, so the
-    // simulation still produces a moving sun/shadows.
-    const lat = locationData?.lat ?? 28.6139;
-    const lng = locationData?.lng ?? 77.2090;
-
-    // Timezone offset (minutes east of UTC) AT THE PROJECT SITE — not the
-    // browser. Using the browser offset (the old behaviour) made the sun
-    // position wrong for any project outside the user's own timezone. Prefer a
-    // value supplied with the location data; otherwise estimate it from the
-    // longitude (~15° per hour).
-    const timezoneOffsetMinutes =
-      (locationData as any)?.timezoneOffsetMinutes ??
-      estimateTimezoneOffsetMinutes(lng);
-
-    const position = calculateSolarPosition(
-      lat,
-      lng,
-      sunSimulation.day,
-      sunSimulation.month,
-      sunSimulation.hour,
-      sunSimulation.minute,
-      timezoneOffsetMinutes
-    );
-
-    store.setSunSimulation({
-      sunAzimuth: position.azimuth,
-      sunElevation: position.elevation,
-    });
-  }, [
-    sunSimulation.enabled,
-    sunSimulation.day,
-    sunSimulation.month,
-    sunSimulation.hour,
-    sunSimulation.minute,
-    locationData,
-  ]);
-
-  // Animation loop
-  // Animation loop.
-  // We read the LIVE store state each frame via getState() instead of closing
-  // over sunSimulation.hour/minute — otherwise the RAF loop captures a stale
-  // value and time only advances a single step before freezing.
-  useEffect(() => {
-    if (!sunSimulation.isPlaying) {
-      if (animationRef.current) {
-        cancelAnimationFrame(animationRef.current);
-        animationRef.current = null;
-      }
-      return;
-    }
-
-    // Pace the day: advance 15 sim-minutes every ~120ms of wall time, so a full
-    // sunrise→sunset sweep plays in roughly 6 seconds.
-    const STEP_INTERVAL_MS = 120;
-    let lastStep = Date.now();
-
-    const animate = () => {
-      const now = Date.now();
-      if (now - lastStep >= STEP_INTERVAL_MS) {
-        lastStep = now;
-        const sim = useDesignStore.getState().sunSimulation;
-
-        if (sim.playMode === 'hour') {
-          let newMinute = sim.minute + 15;
-          let newHour = sim.hour;
-          if (newMinute >= 60) { newMinute = 0; newHour += 1; }
-
-          // Full 24-hour cycle so the simulation sweeps through day AND night
-          // (sunrise → noon → sunset → darkness → back to midnight). The sky and
-          // lighting in the 3D view react to the sun dropping below the horizon.
-          if (newHour >= 24) {
-            newHour = 0;
-            newMinute = 0;
-          }
-          store.setSunSimulation({ hour: newHour, minute: newMinute });
-        } else {
-          let newDay = sim.day + 1;
-          const daysInMonth = new Date(new Date().getFullYear(), sim.month, 0).getDate();
-          if (newDay > daysInMonth) {
-            newDay = 1;
-            let newMonth = sim.month + 1;
-            if (newMonth > 12) newMonth = 1;
-            store.setSunSimulation({ month: newMonth, day: newDay });
-          } else {
-            store.setSunSimulation({ day: newDay });
-          }
-        }
-      }
-      animationRef.current = requestAnimationFrame(animate);
-    };
-
-    animationRef.current = requestAnimationFrame(animate);
-
-    return () => {
-      if (animationRef.current) {
-        cancelAnimationFrame(animationRef.current);
-        animationRef.current = null;
-      }
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sunSimulation.isPlaying, sunSimulation.playMode]);
+  const store = useStudioStore();
+  const { sunSimulation } = store;
 
   const handleToggle = () => {
     store.toggleSunSimulation();
@@ -145,7 +35,7 @@ export default function SunPathPanel() {
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ color: '#f1f5f9', fontSize: 13, fontWeight: 500 }}>
-            Sun Path Simulation
+            Sun and shadows
           </span>
           <button
             style={{
@@ -163,12 +53,15 @@ export default function SunPathPanel() {
         </div>
         <button
           onClick={handleToggle}
+          role="switch"
+          aria-checked={sunSimulation.enabled}
+          aria-label="Sun and shadows"
           style={{
             width: 40,
             height: 20,
             borderRadius: 10,
             border: 'none',
-            background: sunSimulation.enabled ? '#171717' : '#2a2d3a',
+            background: sunSimulation.enabled ? '#2563eb' : '#2a2d3a',
             position: 'relative',
             cursor: 'pointer',
             transition: 'background 0.2s',
@@ -245,9 +138,10 @@ export default function SunPathPanel() {
                 style={{ flex: 1 }}
               />
               <button
+                aria-label="Play the year"
                 onClick={handlePlayMonth}
                 style={{
-                  background: sunSimulation.isPlaying && sunSimulation.playMode === 'month' ? '#171717' : '#2a2d3a',
+                  background: sunSimulation.isPlaying && sunSimulation.playMode === 'month' ? '#2563eb' : '#2a2d3a',
                   border: 'none',
                   borderRadius: 4,
                   padding: 6,
@@ -256,7 +150,7 @@ export default function SunPathPanel() {
                   display: 'flex',
                 }}
               >
-                <Play size={14} />
+                {sunSimulation.isPlaying && sunSimulation.playMode === 'month' ? <Pause size={14} /> : <Play size={14} />}
               </button>
             </div>
 
@@ -266,7 +160,7 @@ export default function SunPathPanel() {
                 <span
                   key={i}
                   style={{
-                    color: sunSimulation.month === i + 1 ? '#f59e0b' : '#404040',
+                    color: sunSimulation.month === i + 1 ? '#f59e0b' : '#94a3b8',
                     fontSize: 10,
                     fontWeight: sunSimulation.month === i + 1 ? 600 : 400,
                   }}
@@ -331,9 +225,10 @@ export default function SunPathPanel() {
                 style={{ flex: 1 }}
               />
               <button
+                aria-label="Play the day"
                 onClick={handlePlayHour}
                 style={{
-                  background: sunSimulation.isPlaying && sunSimulation.playMode === 'hour' ? '#171717' : '#2a2d3a',
+                  background: sunSimulation.isPlaying && sunSimulation.playMode === 'hour' ? '#2563eb' : '#2a2d3a',
                   border: 'none',
                   borderRadius: 4,
                   padding: 6,
@@ -342,7 +237,7 @@ export default function SunPathPanel() {
                   display: 'flex',
                 }}
               >
-                <Play size={14} />
+                {sunSimulation.isPlaying && sunSimulation.playMode === 'hour' ? <Pause size={14} /> : <Play size={14} />}
               </button>
             </div>
 
@@ -352,7 +247,7 @@ export default function SunPathPanel() {
                 <span
                   key={h}
                   style={{
-                    color: '#404040',
+                    color: '#94a3b8',
                     fontSize: 10,
                   }}
                 >

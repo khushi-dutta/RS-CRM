@@ -16,9 +16,10 @@ import type {
   BOMItem, MountingConfig, DesignElevationMarker,
   EarthingConfig, LightningConfig, MvConfig, CivilConfig, DocControl,
 } from './types';
-import { uid, pointInPolygon } from '../utils/geometry';
+import { uid, pointInPolygon, polygonArea } from '../utils/geometry';
 import { generateStructure, resolveMountingConfig } from '../engine/MountingStructureEngine';
 import { relayoutSubArrayModules } from '../engine/PlacementEngine';
+import { calculateProjectYield } from '../engine/ProjectYield';
 import { parseTMY, type HourlyWeatherRecord } from '../engine/TMYImport';
 import { parseElevationCsv, TerrainSurface } from '../engine/TerrainSurface';
 
@@ -198,17 +199,69 @@ export function getBestInverterForSystem(systemKw: number, projectType?: string)
   return sorted[0] || INVERTER_DATABASE[0];
 }
 
+/**
+ * The fewest panels a string needs on this inverter: the datasheet's count, or more when
+ * the string's voltage on the hottest day (65 °C cells) would fall below what the inverter tracks.
+ */
+export function shortestString(inverter: InverterSpec, panel: ModuleSpec): number {
+  const gamma = panel.tempCoeffPmax ?? panel.tempCoeffVoc * 1.3;
+  const hotVmpp = panel.vmpp * (1 + gamma * (65 - 25));
+  return inverter.minMpptVoltage && hotVmpp > 0
+    ? Math.max(inverter.minString, Math.ceil(inverter.minMpptVoltage / hotVmpp))
+    : inverter.minString;
+}
+
+/** True when strings of `min` to `max` panels can use up all of `panels` */
+const splitsEvenly = (panels: number, min: number, max: number) => Math.ceil(panels / max) * min <= panels;
+
+/** The string length nearest to `wanted` that leaves no panels over, or `wanted` when some always are. */
+function stringLengthFor(panels: number, wanted: number, min: number, max: number): number {
+  for (let step = 0; step <= max - min; step++) {
+    for (const size of [wanted - step, wanted + step]) {
+      if (size >= min && size <= Math.min(max, panels) && splitsEvenly(panels - size, min, max)) return size;
+    }
+  }
+  return wanted;
+}
+
+/**
+ * The drawn inverters and their strings, when they cover every panel or leave out only panels
+ * that are too few to make a string. Null when the wiring is missing or only partly done.
+ */
+function getFinishedWiring(inverters: DesignInverter[], subArrays: DesignSubArray[]): DesignInverter[] | null {
+  const wiredInverters = (inverters || []).filter(i => i.strings && i.strings.length > 0);
+  if (wiredInverters.length === 0) return null;
+  const panelCount = subArrays.reduce((sum, sa) => sum + (sa.modules?.length || 0), 0);
+  const wired = wiredInverters.flatMap(inv => inv.strings.flatMap(str => str.moduleIds || []));
+  if (wired.length === panelCount) return wiredInverters;
+
+  const wiredIds = new Set(wired);
+  const specs = wiredInverters.flatMap(inv => INVERTER_DATABASE.find(s => s.id === inv.inverterSpecId) ?? []);
+  const isFinished = subArrays.every(sa => {
+    const panel = MODULE_DATABASE.find(m => m.id === sa.moduleSpecId);
+    const left = (sa.modules || []).filter(m => !wiredIds.has(m.id)).length;
+    return left === 0 || (!!panel && specs.some(spec => left < shortestString(spec, panel)));
+  });
+  return isFinished ? wiredInverters : null;
+}
+
+/**
+ * The sub-arrays with only the panels that give power: once the wiring is finished, panels left
+ * out of it give none. Until then every panel counts, as the studio assumes wiring for all of them.
+ */
+export function getWiredSubArrays(inverters: DesignInverter[], subArrays: DesignSubArray[]): DesignSubArray[] {
+  const wiring = getFinishedWiring(inverters, subArrays);
+  if (!wiring) return subArrays;
+  const wiredIds = new Set(wiring.flatMap(inv => inv.strings.flatMap(str => str.moduleIds || [])));
+  return subArrays.map(sa => (sa.modules.every(m => wiredIds.has(m.id)) ? sa : { ...sa, modules: sa.modules.filter(m => wiredIds.has(m.id)) }));
+}
+
 export function getEffectiveInverters(inverters: DesignInverter[], subArrays: DesignSubArray[], projectConfig?: any): DesignInverter[] {
   const totalSubArrayModules = (subArrays || []).reduce((s, sa) => s + (sa.modules?.length || 0), 0);
   if (totalSubArrayModules === 0) return inverters || [];
 
-  const validInverters = (inverters || []).filter(i => i.strings && i.strings.length > 0);
-  const totalStringedModules = validInverters.reduce((sum, inv) => sum + inv.strings.reduce((s, str) => s + (str.moduleIds?.length || 0), 0), 0);
-
-  // If stored stringing matches total modules on canvas, use it!
-  if (validInverters.length > 0 && totalStringedModules === totalSubArrayModules) {
-    return validInverters;
-  }
+  const wiring = getFinishedWiring(inverters, subArrays);
+  if (wiring) return wiring;
 
   // Otherwise, auto-synthesize an optimal inverter and stringing lineup that matches the actual solar plant
   const allModIds = (subArrays || []).flatMap(sa => (sa.modules || []).map(m => m.id));
@@ -231,13 +284,11 @@ export function getEffectiveInverters(inverters: DesignInverter[], subArrays: De
     const remainingInvs = neededInvCount - i;
     const modsForThisInv = Math.round(remainingMods / remainingInvs);
     const stringsForThisInv = Math.max(1, Math.ceil(modsForThisInv / targetStrLen));
-    const strLen = Math.max(1, Math.round(modsForThisInv / stringsForThisInv));
 
     const invStrings: DesignString[] = [];
     let invModCount = 0;
     for (let s = 0; s < stringsForThisInv; s++) {
-      const isLastStr = (s === stringsForThisInv - 1);
-      const takeCount = isLastStr ? (modsForThisInv - invModCount) : strLen;
+      const takeCount = Math.ceil((modsForThisInv - invModCount) / (stringsForThisInv - s));
       const sliceIds = allModIds.slice(modIdx, modIdx + takeCount);
       if (sliceIds.length > 0) {
         invStrings.push({
@@ -277,7 +328,7 @@ export function getTotalInverterCapacityKw(inverters: DesignInverter[]): number 
 
 // ─── Store State Interface ───────────────────────────────────────────────────
 
-interface DesignStoreState {
+export interface DesignStoreState {
   projectId: string | null;
   projectName: string;
   projectConfig: { type: 'residential' | 'commercial' | 'utility'; defaultModuleId: string; defaultInverterId: string; } | null;
@@ -287,6 +338,13 @@ interface DesignStoreState {
    * offset is reported as unavailable rather than a hardcoded guess.
    */
   annualConsumptionKwh: number | null;
+  financeOptions: {
+    tariffPerKwh: number;
+    costPerWp: number;
+    /** Paid for power sent to the grid. */
+    exportPerKwh: number;
+    pmSuryaGhar: boolean;
+  };
   /** Site terrain slope for ground-mount pile scheduling (0% = flat). */
   siteTerrain: { slopePercent: number; slopeAzimuthDeg: number };
   setSiteTerrain: (t: Partial<{ slopePercent: number; slopeAzimuthDeg: number }>) => void;
@@ -473,6 +531,8 @@ interface DesignStoreState {
     calculated: boolean;
     lastCalculatedAt: Date | null;
     annualGenerationMWh: number;
+    /** Over 25 years. */
+    lifetimeGenerationMWh: number;
     specGenKwhPerKwp: number;
     performanceRatio: number;
     energyOffsetPct: number;
@@ -490,11 +550,10 @@ interface DesignStoreState {
     mapSource: 'satellite' | 'hybrid' | 'roadmap' | 'osm';
     threeDSource: 'google-solar-3d' | 'flat-2d';
     dualMapEnabled: boolean;
-    cursorX: number;
-    cursorY: number;
-    cursorZ: number;
     compassBearing: number;
   };
+  /** Where the mouse is, in metres. On its own, as it changes with every mouse move. */
+  cursor: Point2D;
 
   // Actions
   setActiveTool: (tool: ToolType) => void;
@@ -581,6 +640,7 @@ interface DesignStoreState {
   setProjectOrigin: (origin: { lat: number; lng: number; alt: number } | null) => void;
   setProjectConfig: (config: DesignStoreState['projectConfig']) => void;
   setAnnualConsumptionKwh: (kwh: number | null) => void;
+  setFinanceOptions: (updates: Partial<DesignStoreState['financeOptions']>) => void;
   setEnergyOptions: (opts: Partial<DesignStoreState['energyOptions']>) => void;
 
   // Sun simulation
@@ -597,7 +657,7 @@ interface DesignStoreState {
 
   // Canvas UI
   setCanvasUI: (updates: Partial<DesignStoreState['canvasUI']>) => void;
-  updateCursorPosition: (x: number, y: number, z: number) => void;
+  updateCursorPosition: (x: number, y: number) => void;
 
   // Selection & delete
   deleteSelected: () => void;
@@ -622,7 +682,8 @@ interface DesignStoreState {
   duplicateElement: () => void;
   exportJSON: () => string;
   exportPVsystLayout: () => string;
-  importJSON: (json: string) => void;
+  /** False when the text is not a design. */
+  importJSON: (json: string) => boolean;
 }
 
 // ─── Helper to snapshot design data ──────────────────────────────────────────
@@ -648,7 +709,7 @@ const snapshotDesign = (state: DesignStoreState): DesignData => JSON.parse(JSON.
 const SAVED_FIELDS = [
   'roofs', 'obstructions', 'subArrays', 'inverters', 'dimensions', 'textBlocks', 'solarAccess', 'solarAccessRun',
   'elevationMarkers', 'earthingConfig', 'lightningConfig', 'mvConfig', 'civilConfig', 'docControl',
-  'projectConfig', 'locationData', 'annualConsumptionKwh', 'siteTerrain', 'energyOptions', 'bessConfig', 'pxPerMeter',
+  'projectConfig', 'locationData', 'annualConsumptionKwh', 'financeOptions', 'siteTerrain', 'energyOptions', 'bessConfig', 'pxPerMeter',
 ] as const;
 
 /** What the proposal needs to know about a design, without opening the studio. */
@@ -657,6 +718,8 @@ export interface DesignSummary {
   systemKw: number;
   /** The panel used most. */
   panel: { brand: string; model: string; wattage: number } | null;
+  /** Yearly energy as the studio works it out. Missing in designs saved before it was kept. */
+  annualKwh?: number | null;
 }
 
 export function summarizeDesign(subArrays: DesignSubArray[]): DesignSummary {
@@ -677,7 +740,10 @@ export function summarizeDesign(subArrays: DesignSubArray[]): DesignSummary {
 function getSavedDesign(s: DesignStoreState) {
   return {
     ...Object.fromEntries(SAVED_FIELDS.map((key) => [key, s[key]])),
-    summary: summarizeDesign(s.subArrays),
+    summary: {
+      ...summarizeDesign(getWiredSubArrays(s.inverters, s.subArrays)),
+      annualKwh: calculateProjectYield(s)?.annualKwh ?? null,
+    },
   };
 }
 
@@ -739,6 +805,7 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
   projectName: '',
   projectConfig: null,
   annualConsumptionKwh: null,
+  financeOptions: { tariffPerKwh: 8, costPerWp: 52, exportPerKwh: 2, pmSuryaGhar: true },
   siteTerrain: { slopePercent: 0, slopeAzimuthDeg: 180 },
   demSurface: null,
   demInfo: null,
@@ -1026,6 +1093,7 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
     calculated: false,
     lastCalculatedAt: null,
     annualGenerationMWh: 0,
+    lifetimeGenerationMWh: 0,
     specGenKwhPerKwp: 0,
     performanceRatio: 0,
     energyOffsetPct: 0,
@@ -1043,11 +1111,9 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
     mapSource: 'satellite',
     threeDSource: 'flat-2d',
     dualMapEnabled: false,
-    cursorX: 0,
-    cursorY: 0,
-    cursorZ: 0,
     compassBearing: 0,
   },
+  cursor: { x: 0, y: 0 },
 
   // ─── Tool & View ─────────────────────────────────────────────────────────
 
@@ -1332,7 +1398,6 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
     }));
   },
   autoStringModules: (options) => {
-    get().pushHistory();
     const { inverters, subArrays, projectConfig } = get();
     if (subArrays.length === 0) {
       alert("Please place some solar modules first.");
@@ -1414,7 +1479,11 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
       }
     });
 
+    const isSameGroup = (a: typeof allModules[number], b: typeof allModules[number]) => options?.orientation !== 'single'
+      || (a.orientation === b.orientation && Math.abs(a.tilt - b.tilt) <= 1 && Math.abs(a.azimuth - b.azimuth) <= 1);
+
     let moduleIndex = 0;
+    let unwiredCount = 0;
     let needsMoreInverters = false;
     do {
       needsMoreInverters = false;
@@ -1430,95 +1499,60 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
         let dcCapacityW = invSpec.capacityKw * 1000 * 1.5; 
         let currentInverterW = 0;
         
-        const maxStr = invSpec.maxString;
-        const minStr = invSpec.minString;
-
         let currentMppt = 0;
-        let stringAddedToInverter = true;
 
-        while (moduleIndex < allModules.length && currentInverterW < dcCapacityW && stringAddedToInverter) {
-          stringAddedToInverter = false;
+        while (moduleIndex < allModules.length && currentInverterW < dcCapacityW) {
+          // Panels that may share strings, from here on
+          const baseMod = allModules[moduleIndex];
+          let groupSize = 1;
+          while (moduleIndex + groupSize < allModules.length && isSameGroup(allModules[moduleIndex + groupSize], baseMod)) groupSize++;
 
-          const remainingModules = allModules.length - moduleIndex;
-          let stringSize = 0;
-          let stringW = 0;
+          const minStr = shortestString(invSpec, baseMod.spec);
+
+          // The longest string the inverter allows, and the longest its remaining power allows
+          let longest = 0;
+          let withinPower = 0;
           let winterVocTotal = 0;
           let vmppTotal = 0;
-
-          const baseMod = allModules[moduleIndex];
-
-          // MPPT-window lower bound on string length (datasheet value when
-          // available): on the hottest day the string Vmpp must stay above the
-          // MPPT minimum or the inverter runs off its MPP. Hot Vmpp tracks the
-          // Pmax (γ) coefficient — Impp barely moves with temperature — at a
-          // ~65 °C worst-case cell temperature.
-          const gammaBase = baseMod.spec.tempCoeffPmax ?? baseMod.spec.tempCoeffVoc * 1.3;
-          const vmppHotBase = baseMod.spec.vmpp * (1 + gammaBase * (65 - 25));
-          const minStrEff = invSpec.minMpptVoltage && vmppHotBase > 0
-            ? Math.max(minStr, Math.ceil(invSpec.minMpptVoltage / vmppHotBase))
-            : minStr;
-
-          for (let i = 0; i < remainingModules; i++) {
-              const mod = allModules[moduleIndex + i];
-              const spec = mod.spec;
-
-              if (options?.orientation === 'single') {
-                 if (mod.orientation !== baseMod.orientation || Math.abs(mod.tilt - baseMod.tilt) > 1 || Math.abs(mod.azimuth - baseMod.azimuth) > 1) {
-                    break;
-                 }
-              }
-
-              const vocWinter = spec.voc * (1 + spec.tempCoeffVoc * (-10 - 25));
-
-              if (winterVocTotal + vocWinter > Math.min(invSpec.maxInputVoltage * 0.95, dcSystemVoltage(invSpec.maxInputVoltage))) break;
-              // Keep STC string Vmpp inside the MPPT tracking window when known.
-              if (invSpec.maxMpptVoltage && vmppTotal + spec.vmpp > invSpec.maxMpptVoltage) break;
-              if (stringSize >= maxStr) break;
-              if (stringW + spec.wattage > (dcCapacityW - currentInverterW) && stringSize >= minStrEff) break;
-
-              winterVocTotal += vocWinter;
-              vmppTotal += spec.vmpp;
-              stringSize++;
-              stringW += spec.wattage;
+          let stringW = 0;
+          while (longest < Math.min(groupSize, invSpec.maxString)) {
+            const { spec } = allModules[moduleIndex + longest];
+            winterVocTotal += spec.voc * (1 + spec.tempCoeffVoc * (-10 - 25));
+            vmppTotal += spec.vmpp;
+            stringW += spec.wattage;
+            if (winterVocTotal > Math.min(invSpec.maxInputVoltage * 0.95, dcSystemVoltage(invSpec.maxInputVoltage))) break;
+            // Keep STC string Vmpp inside the MPPT tracking window when known.
+            if (invSpec.maxMpptVoltage && vmppTotal > invSpec.maxMpptVoltage) break;
+            longest++;
+            if (stringW <= dcCapacityW - currentInverterW || longest <= minStr) withinPower = longest;
           }
 
-          if (stringSize >= minStrEff || (remainingModules > 0 && remainingModules < minStrEff && targetInverterIndex === newInverters.length - 1)) {
-            if (stringSize === 0) { stringSize = remainingModules; }
-
-            // If equal stringing, try to balance
-            if (options?.method === 'equal' && remainingModules > stringSize) {
-                // Find how many strings we can make
-                const possibleStrings = Math.min(
-                    invSpec.mpptCount - currentMppt,
-                    Math.floor(remainingModules / minStrEff)
-                );
-                if (possibleStrings > 1) {
-                    const totalAvailable = Math.min(remainingModules, possibleStrings * stringSize);
-                    stringSize = Math.floor(totalAvailable / possibleStrings);
-                    stringW = stringSize * baseMod.spec.wattage;
-                }
-            }
-
-            const stringModuleIds = [];
-            for (let i = 0; i < stringSize; i++) {
-              stringModuleIds.push(allModules[moduleIndex].id);
-              moduleIndex++;
-            }
-
-            currentInverter.strings.push({
-              id: uid(),
-              inverterPlacementId: currentInverter.id,
-              mpptIndex: currentMppt,
-              moduleIds: stringModuleIds,
-              wireSize: 4
-            });
-
-            currentInverterW += stringW;
-            currentMppt = (currentMppt + 1) % invSpec.mpptCount;
-            stringAddedToInverter = true;
-          } else if (stringSize > 0 && stringSize < minStrEff) {
-             break;
+          // Too few panels for a string: the inverter could not use them, so they stay unwired
+          if (longest < minStr) {
+            unwiredCount += groupSize;
+            moduleIndex += groupSize;
+            continue;
           }
+
+          let wanted = withinPower;
+          // If equal stringing, try to balance
+          if (options?.method === 'equal' && groupSize > wanted) {
+            const possibleStrings = Math.min(invSpec.mpptCount - currentMppt, Math.floor(groupSize / minStr));
+            if (possibleStrings > 1) wanted = Math.floor(Math.min(groupSize, possibleStrings * wanted) / possibleStrings);
+          }
+
+          const stringSize = stringLengthFor(groupSize, wanted, minStr, longest);
+          const stringModules = allModules.slice(moduleIndex, moduleIndex + stringSize);
+          moduleIndex += stringSize;
+          currentInverter.strings.push({
+            id: uid(),
+            inverterPlacementId: currentInverter.id,
+            mpptIndex: currentMppt,
+            moduleIds: stringModules.map(m => m.id),
+            wireSize: 4
+          });
+          currentInverterW += stringModules.reduce((sum, m) => sum + m.spec.wattage, 0);
+          currentMppt = (currentMppt + 1) % invSpec.mpptCount;
         }
 
         targetInverterIndex++;
@@ -1577,7 +1611,19 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
       }
     } while (needsMoreInverters);
 
-    set({ inverters: newInverters, isDirty: true });
+    if (unwiredCount === allModules.length) {
+      message.warning('These panels cannot make a string for this inverter. Add panels, or choose another inverter.', 8);
+      return;
+    }
+    if (unwiredCount > 0) {
+      message.warning(`${unwiredCount} ${unwiredCount === 1 ? 'panel is' : 'panels are'} not wired: too few together to make a string. `
+        + 'Add panels beside them, remove them, or let panels that face different ways share a string.', 10);
+    }
+
+    // Inverters added here that got no panels are not needed
+    const placedIds = new Set(inverters.map(inv => inv.id));
+    get().pushHistory();
+    set({ inverters: newInverters.filter(inv => inv.strings.length > 0 || placedIds.has(inv.id)), isDirty: true });
     get().invalidateSolarAnalysis();
   },
 
@@ -1727,6 +1773,8 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
             error: { type: 'invalid_response', message: `Solar access calculation failed: ${e.message}` },
           });
         }
+      } else {
+        set({ solarAccess: {}, solarAccessStale: false });
       }
 
       // 2. Per-roof shading heatmaps. Module quads are occluders here too, so
@@ -1734,7 +1782,10 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
       const moduleOccluders = buildModuleOccludersForHeatmap(allModules, s.pxPerMeter);
       const allHeatmaps: Record<string, any> = { ...get().roofHeatmaps };
       for (const roof of s.roofs) {
-        const pts = generateRoofGridPoints(roof, s.pxPerMeter, false);
+        if (get().solarAccessStale) break; // the design changed meanwhile, so this map would be thrown away
+        // Every 25 cm, or 50 cm on a large roof: there the difference can't be seen, and it is four times the work
+        const isLarge = polygonArea(roof.vertices) / (s.pxPerMeter * s.pxPerMeter) > 300;
+        const pts = generateRoofGridPoints(roof, s.pxPerMeter, isLarge);
         if (pts.length === 0) continue;
         const shadingRes = await calculateShadingForPoints(
           pts, occluderObstructions, lat, lng, roof.tilt || 0, roof.azimuth || 180, s.pxPerMeter,
@@ -1742,7 +1793,7 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
         );
         allHeatmaps[roof.id] = shadingRes;
       }
-      set({ roofHeatmaps: allHeatmaps, solarAccessStale: false });
+      set({ roofHeatmaps: allHeatmaps });
     } catch (e) {
       console.error('runSolarAnalysis failed', e);
     } finally {
@@ -1772,7 +1823,8 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
   setProjectConfig: (config) => {
     set({ projectConfig: config, isDirty: true });
   },
-  setAnnualConsumptionKwh: (kwh) => set({ annualConsumptionKwh: kwh }),
+  setAnnualConsumptionKwh: (kwh) => set({ annualConsumptionKwh: kwh, isDirty: true }),
+  setFinanceOptions: (updates) => set(s => ({ financeOptions: { ...s.financeOptions, ...updates }, isDirty: true })),
   setSiteTerrain: (t) => {
     set(s => ({ siteTerrain: { ...s.siteTerrain, ...t } }));
     // Re-derive structure BOMs for ground-mount subarrays with the new slope.
@@ -1863,9 +1915,7 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
     canvasUI: { ...s.canvasUI, ...updates },
   })),
 
-  updateCursorPosition: (x, y, z) => set(s => ({
-    canvasUI: { ...s.canvasUI, cursorX: x, cursorY: y, cursorZ: z },
-  })),
+  updateCursorPosition: (x, y) => set({ cursor: { x, y } }),
 
   // ─── Delete selected ──────────────────────────────────────────────────────
 
@@ -2097,7 +2147,7 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
 
   exportJSON: () => {
     const s = get();
-    return JSON.stringify(getDesignData(s), null, 2);
+    return JSON.stringify(Object.fromEntries(SAVED_FIELDS.map(key => [key, s[key]])));
   },
 
   exportPVsystLayout: () => {
@@ -2144,12 +2194,26 @@ export const useDesignStore = create<DesignStoreState>()((set, get) => ({
 
   importJSON: (json) => {
     try {
-      const data: DesignData = JSON.parse(json);
+      const data = JSON.parse(json);
+      if (!Array.isArray(data?.roofs) || !Array.isArray(data.subArrays) || !Array.isArray(data.inverters)) return false;
       get().pushHistory();
-      set({ ...data, roofHeatmaps: {}, isDirty: true });
+      // Only the fields of a design, so a file can't replace anything else in the studio
+      set({
+        ...Object.fromEntries(SAVED_FIELDS.filter(key => data[key] !== undefined).map(key => [key, data[key]])),
+        ...(data.locationData ? {
+          latitude: data.locationData.lat,
+          projectOrigin: { lat: data.locationData.lat, lng: data.locationData.lng, alt: data.locationData.elevation ?? 0 },
+        } : {}),
+        roofHeatmaps: {},
+        isDirty: true,
+      });
+      if (data.locationData) void get().fetchSiteWeather().catch(() => { /* falls back to the default profile */ });
+      for (const sa of get().subArrays) get().updateBOM(sa.id);
       get().invalidateSolarAnalysis();
+      return true;
     } catch (e) {
       console.error('Failed to import JSON', e);
+      return false;
     }
   },
 }));

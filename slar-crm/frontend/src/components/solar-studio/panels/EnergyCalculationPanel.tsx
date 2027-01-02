@@ -2,22 +2,17 @@
 // Energy Calculation Panel
 // =============================================================================
 
-import { useMemo, useRef, useState } from 'react';
+import { useStudioStore } from '../hooks/useStudioStore';
+import { useRef, useState } from 'react';
 import { Info } from 'lucide-react';
-import {
-  useDesignStore,
-  MODULE_DATABASE,
-  getEffectiveInverters,
-  getInverterUnitCount,
-  getTotalInverterCapacityKw,
-} from '../store/designStore';
-import { aggregateSystemYield, energyOptionsToYield } from '../engine/SystemYield';
-import { computeSiteHorizonProfile } from '../engine/HorizonProfileEngine';
+import { sizeBESS } from '../engine/BESSEngine';
 import { computeExceedance } from '../engine/YieldUncertainty';
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
 export default function EnergyCalculationPanel() {
-  const store = useDesignStore();
-  const { energyResults, subArrays, inverters } = store;
+  const store = useStudioStore();
+  const { energyResults, subArrays } = store;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [importMsg, setImportMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -25,7 +20,6 @@ export default function EnergyCalculationPanel() {
     const text = await file.text();
     const res = store.importTMYWeather(text, file.name);
     setImportMsg({ ok: res.ok, text: res.ok ? `${res.message}${res.warnings.length ? ' ⚠ ' + res.warnings.join(' ') : ''}` : res.message });
-    if (res.ok) handleCalculate();
   };
 
   // P50/P90 exceedance band for the calculated annual generation. Recomputed
@@ -34,94 +28,18 @@ export default function EnergyCalculationPanel() {
     ? computeExceedance(energyResults.annualGenerationMWh * 1000, !!store.weatherData.measuredResource)
     : null;
 
-  // Count modules
-  const moduleCount = subArrays.reduce((sum, sa) => sum + sa.modules.length, 0);
-  const effectiveInverters = useMemo(
-    () => getEffectiveInverters(inverters, subArrays, store.projectConfig),
-    [inverters, subArrays, store.projectConfig],
-  );
-  const inverterCount = getInverterUnitCount(effectiveInverters);
-  const optimizerCount = 0; // TODO: Add optimizer tracking
-
-  // Total inverter AC capacity (kW) across all placed inverters — drives the
-  // clipping model in the yield engine.
-  const totalInverterAcKw = getTotalInverterCapacityKw(effectiveInverters);
-
-  const handleCalculate = () => {
-    if (moduleCount === 0) return;
-
-    // Aggregate yield via the shared engine so this panel, the Right panel and
-    // any future surface report identical numbers. Each sub-array's tilt,
-    // azimuth and per-module shading (solar access) are respected, along with
-    // the fetched NASA POWER / NSRDB clearness, temperature and albedo.
-    const y = aggregateSystemYield({
-      subArrays,
-      getModuleSpec: (id) => MODULE_DATABASE.find(m => m.id === id),
-      latitude: store.latitude,
-      monthlyClearness: store.weatherData.monthlyClearness,
-      monthlyTempC: store.weatherData.monthlyTempC,
-      albedo: store.weatherData.albedo,
-      solarAccess: store.solarAccess,
-      solarAccessRun: store.solarAccessRun,
-      annualConsumptionKwh: store.annualConsumptionKwh,
-      totalInverterAcKw: totalInverterAcKw > 0 ? totalInverterAcKw : null,
-      measuredResource: store.weatherData.measuredResource,
-      hourlyWeather: store.weatherData.hourly,
-      ...energyOptionsToYield(store.energyOptions),
-      // Auto horizon from the imported DEM / tall obstructions when the user
-      // hasn't set a manual uniform horizon angle.
-      ...(store.energyOptions.horizonElevationDeg === 0
-        ? { horizonProfile: computeSiteHorizonProfile(store) }
-        : {}),
-    });
-
-    if (y.totalKw === 0) return;
-
-    store.setEnergyResults({
-      calculated: true,
-      lastCalculatedAt: new Date(),
-      annualGenerationMWh: y.annualKwh / 1000,
-      specGenKwhPerKwp: y.specificYield,
-      performanceRatio: y.performanceRatio,
-      // Offset is null when no consumption entered; store 0 and let the UI show "—".
-      energyOffsetPct: y.energyOffsetPct ?? 0,
-      systemKWp: y.totalKw,
-      monthlyBreakdown: y.monthlyKwh.map(kwh => kwh / 1000),
-      model: y.model,
-      simulatedHours: y.simulatedHours,
-      clippingLossPct: y.clippingLossPct,
-      inverterLossPct: y.inverterLossPct,
-      temperatureLossPct: y.temperatureLossPct,
-    });
-  };
-
-  const getTimeSinceCalculation = () => {
-    if (!energyResults.lastCalculatedAt) return '';
-    const minutes = Math.floor((Date.now() - energyResults.lastCalculatedAt.getTime()) / 60000);
-    if (minutes === 0) return 'just now';
-    if (minutes === 1) return '1 minute ago';
-    return `${minutes} minutes ago`;
-  };
+  const battery = store.bessConfig.enabled && store.bessConfig.targetPowerKw > 0
+    ? sizeBESS({
+      application: store.bessConfig.application,
+      targetPowerKw: store.bessConfig.targetPowerKw,
+      targetDurationHours: store.bessConfig.targetDurationHours,
+    })
+    : null;
+  const bestMonth = Math.max(...energyResults.monthlyBreakdown);
 
   return (
     <div style={{ padding: '12px 16px' }}>
-      {/* Module/Inverter Counts */}
-      <div style={{ marginBottom: 16 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
-          <span style={{ color: '#94a3b8', fontSize: 12 }}>Module Quantity</span>
-          <span style={{ color: '#f1f5f9', fontSize: 13, fontWeight: 600 }}>{moduleCount}</span>
-        </div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
-          <span style={{ color: '#94a3b8', fontSize: 12 }}>Inverter Quantity</span>
-          <span style={{ color: '#f1f5f9', fontSize: 13, fontWeight: 600 }}>{inverterCount}</span>
-        </div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
-          <span style={{ color: '#94a3b8', fontSize: 12 }}>Optimizer Quantity</span>
-          <span style={{ color: '#f1f5f9', fontSize: 13, fontWeight: 600 }}>{optimizerCount}</span>
-        </div>
-      </div>
-
-      <div style={{ borderTop: '1px solid #2a2d3a', paddingTop: 16, marginBottom: 16 }} />
+      {!energyResults.calculated && <div className="panel-hint" style={{ marginBottom: 12 }}>Add panels to see how much they generate.</div>}
 
       {/* Energy Results */}
       {energyResults.calculated && (
@@ -134,7 +52,7 @@ export default function EnergyCalculationPanel() {
                   style={{
                     background: 'transparent',
                     border: 'none',
-                    color: '#64748b',
+                    color: '#94a3b8',
                     cursor: 'pointer',
                     padding: 0,
                     display: 'flex',
@@ -150,25 +68,30 @@ export default function EnergyCalculationPanel() {
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
-              <span style={{ color: '#94a3b8', fontSize: 12 }}>Simulation</span>
+              <span style={{ color: '#94a3b8', fontSize: 12 }}>Over 25 years</span>
+              <span style={{ color: '#f1f5f9', fontSize: 13, fontWeight: 600 }}>{energyResults.lifetimeGenerationMWh.toFixed(0)} MWh</span>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
+              <span style={{ color: '#94a3b8', fontSize: 12 }}>Method</span>
               <span style={{ color: energyResults.model === 'hourly-8760' ? '#10b981' : '#94a3b8', fontSize: 12, fontWeight: 600 }}>
                 {energyResults.model === 'hourly-8760' ? `${energyResults.simulatedHours} hourly steps` : '12 representative months'}
               </span>
             </div>
             {energyResults.model === 'hourly-8760' && (
-              <div style={{ fontSize: 10, color: '#64748b', marginBottom: 8 }}>
+              <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 8 }}>
                 Temperature {energyResults.temperatureLossPct.toFixed(1)}% · inverter {energyResults.inverterLossPct.toFixed(1)}% · clipping {energyResults.clippingLossPct.toFixed(1)}%
               </div>
             )}
 
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ color: '#94a3b8', fontSize: 12 }}>Spec Gen</span>
+                <span style={{ color: '#94a3b8', fontSize: 12 }}>Per kWp installed</span>
                 <button
                   style={{
                     background: 'transparent',
                     border: 'none',
-                    color: '#64748b',
+                    color: '#94a3b8',
                     cursor: 'pointer',
                     padding: 0,
                     display: 'flex',
@@ -179,7 +102,7 @@ export default function EnergyCalculationPanel() {
                 </button>
               </div>
               <span style={{ color: '#f1f5f9', fontSize: 13, fontWeight: 600 }}>
-                {energyResults.specGenKwhPerKwp.toFixed(0)} kWh/kWp/year
+                {energyResults.specGenKwhPerKwp.toFixed(0)} kWh a year
               </span>
             </div>
 
@@ -190,7 +113,7 @@ export default function EnergyCalculationPanel() {
                   style={{
                     background: 'transparent',
                     border: 'none',
-                    color: '#64748b',
+                    color: '#94a3b8',
                     cursor: 'pointer',
                     padding: 0,
                     display: 'flex',
@@ -207,12 +130,12 @@ export default function EnergyCalculationPanel() {
 
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ color: '#94a3b8', fontSize: 12 }}>Energy Offset</span>
+                <span style={{ color: '#94a3b8', fontSize: 12 }}>Share of use covered</span>
                 <button
                   style={{
                     background: 'transparent',
                     border: 'none',
-                    color: '#64748b',
+                    color: '#94a3b8',
                     cursor: 'pointer',
                     padding: 0,
                     display: 'flex',
@@ -225,34 +148,44 @@ export default function EnergyCalculationPanel() {
               <span style={{ color: '#10b981', fontSize: 13, fontWeight: 600 }}>
                 {store.annualConsumptionKwh && store.annualConsumptionKwh > 0
                   ? `${energyResults.energyOffsetPct.toFixed(0)} %`
-                  : '—'}
+                  : 'Set use in Savings'}
               </span>
             </div>
+          </div>
+
+          <div className="month-bars" role="img"
+            aria-label={`Generation each month in MWh: ${energyResults.monthlyBreakdown.map((v, i) => `${MONTHS[i]} ${v.toFixed(2)}`).join(', ')}`}>
+            {energyResults.monthlyBreakdown.map((mwh, i) => (
+              <div key={MONTHS[i]} title={`${MONTHS[i]}: ${mwh.toFixed(2)} MWh`}>
+                <span style={{ height: `${bestMonth > 0 ? (mwh / bestMonth) * 64 : 0}px` }} />
+                {MONTHS[i][0]}
+              </div>
+            ))}
           </div>
 
           {/* P50/P90 exceedance band */}
           {exceedance && (
             <div style={{ marginBottom: 12, padding: '10px 12px', background: '#0f0f0f', border: '1px solid #2a2d3a', borderRadius: 6 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
-                <span style={{ color: '#94a3b8', fontSize: 12, fontWeight: 600 }}>Exceedance (bankability)</span>
+                <span style={{ color: '#94a3b8', fontSize: 12, fontWeight: 600 }}>Good and bad years</span>
                 <span title="P90 = the annual energy exceeded in 90% of years. Combined uncertainty of resource, transposition, soiling, degradation and availability."><Info size={12} color="#64748b" /></span>
               </div>
               {[
-                { label: 'P50 (median)', val: exceedance.p50Kwh, color: '#f59e0b' },
-                { label: 'P75', val: exceedance.p75Kwh, color: '#eab308' },
-                { label: 'P90 (bankable)', val: exceedance.p90Kwh, color: '#10b981' },
-                { label: 'P99 (worst-case)', val: exceedance.p99Kwh, color: '#94a3b8' },
+                { label: 'Typical year (P50)', val: exceedance.p50Kwh, color: '#f59e0b' },
+                { label: '3 in 4 years beat this (P75)', val: exceedance.p75Kwh, color: '#eab308' },
+                { label: '9 in 10 years beat this (P90)', val: exceedance.p90Kwh, color: '#10b981' },
+                { label: 'Worst case (P99)', val: exceedance.p99Kwh, color: '#94a3b8' },
               ].map(row => (
                 <div key={row.label} style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 5 }}>
                   <span style={{ color: '#cbd5e1', fontSize: 12 }}>{row.label}</span>
                   <span style={{ color: row.color, fontSize: 13, fontWeight: 600 }}>{(row.val / 1000).toFixed(2)} MWh</span>
                 </div>
               ))}
-              <div style={{ fontSize: 10, color: '#64748b', marginTop: 4 }}>
+              <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 4 }}>
                 σ={(exceedance.sigmaFraction * 100).toFixed(1)}% · P90/P50={exceedance.p90OverP50.toFixed(3)} · {store.weatherData.measuredResource ? 'measured/TMY resource' : 'satellite climatology'}
               </div>
               {store.weatherData.hourly && (
-                <div style={{ fontSize: 10, color: '#10b981', marginTop: 4 }}>
+                <div style={{ fontSize: 11, color: '#10b981', marginTop: 4 }}>
                   Full hourly model · {store.weatherData.hourly.length.toLocaleString()} weather records
                 </div>
               )}
@@ -261,36 +194,10 @@ export default function EnergyCalculationPanel() {
         </>
       )}
 
-      {/* Annual Consumption input (drives Energy Offset) */}
-      <div style={{ marginBottom: 12 }}>
-        <label style={{ color: '#94a3b8', fontSize: 12, display: 'block', marginBottom: 6 }}>
-          Annual Consumption (kWh/year)
-        </label>
-        <input
-          type="number"
-          min={0}
-          placeholder="e.g. 6000"
-          value={store.annualConsumptionKwh ?? ''}
-          onChange={(e) => {
-            const v = e.target.value;
-            store.setAnnualConsumptionKwh(v === '' ? null : Math.max(0, Number(v)));
-          }}
-          style={{
-            width: '100%',
-            padding: '8px 10px',
-            background: '#0f0f0f',
-            border: '1px solid #2a2d3a',
-            borderRadius: 6,
-            color: '#f1f5f9',
-            fontSize: 13,
-          }}
-        />
-      </div>
-
       {/* Solar resource source + TMY import */}
       <div style={{ marginBottom: 12, borderTop: '1px solid #2a2d3a', paddingTop: 12 }}>
         <div style={{ color: '#94a3b8', fontSize: 12, fontWeight: 600, marginBottom: 8 }}>
-          Solar Resource
+          Sun and weather data
         </div>
         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
           <span style={{ color: '#cbd5e1', fontSize: 12 }}>Source</span>
@@ -313,7 +220,7 @@ export default function EnergyCalculationPanel() {
         >
           Import TMY / hourly weather file (CSV)
         </button>
-        <div style={{ fontSize: 10, color: '#64748b', marginTop: 6 }}>
+        <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 6 }}>
           NSRDB PSM3, PVGIS TMY or hourly CSV with GHI. Imported rows run through the full hourly temperature, inverter-efficiency and clipping model.
         </div>
         {importMsg && (
@@ -324,7 +231,7 @@ export default function EnergyCalculationPanel() {
       {/* Battery storage (BESS) */}
       <div style={{ marginBottom: 12, borderTop: '1px solid #2a2d3a', paddingTop: 12 }}>
         <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer' }}>
-          <span style={{ color: '#94a3b8', fontSize: 12, fontWeight: 600 }}>Battery Storage (BESS)</span>
+          <span style={{ color: '#94a3b8', fontSize: 12, fontWeight: 600 }}>Battery storage</span>
           <input type="checkbox" checked={store.bessConfig.enabled}
             onChange={(e) => store.setBessConfig({ enabled: e.target.checked })} />
         </label>
@@ -353,8 +260,24 @@ export default function EnergyCalculationPanel() {
                 onChange={(e) => store.setBessConfig({ targetDurationHours: Math.max(0.5, Number(e.target.value)) })}
                 style={{ width: 70, padding: '3px 8px', background: '#0f0f0f', border: '1px solid #2a2d3a', borderRadius: 6, color: '#f1f5f9', fontSize: 12 }} />
             </div>
-            <div style={{ fontSize: 10, color: '#64748b' }}>
-              Battery racks, PCS, BMS and HVAC are added to the project BOM.
+            {battery && (
+              <div style={{ margin: '8px 0', padding: '8px 10px', background: '#0f0f0f', border: '1px solid #2a2d3a', borderRadius: 6, fontSize: 12 }}>
+                {[
+                  ['Battery to install', `${battery.nominalInstalledEnergyKwh} kWh`],
+                  ['Usable', `${battery.requiredUsableEnergyKwh} kWh`],
+                  ['Power converter', `${battery.pcsPowerRatingKw} kW`],
+                  ['Energy kept', `${battery.roundTripEfficiencyPct}%`],
+                  ['Expected life', `${battery.estimatedCycleLife.toLocaleString('en-IN')} charges`],
+                ].map(([label, value]) => (
+                  <div key={label} style={{ display: 'flex', justifyContent: 'space-between', lineHeight: 1.8 }}>
+                    <span style={{ color: '#94a3b8' }}>{label}</span>
+                    <span style={{ color: '#f1f5f9', fontWeight: 600 }}>{value}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div style={{ fontSize: 11, color: '#94a3b8' }}>
+              The battery and its parts are added to the parts list.
             </div>
           </div>
         )}
@@ -363,7 +286,7 @@ export default function EnergyCalculationPanel() {
       {/* Advanced model options */}
       <div style={{ marginBottom: 12, borderTop: '1px solid #2a2d3a', paddingTop: 12 }}>
         <div style={{ color: '#94a3b8', fontSize: 12, fontWeight: 600, marginBottom: 8 }}>
-          Advanced Model
+          Advanced settings
         </div>
 
         {/* Bifacial */}
@@ -377,7 +300,7 @@ export default function EnergyCalculationPanel() {
         </label>
         {store.energyOptions.bifacialEnabled && (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-            <span style={{ color: '#64748b', fontSize: 11 }}>Bifaciality (0–1)</span>
+            <span style={{ color: '#94a3b8', fontSize: 11 }}>Bifaciality (0–1)</span>
             <input
               type="number" min={0} max={1} step={0.05}
               value={store.energyOptions.bifacialityFactor}
@@ -445,82 +368,6 @@ export default function EnergyCalculationPanel() {
         </div>
       </div>
 
-      {/* Calculate Button */}
-      <button
-        onClick={handleCalculate}
-        disabled={moduleCount === 0}
-        style={{
-          width: '100%',
-          padding: '10px 16px',
-          background: 'transparent',
-          border: '1px solid #171717',
-          borderRadius: 6,
-          color: moduleCount === 0 ? '#64748b' : '#171717',
-          fontSize: 13,
-          fontWeight: 500,
-          cursor: moduleCount === 0 ? 'not-allowed' : 'pointer',
-          transition: 'all 0.2s',
-        }}
-        onMouseEnter={(e) => {
-          if (moduleCount > 0) {
-            e.currentTarget.style.background = '#171717';
-            e.currentTarget.style.color = 'white';
-          }
-        }}
-        onMouseLeave={(e) => {
-          e.currentTarget.style.background = 'transparent';
-          e.currentTarget.style.color = moduleCount === 0 ? '#64748b' : '#171717';
-        }}
-      >
-        {energyResults.calculated ? 'Recalculate Generation' : 'Calculate Generation'}
-      </button>
-
-      {/* PVsyst Export Button */}
-      <button
-        onClick={() => {
-          const csv = store.exportPVsystLayout();
-          const blob = new Blob([csv], { type: 'text/csv' });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = 'pvsyst_layout.csv';
-          a.click();
-          URL.revokeObjectURL(url);
-        }}
-        disabled={moduleCount === 0}
-        style={{
-          width: '100%',
-          padding: '10px 16px',
-          background: 'transparent',
-          border: '1px solid #10b981',
-          borderRadius: 6,
-          color: moduleCount === 0 ? '#64748b' : '#10b981',
-          fontSize: 13,
-          fontWeight: 500,
-          cursor: moduleCount === 0 ? 'not-allowed' : 'pointer',
-          transition: 'all 0.2s',
-          marginTop: 8,
-        }}
-        onMouseEnter={(e) => {
-          if (moduleCount > 0) {
-            e.currentTarget.style.background = '#10b981';
-            e.currentTarget.style.color = 'white';
-          }
-        }}
-        onMouseLeave={(e) => {
-          e.currentTarget.style.background = 'transparent';
-          e.currentTarget.style.color = moduleCount === 0 ? '#64748b' : '#10b981';
-        }}
-      >
-        Export PVsyst CSV
-      </button>
-
-      {/* Last Updated */}
-      {energyResults.calculated && (
-        <div style={{ textAlign: 'center', marginTop: 8, color: '#64748b', fontSize: 11 }}>
-          Last updated {getTimeSinceCalculation()}
-        </div>
-      )}
     </div>
   );
 }

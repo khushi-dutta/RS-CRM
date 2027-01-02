@@ -2,6 +2,7 @@
 // Solar Design Studio — Main Page
 // =============================================================================
 
+import { useStudioStore } from '../../components/solar-studio/hooks/useStudioStore';
 import { useEffect, lazy, Suspense, useState } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Spin } from 'antd';
@@ -17,6 +18,8 @@ import RightPanel from '../../components/solar-studio/panels/RightPanel';
 import SLDView from '../../components/solar-studio/views/SLDView';
 import LocationSelector from '../../components/solar-studio/LocationSelector';
 import ProjectSetupWizard from '../../components/solar-studio/ProjectSetupWizard';
+import AutoStringModal from '../../components/solar-studio/panels/AutoStringModal';
+import StudioBackground from '../../components/solar-studio/StudioBackground';
 import TextFormatToolbar from '../../components/solar-studio/toolbar/TextFormatToolbar';
 import '../../components/solar-studio/StudioStyles.css';
 
@@ -43,8 +46,9 @@ export default function StudioPage() {
   const { pathname } = useLocation();
   const isDemo = pathname.startsWith('/demo');
   const role = useAuthStore((s) => s.user?.role);
-  const store = useDesignStore();
+  const store = useStudioStore();
   const [showLocationSelector, setShowLocationSelector] = useState(false);
+  const [showAutoString, setShowAutoString] = useState(false);
   const [lead, setLead] = useState<Lead | null>(null);
   const [opening, setOpening] = useState<'busy' | 'ready' | 'failed'>('busy');
 
@@ -98,7 +102,8 @@ export default function StudioPage() {
     const timer = setTimeout(() => void store.saveDesign({ quiet: true }), 3000);
     return () => clearTimeout(timer);
   }, [opening, store.isDirty, store.saveFailed, store.roofs, store.obstructions, store.subArrays,
-      store.inverters, store.dimensions, store.textBlocks, store.locationData, store.projectConfig]);
+      store.inverters, store.dimensions, store.textBlocks, store.locationData, store.projectConfig,
+      store.financeOptions, store.annualConsumptionKwh, store.lastSaved]);
 
   // After the first save the address names the design, so reloading the page opens it again
   useEffect(() => {
@@ -143,8 +148,10 @@ export default function StudioPage() {
 
   return (
     <div className="studio-container">
+      <StudioBackground />
       {!store.projectConfig && <ProjectSetupWizard />}
-      
+      {showAutoString && <AutoStringModal onClose={() => setShowAutoString(false)} />}
+
       {store.projectConfig && showLocationSelector && (
         <LocationSelector
           onClose={() => setShowLocationSelector(false)}
@@ -166,7 +173,7 @@ export default function StudioPage() {
           aria-hidden={!store.mobileDrawer}
         />
 
-        <LeftToolbar />
+        <LeftToolbar onOpenAutoString={() => setShowAutoString(true)} />
         <TextFormatToolbar />
 
         <div className="studio-canvas-area">
@@ -175,7 +182,7 @@ export default function StudioPage() {
           {store.viewMode === '3d' && (
             <Suspense fallback={
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
-                <div style={{ color: '#64748b', fontSize: 14 }}>Loading 3D View...</div>
+                <div style={{ color: '#94a3b8', fontSize: 14 }}>Loading 3D View...</div>
               </div>
             }>
               <ThreeJSView />
@@ -187,7 +194,7 @@ export default function StudioPage() {
           {store.viewMode === 'cad' && (
             <Suspense fallback={
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
-                <div style={{ color: '#64748b', fontSize: 14 }}>Loading CAD Editor...</div>
+                <div style={{ color: '#94a3b8', fontSize: 14 }}>Loading CAD Editor...</div>
               </div>
             }>
               <CADEditorView />
@@ -195,7 +202,7 @@ export default function StudioPage() {
           )}
         </div>
 
-        <RightPanel />
+        <RightPanel onOpenLocation={() => setShowLocationSelector(true)} onOpenAutoString={() => setShowAutoString(true)} />
       </div>
 
       {/* Mobile bottom navigation — only visible on small screens (CSS controlled) */}
@@ -215,7 +222,7 @@ export default function StudioPage() {
               className={`mobile-nav-view-btn ${store.viewMode === mode ? 'active' : ''}`}
               onClick={() => store.setViewMode(mode)}
             >
-              {mode.toUpperCase()}
+              {mode === 'sld' ? 'Wiring' : mode.toUpperCase()}
             </button>
           ))}
         </div>

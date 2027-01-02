@@ -40,11 +40,13 @@ function getDistance3D(a: Point3D, b: Point3D): number {
 /**
  * Calculates the exact 3D physical wire length required for a string,
  * taking into account panel spacing, roof drops, and distance to the inverter.
+ * A string that ends in a DC box stops `boxToInverterM` short of the inverter.
  */
 export function calculateStringWireLength3D(
   store: any,
   inverter: DesignInverter,
-  stringData: DesignString
+  stringData: DesignString,
+  boxToInverterM = 0,
 ): number {
   if (!stringData.moduleIds || stringData.moduleIds.length === 0) {
     return 0; // Empty string
@@ -78,9 +80,10 @@ export function calculateStringWireLength3D(
   if (modulePts.length === 0) return 0;
 
   let totalDistance = 0;
+  const homeRun = (pt: Point3D) => Math.max(0, getDistance3D(invPt, pt) - boxToInverterM);
 
   // Path 1: Inverter to First Module (Positive home run)
-  totalDistance += getDistance3D(invPt, modulePts[0]);
+  totalDistance += homeRun(modulePts[0]);
 
   // Path 2: Module to Module daisy chain
   for (let i = 0; i < modulePts.length - 1; i++) {
@@ -88,7 +91,7 @@ export function calculateStringWireLength3D(
   }
 
   // Path 3: Last Module back to Inverter (Negative return run)
-  totalDistance += getDistance3D(modulePts[modulePts.length - 1], invPt);
+  totalDistance += homeRun(modulePts[modulePts.length - 1]);
 
   // Apply a 20% Routing Slack factor (for corners, bends, conduits)
   const ROUTING_SLACK_FACTOR = 1.20;

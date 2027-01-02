@@ -280,7 +280,7 @@ export default function LocationSelector({ onClose, onLocationSelect, initial }:
           {selectedLocation ? (
             <><span style={{ color: '#f59e0b', fontWeight: 600 }}>📍 </span>{selectedLocation.address}</>
           ) : (
-            <span style={{ color: '#404040' }}>No location selected yet</span>
+            <span style={{ color: '#94a3b8' }}>No location selected yet</span>
           )}
         </div>
         <div style={{ display: 'flex', gap: 10, flexShrink: 0 }}>
@@ -302,7 +302,7 @@ export default function LocationSelector({ onClose, onLocationSelect, initial }:
             style={{
               background: selectedLocation ? '#f59e0b' : '#1e2030',
               border: 'none', borderRadius: 6,
-              padding: '8px 22px', color: selectedLocation ? '#000' : '#404040',
+              padding: '8px 22px', color: selectedLocation ? '#000' : '#94a3b8',
               fontSize: 13, fontWeight: 600,
               cursor: selectedLocation ? 'pointer' : 'not-allowed',
               transition: 'all 0.15s',

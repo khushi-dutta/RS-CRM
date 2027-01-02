@@ -12,6 +12,7 @@
 // world → screen manually (screen Y-down) so text renders upright.
 // =============================================================================
 
+import { useStudioStore } from '../hooks/useStudioStore';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Stage, Layer, Line, Circle, Arc, Text, Rect, Ellipse } from 'react-konva';
 import type Konva from 'konva';
@@ -22,7 +23,7 @@ import {
 import { parseDxf, computeBounds, cadNextId, type CadEntity, type CadLayer, type Pt } from '../engine/DxfReader';
 import { serializeCad } from '../engine/CadDxfSerialize';
 import { exportLayoutDxf } from '../engine/LayoutDxfExport';
-import { useDesignStore, MODULE_DATABASE } from '../store/designStore';
+import { MODULE_DATABASE } from '../store/designStore';
 
 type CadTool = 'select' | 'pan' | 'line' | 'circle' | 'polyline' | 'text' | 'arc';
 
@@ -34,7 +35,7 @@ const ACI: Record<number, string> = {
 const aciHex = (c?: number, layerColor = 7): string => ACI[c ?? layerColor] ?? ACI[layerColor] ?? '#e5e7eb';
 
 export default function CADEditorView() {
-  const store = useDesignStore();
+  const store = useStudioStore();
   const wrapRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [size, setSize] = useState({ w: 800, h: 600 });

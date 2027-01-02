@@ -22,29 +22,86 @@ import {
 } from '../store/designStore';
 import { calculateStringWireLength3D, calculateAcCableRoute3D } from './WireRoutingEngine';
 import { generateStructure, resolveMountingConfig, generateBOM } from './MountingStructureEngine';
-import { dcSystemVoltage, generateSLDConfiguration } from '../../../utils/sld-calculator';
+import { acBreakerType, calculateProtectionDevices, dcSystemVoltage, generateSLDConfiguration, sizeAcBreaker, sizeConductor, type AcBreaker } from '../../../utils/sld-calculator';
+import { RESISTIVITY } from './WireSizeCalc';
 import { calculateAuxPowerSizing } from './AuxPowerUpsEngine';
-import { calculate3PhaseVoltageDrop, calculateShortCircuitFaultLevel } from './ThreePhaseElectrical';
+import { calculateShortCircuitFaultLevel } from './ThreePhaseElectrical';
 import { checkSelectivity } from './ProtectionCoordination';
+import { cableLabel, sizeMainCable, type MainCable } from './AcCableSizing';
 import { calculateArcFlashHazard } from './ArcFlashEngine';
 import { calculateRadialLoadFlow } from './LoadFlowEngine';
 import { sizeBESS } from './BESSEngine';
 import { calculateTrenchingAndConduit } from './CableRoutingEngine';
 import { calculateEnclosureThermalSizing } from './ThermalEnclosureEngine';
 
+/** The AC side as it stands in the parts list, for the wiring diagram. */
+export interface AcPlan {
+  inverterCount: number;
+  /** From each inverter to its AC box */
+  tail: { sizeMm2: number; runs: number; ratedCurrentA: number; lengthM: number; voltageDropPct: number };
+  /** From the AC box, or the main breaker, to the grid */
+  main: { cable: MainCable; lengthM: number };
+  /** Missing with one inverter, whose AC box holds it */
+  mainBreaker?: AcBreaker & { type: string };
+  /** The breaker in the AC box, and the earth-leakage breaker, by inverter type */
+  boxes: Record<string, AcBreaker & { type: string; rccb: string }>;
+}
+
+/** The DC side as it stands in the parts list, for the wiring diagram. */
+export interface DcPlan {
+  stringCable: { sizeMm2: number; lengthM: number; voltageDropPct: number };
+  /** From the DC box to one inverter with this many strings. Missing when each string has an input
+   *  of its own, because the string cables then carry on through the box to the inverter. */
+  mainCableFor: (spec: any, strings: number, panelsPerString: number) => (ReturnType<typeof sizeConductor> & { lengthM: number }) | undefined;
+  /** The protection of one inverter with this many strings. No main breaker means it does not need one. */
+  devicesFor: (spec: any, strings: number) => { fuseA: number; isolatorA: number; mainBreaker?: { ratingA: number; type: string } };
+}
+
+/** From the DC box to its inverter, where the strings are joined in the box (m) */
+const DC_MAIN_M = 15;
+const joinsStrings = (spec: any, strings: number) => strings > (spec?.mpptCount || 2);
+
+/** The checks made while the parts list is worked out. Each is missing when the design does not need it. */
+export interface EngineeringStudy {
+  lowVoltage?: {
+    cable: MainCable;
+    breaker: AcBreaker;
+    runM: number;
+    shortCircuit: ReturnType<typeof calculateShortCircuitFaultLevel>;
+    selectivity: ReturnType<typeof checkSelectivity>;
+    arcFlash: ReturnType<typeof calculateArcFlashHazard>;
+    loadFlow: ReturnType<typeof calculateRadialLoadFlow>;
+    maxLoadingPct: number;
+    totalLossKw: number;
+  };
+  ac?: AcPlan;
+  dc?: DcPlan;
+  trench?: ReturnType<typeof calculateTrenchingAndConduit>;
+  cooling?: ReturnType<typeof calculateEnclosureThermalSizing>;
+  battery?: ReturnType<typeof sizeBESS>;
+}
+
+/** Taken from the parts list itself, so the two always agree. */
+export function getEngineeringStudy(store: any): EngineeringStudy {
+  const study: EngineeringStudy = {};
+  generateUnifiedProjectBOM(store, study);
+  return study;
+}
+
 function round(val: number, decimals: number = 1): number {
   const factor = Math.pow(10, decimals);
   return Math.round(val * factor) / factor;
 }
 
-/**
- * Generates a comprehensive, bankable engineering Bill of Materials for the entire project.
- */
 /** Datasheet efficiencies are stored as fractions (0.984), some as percentages (98.4). */
 const percent = (value: number | undefined, fallback: number) =>
   Number((!value ? fallback : value <= 1 ? value * 100 : value).toFixed(2));
 
-export function generateUnifiedProjectBOM(store: any): BOMItem[] {
+/**
+ * Generates a comprehensive, bankable engineering Bill of Materials for the entire project.
+ * The engineering checks behind it are left in `study`.
+ */
+export function generateUnifiedProjectBOM(store: any, study: EngineeringStudy = {}): BOMItem[] {
   const items: BOMItem[] = [];
 
   // ─── 0. System Capacity & Basic Metrics ──────────────────────────────────────
@@ -138,13 +195,17 @@ export function generateUnifiedProjectBOM(store: any): BOMItem[] {
   // ─── 3. BOS — DC Wiring & Connectors ─────────────────────────────────────────
   let totalDcWireMeters = 0;
   let totalStrings = 0;
+  let stringCable: DcPlan['stringCable'] | undefined;
 
   if (effectiveInverters && effectiveInverters.length > 0) {
     for (const inv of effectiveInverters) {
       if (inv.strings && inv.strings.length > 0) {
+        // The main DC cable covers the last stretch of joined strings
+        const spec = INVERTER_DATABASE.find(i => i.id === inv.inverterSpecId);
+        const boxToInverterM = joinsStrings(spec, Math.ceil(inv.strings.length / (inv.quantity || 1))) ? DC_MAIN_M : 0;
         for (const str of inv.strings) {
           totalStrings++;
-          const len = calculateStringWireLength3D(store, inv, str);
+          const len = calculateStringWireLength3D(store, inv, str, boxToInverterM);
           totalDcWireMeters += len > 0 ? len : 25;
         }
       } else {
@@ -181,6 +242,7 @@ export function generateUnifiedProjectBOM(store: any): BOMItem[] {
     }
     const actualDropV = (2 * rho * runM * impp) / wireSize;
     const actualDropPct = vmpp > 0 ? round((actualDropV / vmpp) * 100, 2) : 0;
+    stringCable = { sizeMm2: wireSize, lengthM: runM, voltageDropPct: actualDropPct };
     const unitWt = wireSize >= 10 ? 0.10 : wireSize >= 6 ? 0.075 : 0.055;
     items.push({
       category: 'BOS - DC Wiring & Connectors',
@@ -216,86 +278,189 @@ export function generateUnifiedProjectBOM(store: any): BOMItem[] {
       vmpp: primaryModuleSpec?.vmpp || 41.5,
       isc: primaryModuleSpec?.isc || 13.85,
       impp: primaryModuleSpec?.impp || 13.01,
-      tempCoeffVoc: primaryModuleSpec?.tempCoeffVoc || -0.0028
+      tempCoeffVoc: primaryModuleSpec?.tempCoeffVoc || -0.0028,
+      maxSeriesFuse: primaryModuleSpec?.maxSeriesFuse,
     };
-    const invSpecs: any = {
-      capacityKw: primaryInverterSpec?.capacityKw || systemKw,
-      maxInputVoltage: primaryInverterSpec?.maxInputVoltage || 1000,
-      mpptCount: primaryInverterSpec?.mpptCount || 2,
-      phase: /three|triple|3/i.test(String(primaryInverterSpec?.phase ?? '')) ? 'Three' : 'Single'
-    };
+    const electricalSpecs = (spec: any): any => ({
+      capacityKw: spec?.capacityKw || systemKw,
+      maxInputVoltage: spec?.maxInputVoltage || 1000,
+      mpptCount: spec?.mpptCount || 2,
+      phase: /three|triple|3/i.test(String(spec?.phase ?? '')) ? 'Three' : 'Single'
+    });
+    const invSpecs = electricalSpecs(primaryInverterSpec);
     
     const sldConfig = generateSLDConfiguration(systemKw, totalModules, panelSpecs, invSpecs);
     const invCount = effectiveInverterCount;
 
-    // DC Combiner Box
-    const dcdbDesc = totalStrings <= 2 ? '2 IN 2 OUT' : totalStrings <= 4 ? '4 IN 4 OUT' : totalStrings <= 6 ? '6 IN 6 OUT' : '8 IN 8 OUT';
-    items.push({
-      category: 'BOS - Protection & Switchgear',
-      description: `DC Combiner Box (DCDB) ${dcdbDesc} with IP65 Polycarbonate Enclosure, ${dcSystemVoltage(invSpecs.maxInputVoltage)}V DC Fuses, Isolator & Type II SPD`,
-      make: 'Elmex / Hensel / Havells',
-      unit: 'Nos',
-      quantity: invCount,
-      unitWeightKg: 3.5,
-      totalWeightKg: round(invCount * 3.5),
-      notes: 'Compliant with IEC 61439-2 / IS 16242. Includes string overcurrent protection and surge arrestors.'
-    });
+    const hasGroundMount = store.subArrays.some((sa: any) =>
+      sa.templateType === 'ground_mount'
+      || ['fixed_tilt_single', 'fixed_tilt_double', 'sat_single_axis'].includes(sa.mountingConfig?.structureType));
 
-    // AC Distribution Box
-    const acdbRating = systemKw <= 5 ? '32A' : systemKw <= 15 ? '63A' : systemKw <= 30 ? '100A' : systemKw <= 60 ? '160A' : '250A';
-    items.push({
-      category: 'BOS - Protection & Switchgear',
-      description: `AC Distribution Box (ACDB) ${acdbRating} (${invSpecs.phase}-Phase) with IP65 Enclosure, Type II SPD, MCB/MCCB & Indication Lamps`,
-      make: 'Havells / Schneider / ABB / Siemens',
-      unit: 'Nos',
-      quantity: invCount,
-      unitWeightKg: 5.0,
-      totalWeightKg: round(invCount * 5.0),
-      notes: 'Compliant with IS 732 / IEC 60947. Provides AC grid isolation and over-voltage surge protection.'
+    // The main cable carries what all the inverters can put out together, from the
+    // AC box beside them to the grid. Its length is that of the farthest inverter's route.
+    const acRoute = calculateAcCableRoute3D(store);
+    const isThree = invSpecs.phase === 'Three';
+    const vll = isThree ? 400 : 230;
+    const pf = 0.95;
+    const inverterKw = [...inverterCountsBySpec.values()].reduce((sum, { spec, count }) => sum + spec.capacityKw * count, 0) || systemKw;
+    const mainCurrentA = (inverterKw * 1000) / (isThree ? Math.sqrt(3) * vll * pf : vll * pf);
+    const mainRunM = acRoute.totalM > 0 ? Math.max(...acRoute.perInverterM) : 35;
+    const mainCable = sizeMainCable({
+      currentA: mainCurrentA, lengthM: mainRunM, voltageV: vll, isThreePhase: isThree, powerFactor: pf, maxDropPct: 2,
+      laying: hasGroundMount ? 'bundled' : 'tray',
     });
+    const tailCable = sldConfig.acCables[0];
 
-    // Individual SLD protection switchgear devices
-    if (sldConfig.protectionDevices) {
-      for (const dev of sldConfig.protectionDevices) {
-        items.push({
-          category: 'BOS - Protection & Switchgear',
-          description: `${dev.type} Switchgear — ${dev.location} (${dev.rating})`,
-          make: 'Havells / Schneider / ABB / L&T',
-          unit: 'Nos',
-          quantity: dev.quantity || 1,
-          unitWeightKg: dev.type === 'MCCB' ? 1.5 : 0.3,
-          totalWeightKg: round((dev.quantity || 1) * (dev.type === 'MCCB' ? 1.5 : 0.3)),
-          notes: `Standard compliance: ${dev.standard || 'IS / IEC'}`
-        });
+    // One inverter's box holds the main breaker. Several have a box each, and a main breaker after them.
+    const mainBreaker = sizeAcBreaker(mainCurrentA, mainCable.ratedCurrentA);
+    const tripNote = ({ ratingA, tripA }: AcBreaker) => (tripA < ratingA ? ` Set its overload trip to ${tripA} A to protect the cable.` : '');
+
+    const protectionOf = (spec: any, strings: number) => {
+      const specs = electricalSpecs(spec);
+      return calculateProtectionDevices({
+        ...sldConfig.stringConfig, stringsInParallel: strings, dcCombinerRequired: joinsStrings(specs, strings),
+      }, specs, panelSpecs);
+    };
+    const mainDcCableFor: DcPlan['mainCableFor'] = (spec, strings, panelsPerString) => joinsStrings(spec, strings)
+      ? {
+        ...sizeConductor(panelSpecs.impp * strings, panelSpecs.isc * strings * 1.25, DC_MAIN_M, panelSpecs.vmpp * panelsPerString, 1, 2),
+        lengthM: DC_MAIN_M,
       }
+      : undefined;
+    if (stringCable) {
+      study.dc = {
+        stringCable,
+        mainCableFor: mainDcCableFor,
+        devicesFor: (spec, strings) => {
+          const devices = protectionOf(spec, strings);
+          const find = (location: string) => devices.find(dev => dev.location.startsWith(location));
+          const amps = (location: string) => parseInt(find(location)?.rating ?? '', 10) || 0; // ratings start with "250A"
+          const main = find('DC Main Circuit Breaker');
+          return {
+            fuseA: amps('DC String Fuse'), isolatorA: amps('DC Isolator'),
+            mainBreaker: main && { ratingA: amps('DC Main Circuit Breaker'), type: main.type },
+          };
+        },
+      };
+    }
+
+    const TAIL_M = 3;
+    const acPlan: AcPlan = {
+      inverterCount: invCount,
+      tail: {
+        sizeMm2: tailCable.sizeMm2, runs: tailCable.runs, ratedCurrentA: tailCable.ratedCurrentA, lengthM: TAIL_M,
+        voltageDropPct: round((tailCable.voltageDrop * TAIL_M) / (tailCable.length || TAIL_M), 2),
+      },
+      main: { cable: mainCable, lengthM: mainRunM },
+      // A combined breaker is never one of the small kind
+      mainBreaker: invCount > 1 ? { ...mainBreaker, type: mainBreaker.ratingA > 1600 ? 'ACB' : 'MCCB' } : undefined,
+      boxes: {},
+    };
+    study.ac = acPlan;
+
+    // Every inverter has a DC box and an AC box, with devices sized for the strings on it.
+    // What is inside a box is named in its line and not listed again. The same box or
+    // device on several inverters makes one line.
+    const perInverter = new Map<string, BOMItem>();
+    const addPerInverter = (description: string, make: string, unitWt: number, quantity: number, notes: string) => {
+      const total = quantity + (perInverter.get(description)?.quantity ?? 0);
+      perInverter.set(description, {
+        category: 'BOS - Protection & Switchgear', description, make, unit: 'Nos',
+        quantity: total, unitWeightKg: unitWt, totalWeightKg: round(total * unitWt), notes,
+      });
+    };
+    const mainDcCables = new Map<string, BOMItem>(); // inverters with the same cable make one line
+    for (const { spec, inverters } of inverterCountsBySpec.values()) {
+      const specs = electricalSpecs(spec);
+      const isSpecThree = specs.phase === 'Three';
+      const inverterA = (specs.capacityKw * 1000) / (isSpecThree ? Math.sqrt(3) * 400 * pf : 230 * pf);
+      const breaker = invCount > 1 ? sizeAcBreaker(inverterA, tailCable.ratedCurrentA) : mainBreaker;
+      const breakerType = acBreakerType(breaker.ratingA);
+
+      for (const inv of inverters) {
+        const units = inv.quantity || 1;
+        const strings = inv.strings?.length || Math.max(1, Math.round((units * specs.capacityKw) / 3.5));
+        const stringsPerUnit = Math.ceil(strings / units);
+        const wiredPanels = (inv.strings ?? []).reduce((sum: number, str: any) => sum + str.moduleIds.length, 0);
+        const mainDc = mainDcCableFor(spec, stringsPerUnit, wiredPanels / strings || 14);
+        if (mainDc) {
+          const description = `DC Main Cable ${cableLabel(mainDc.runs, mainDc.sizeMm2)} (1-Core Copper, ${dcSystemVoltage(specs.maxInputVoltage)}V DC, Red & Black) — DC box to inverter`;
+          const metres = units * mainDc.runs * 2 * DC_MAIN_M + (mainDcCables.get(description)?.quantity ?? 0);
+          const unitWt = round((8.96 * mainDc.sizeMm2 * 1.25) / 1000, 2);
+          mainDcCables.set(description, {
+            category: 'BOS - DC Wiring & Connectors', description, make: 'Polycab / Siechem / Apar / KEI', unit: 'mtr',
+            quantity: metres, unitWeightKg: unitWt, totalWeightKg: round(metres * unitWt),
+            notes: `Carries the joined strings of one inverter, up to ${round(mainDc.ratedCurrentA)} A. Allows ${DC_MAIN_M} m from each box to its inverter, `
+              + `positive and negative${mainDc.runs > 1 ? `, with ${mainDc.runs} cables side by side for each` : ''}. Sized for under 1% voltage drop. Check the distance on site.`,
+          });
+        }
+        const devices = protectionOf(spec, stringsPerUnit);
+        const ratingOf = (location: string) => devices.find(dev => dev.location.startsWith(location))?.rating;
+        acPlan.boxes[spec.id] = { ...breaker, type: breakerType, rccb: ratingOf('RCCB') ?? '' };
+        const inBoxes = ['DC String Fuse', 'DC Isolator', 'DC Surge', 'AC Circuit Breaker', 'AC Surge'];
+
+        const ways = Math.ceil(stringsPerUnit / 2) * 2; // boxes come with an even number
+        addPerInverter(
+          `DC Combiner Box (DCDB) ${ways} IN ${ways} OUT with IP65 Polycarbonate Enclosure, ${stringsPerUnit} DC String Fuses (${ratingOf('DC String Fuse')}), `
+            + `DC Isolator (${ratingOf('DC Isolator')}) & SPD (${ratingOf('DC Surge')})`,
+          'Elmex / Hensel / Havells', 3.5, units,
+          'Compliant with IEC 61439-2 / IS 16242. Fuses, isolator and surge protection come inside the box.',
+        );
+        addPerInverter(
+          `AC Distribution Box (ACDB) ${breaker.ratingA}A (${specs.phase}-Phase) with IP65 Enclosure, `
+            + `AC Circuit Breaker (${breakerType} ${breaker.ratingA}A, ${isSpecThree ? '4-pole' : '2-pole'}), SPD (${ratingOf('AC Surge')}) & Indication Lamps`,
+          'Havells / Schneider / ABB / Siemens', 5, units,
+          `Compliant with IS 732 / IEC 60947. Breaker and surge protection come inside the box.${tripNote(breaker)}`,
+        );
+        for (const dev of devices.filter(d => !inBoxes.some(name => d.location.startsWith(name)))) {
+          addPerInverter(
+            `${dev.type} Switchgear — ${dev.location} (${dev.rating})`, 'Havells / Schneider / ABB / L&T',
+            dev.type === 'MCCB' ? 1.5 : 0.3, dev.quantity * units, `Standard compliance: ${dev.standard || 'IS / IEC'}`,
+          );
+        }
+      }
+    }
+    items.push(...mainDcCables.values(), ...perInverter.values());
+
+    if (acPlan.mainBreaker) {
+      const { ratingA, isEnough, type } = acPlan.mainBreaker;
+      items.push({
+        category: 'BOS - Protection & Switchgear',
+        description: `Main AC Breaker ${ratingA}A ${type} (${isThree ? '4-pole' : '2-pole'}, ${vll}V, 36 kA) — combines all inverters before the grid`,
+        make: 'Havells / Schneider / ABB / L&T',
+        unit: 'Nos',
+        quantity: 1,
+        notes: `IEC 60947-2. All ${invCount} inverters give ${round(mainCurrentA)} A, and the breaker is sized for 1.25 times that.${tripNote(mainBreaker)}`
+          + (isEnough ? '' : ' Too small: no single low-voltage breaker carries this much. Plan a transformer.'),
+      });
     }
 
     // ─── 5. BOS — AC Wiring ────────────────────────────────────────────────────
-    // AC run lengths are measured from the actual inverter positions on the
-    // canvas (run to nearest wall + vertical drop + meter-room allowance)
-    // instead of the previous fixed 35m estimate. Falls back to estimates
-    // when no inverters are placed on the canvas yet.
-    if (sldConfig.acCables) {
-      const acRoute = calculateAcCableRoute3D(store);
-      const measuredGridRunM = acRoute.totalM > 0 ? acRoute.totalM : 35;
-      const routeNote = acRoute.totalM > 0 ? acRoute.note : 'Estimated (no inverter positions placed yet)';
-      for (const acCable of sldConfig.acCables) {
-        const isInverterTail = acCable.location.includes('Inverter to');
-        // Inverter→ACDB: short tail, ACDB mounted adjacent to each inverter.
-        const len = isInverterTail ? invCount * 3 : round(measuredGridRunM);
-        const isArmoured = acCable.cableSize.toLowerCase().includes('armoured') || systemKw > 10;
-        const unitWt = acCable.cableSize.includes('25') ? 0.65 : acCable.cableSize.includes('16') ? 0.45 : acCable.cableSize.includes('10') ? 0.30 : 0.20;
+    {
+      const cores = isThree ? 4 : 3;
+      const armour = systemKw > 10 ? ', Armoured XLPE' : '';
+      const addCable = (label: string, sizeMm2: number, location: string, metres: number, notes: string) => {
+        // Copper, and about a quarter more for the insulation and sheath
+        const unitWt = round((8.96 * sizeMm2 * cores * 1.25) / 1000, 2);
         items.push({
           category: 'BOS - AC Wiring',
-          description: `AC Power Cable ${acCable.cableSize} (${acCable.type}${isArmoured ? ', Armoured XLPE' : ''}) — ${acCable.location}`,
+          description: `AC Power Cable ${label} (${cores}-Core Copper, 1100V${armour}) — ${location}`,
           make: 'Polycab / Havells / Finolex / KEI',
           unit: 'mtr',
-          quantity: len,
+          quantity: round(metres),
           unitWeightKg: unitWt,
-          totalWeightKg: round(len * unitWt),
-          notes: `Sized for max voltage drop < ${acCable.voltageDrop || 1}% per IS 8130 / IEC 60228. ${isInverterTail ? 'ACDB adjacent to inverter (3m tail each).' : routeNote}.`
+          totalWeightKg: round(metres * unitWt),
+          notes,
         });
-      }
+      };
+      addCable(tailCable.cableSize, tailCable.sizeMm2, tailCable.location, invCount * TAIL_M * tailCable.runs,
+        `Carries ${round(tailCable.ratedCurrentA)} A per inverter. ACDB adjacent to inverter (${TAIL_M}m tail each).`);
+
+      const { runs, sizeMm2, ratedCurrentA, voltageDrop } = mainCable;
+      addCable(cableLabel(runs, sizeMm2), sizeMm2, 'AC Cable (ACDB to Grid)', mainRunM * runs,
+        `${runs > 1 ? `${runs} cables side by side, ${round(mainRunM)} m each, ${hasGroundMount ? 'bundled' : 'in a single layer on a tray'}. ` : ''}`
+        + `Carries ${round(ratedCurrentA)} A for ${round(mainCurrentA)} A. Voltage drop ${voltageDrop.voltageDropPct}% (limit 2%). `
+        + `${acRoute.totalM > 0 ? acRoute.note : 'Estimated (no inverter positions placed yet)'}.`);
     }
 
     // ─── 5B. Electrical Analysis — SC study, coordination, arc-flash, load-flow ─
@@ -304,34 +469,15 @@ export function generateUnifiedProjectBOM(store: any): BOMItem[] {
     // IEEE-1584-style arc-flash hazard — turning the switchgear BOM lines into
     // engineering-verified selections.
     {
-      const acRouteEl = calculateAcCableRoute3D(store);
-      const runM = acRouteEl.totalM > 0 ? acRouteEl.totalM : 35;
-      const isThree = invSpecs.phase === 'Three';
-      const vll = isThree ? 400 : 230;
-      const pf = 0.95;
-      const systemCurrentA = (systemKw * 1000) / (isThree ? Math.sqrt(3) * vll * pf : vll * pf);
-
-      // Cu cable table: [size mm², ampacity A, resistance Ω/km]
-      const CABLES: Array<[number, number, number]> = [
-        [4, 32, 4.61], [6, 41, 3.08], [10, 57, 1.83], [16, 76, 1.15],
-        [25, 101, 0.727], [35, 125, 0.524], [50, 151, 0.387], [70, 192, 0.268], [95, 232, 0.193],
-      ];
-      const chosen = CABLES.find(c => c[1] >= systemCurrentA * 1.25) || CABLES[CABLES.length - 1];
-
-      const vd = calculate3PhaseVoltageDrop({
-        voltageLineToLineV: vll, currentA: systemCurrentA, lengthM: runM,
-        resistanceOhmsPerKm: chosen[2], powerFactor: pf, maxAllowableVDPct: 2,
-      });
-
-      const cableROhms = (chosen[2] * runM) / 1000;
+      const cableROhms = (mainCable.resistanceOhmsPerKm * mainRunM) / 1000;
+      const cableXOhms = (0.08 * mainRunM) / 1000 / mainCable.runs;
       const sc = calculateShortCircuitFaultLevel({
         voltageLineToLineV: vll, sourceMva: 1.0, transformerImpedancePct: 5,
-        cableResistanceOhms: cableROhms, cableReactanceOhms: (0.08 * runM) / 1000,
+        cableResistanceOhms: cableROhms, cableReactanceOhms: cableXOhms,
         switchgearIcuKa: 36,
       });
 
-      const mainRatingA = parseInt(acdbRating) || 63;
-      const invCurrentA = systemCurrentA / Math.max(invCount, 1);
+      const invCurrentA = mainCurrentA / Math.max(invCount, 1);
       const sel = checkSelectivity({
         downstreamDevice: {
           id: 'inv-mcb', name: 'Inverter MCB', type: 'mccb-thermal-mag',
@@ -340,7 +486,7 @@ export function generateUnifiedProjectBOM(store: any): BOMItem[] {
         },
         upstreamDevice: {
           id: 'main-mccb', name: 'Main MCCB', type: 'mccb-thermal-mag',
-          nominalCurrentA: mainRatingA, magneticPickupIm: 8, breakingCapacityKa: 36,
+          nominalCurrentA: mainBreaker.ratingA, thermalPickupIr: mainBreaker.tripA / mainBreaker.ratingA, magneticPickupIm: 8, breakingCapacityKa: 36,
         },
         maxFaultCurrentA: sc.shortCircuitCurrentIscKa * 1000,
       });
@@ -351,7 +497,7 @@ export function generateUnifiedProjectBOM(store: any): BOMItem[] {
       });
 
       // Radial load-flow: grid (slack) → ACDB → inverter tails.
-      const kwPerInv = systemKw / Math.max(invCount, 1);
+      const kwPerInv = inverterKw / Math.max(invCount, 1);
       const lf = calculateRadialLoadFlow({
         buses: [
           { id: 'grid', name: 'Grid POC', type: 'slack', nominalVoltageV: vll },
@@ -362,16 +508,20 @@ export function generateUnifiedProjectBOM(store: any): BOMItem[] {
           })),
         ],
         branches: [
-          { id: 'main', fromBusId: 'grid', toBusId: 'acdb', resistanceOhms: cableROhms, reactanceOhms: (0.08 * runM) / 1000, ratedCurrentA: chosen[1] },
+          { id: 'main', fromBusId: 'grid', toBusId: 'acdb', resistanceOhms: cableROhms, reactanceOhms: cableXOhms, ratedCurrentA: mainCable.ratedCurrentA },
           ...Array.from({ length: Math.max(invCount, 1) }, (_, i) => ({
             id: `tail${i}`, fromBusId: 'acdb', toBusId: `inv${i}`,
-            resistanceOhms: (3.08 * 3) / 1000, ratedCurrentA: 41,
+            resistanceOhms: (RESISTIVITY.copper * TAIL_M) / (tailCable.sizeMm2 * tailCable.runs), ratedCurrentA: tailCable.ratedCurrentA,
           })),
         ],
         slackBusId: 'grid',
       });
       const maxLoading = lf.isConverged ? Math.max(...lf.branchResults.map(b => b.loadingPct)) : 0;
       const totalLossKw = lf.isConverged ? lf.branchResults.reduce((s, b) => s + b.activeLossKw, 0) : 0;
+      study.lowVoltage = {
+        cable: mainCable, breaker: mainBreaker, runM: mainRunM, shortCircuit: sc, selectivity: sel, arcFlash: arc, loadFlow: lf,
+        maxLoadingPct: maxLoading, totalLossKw,
+      };
 
       items.push({
         category: 'BOS - Protection & Switchgear',
@@ -391,7 +541,7 @@ export function generateUnifiedProjectBOM(store: any): BOMItem[] {
         unit: 'Lot',
         quantity: 1,
         notes: `Isc @ ACDB ${sc.shortCircuitCurrentIscKa} kA (Icu 36 kA ${sc.isSwitchgearCompliant ? 'OK' : 'EXCEEDED'}, margin ${sc.safetyMarginPct}%). `
-          + `Main run ${chosen[0]} mm² Cu: ΔV ${vd.voltageDropPct}% (${vd.isCompliant ? '≤2% OK' : 'OVER LIMIT'}, max ${vd.maxLengthM} m). `
+          + `Main run ${cableLabel(mainCable.runs, mainCable.sizeMm2)} Cu: ΔV ${mainCable.voltageDrop.voltageDropPct}% (${mainCable.voltageDrop.isCompliant ? '≤2% OK' : 'OVER LIMIT'}, max ${mainCable.voltageDrop.maxLengthM} m). `
           + `Selectivity MCB↔MCCB: ${sel.coordinationStatus} `
           + `Load-flow: ${lf.isConverged ? `max branch loading ${round(maxLoading)}%, AC losses ${round(totalLossKw * 100) / 100} kW` : 'did not converge'}.`,
       });
@@ -401,19 +551,22 @@ export function generateUnifiedProjectBOM(store: any): BOMItem[] {
     // Ground-mount AC/DC runs go underground: size the conduit for the actual
     // conductor bundle (NEC 40% fill), and quantify excavation, sand bedding
     // and warning tape from the measured route length.
-    const hasGroundMount = store.subArrays.some((sa: any) =>
-      sa.templateType === 'ground_mount'
-      || ['fixed_tilt_single', 'fixed_tilt_double', 'sat_single_axis'].includes(sa.mountingConfig?.structureType));
     if (hasGroundMount) {
-      const acRouteTr = calculateAcCableRoute3D(store);
-      const trenchLen = Math.max(15, acRouteTr.totalM > 0 ? acRouteTr.totalM : 35);
-      const trench = calculateTrenchingAndConduit({
+      const trenchLen = Math.max(15, acRoute.totalM > 0 ? acRoute.totalM : 35);
+      // Single cores by size (mm): a heavy cable no longer fits where a light one did
+      const coreMm = mainCable.sizeMm2 >= 95 ? 19 : mainCable.sizeMm2 >= 70 ? 17 : mainCable.sizeMm2 >= 50 ? 15 : 14;
+      const fillConduits = (conduits: number) => calculateTrenchingAndConduit({
         trenchLengthM: trenchLen,
         conductors: [
-          { name: 'AC phase Cu/XLPE', quantity: invSpecs.phase === 'Three' ? 4 : 2, outerDiameterMm: 14 },
+          { name: 'AC phase Cu/XLPE', quantity: (isThree ? 4 : 2) * Math.ceil(mainCable.runs / conduits), outerDiameterMm: coreMm },
           { name: 'Earth continuity', quantity: 1, outerDiameterMm: 9 },
         ],
       });
+      let conduits = 1;
+      while (conduits < mainCable.runs && !fillConduits(conduits).isConduitFillCompliant) conduits++;
+      const trench = fillConduits(conduits);
+      for (const t of trench.bom) if (t.category === 'Underground Conduit') t.quantity *= conduits;
+      study.trench = trench;
       for (const t of trench.bom) {
         items.push({
           category: 'BOS - Civil & Trenching',
@@ -421,7 +574,7 @@ export function generateUnifiedProjectBOM(store: any): BOMItem[] {
           make: 'On-site Civil / Standard HDPE',
           unit: t.unit,
           quantity: t.quantity,
-          notes: `Conduit ${trench.selectedConduitTradeSize}, fill ${trench.actualConduitFillPct}% (${trench.isConduitFillCompliant ? 'NEC OK' : 'OVER-FILL'}). Trench ${trenchLen} m.`,
+          notes: `${conduits > 1 ? `${conduits} conduits` : 'Conduit'} ${trench.selectedConduitTradeSize}, fill ${trench.actualConduitFillPct}% (${trench.isConduitFillCompliant ? 'NEC OK' : 'OVER-FILL'}). Trench ${trenchLen} m.`,
         });
       }
     }
@@ -444,6 +597,7 @@ export function generateUnifiedProjectBOM(store: any): BOMItem[] {
             : (primaryInverterSpec?.efficiency || 0.98),
         }],
       });
+      study.cooling = thermal;
       if (thermal.recommendedCoolingMethod !== 'natural-convection') {
         const isHvac = thermal.recommendedCoolingMethod === 'active-hvac-refrigeration';
         items.push({
@@ -468,6 +622,7 @@ export function generateUnifiedProjectBOM(store: any): BOMItem[] {
         targetPowerKw: store.bessConfig.targetPowerKw,
         targetDurationHours: store.bessConfig.targetDurationHours,
       });
+      study.battery = bess;
       for (const b of bess.bom) {
         items.push({
           category: 'BESS - Energy Storage',

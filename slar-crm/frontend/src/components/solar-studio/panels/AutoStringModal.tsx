@@ -1,9 +1,10 @@
+import { useStudioStore } from '../hooks/useStudioStore';
 import { useState } from 'react';
 import { X, Info } from 'lucide-react';
-import { useDesignStore, INVERTER_DATABASE } from '../store/designStore';
+import { INVERTER_DATABASE } from '../store/designStore';
 
 export default function AutoStringModal({ onClose }: { onClose: () => void }) {
-  const store = useDesignStore();
+  const store = useStudioStore();
   const [stringingMethod, setStringingMethod] = useState<'overload' | 'equal'>('overload');
   const [orientationMethod, setOrientationMethod] = useState<'single' | 'mixed'>('single');
   const [selectedInverter, setSelectedInverter] = useState<string>('auto');
@@ -26,7 +27,7 @@ export default function AutoStringModal({ onClose }: { onClose: () => void }) {
   }));
 
   const inverterOptions = [
-    { value: 'auto', label: 'Auto-add best inverter', isExisting: false },
+    { value: 'auto', label: 'Pick the best one for me', isExisting: false },
     ...existingInverters,
     ...availableInverters
   ];
@@ -54,7 +55,7 @@ export default function AutoStringModal({ onClose }: { onClose: () => void }) {
       }}>
         {/* Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24, borderBottom: '1px solid #e2e8f0', paddingBottom: 16 }}>
-          <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600, color: '#0f172a' }}>Auto String - Advance Settings</h2>
+          <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600, color: '#0f172a' }}>Wire the panels automatically</h2>
           <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}>
             <X size={20} />
           </button>
@@ -62,7 +63,7 @@ export default function AutoStringModal({ onClose }: { onClose: () => void }) {
 
         {/* Stringing Method */}
         <div style={{ marginBottom: 24 }}>
-          <label style={{ display: 'block', fontSize: 14, color: '#64748b', marginBottom: 12 }}>Choose Stringing Method</label>
+          <label style={{ display: 'block', fontSize: 14, color: '#64748b', marginBottom: 12 }}>How to group the panels</label>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', color: '#0f172a', fontWeight: 500 }}>
               <input 
@@ -72,7 +73,7 @@ export default function AutoStringModal({ onClose }: { onClose: () => void }) {
                 onChange={() => setStringingMethod('overload')}
                 style={{ width: 18, height: 18, accentColor: '#2563eb' }}
               />
-              Overload MPPT to its maximum <Info size={14} color="#94a3b8" />
+              As many as each input takes <Info size={14} color="#94a3b8" />
             </label>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', color: '#0f172a', fontWeight: 500 }}>
               <input 
@@ -82,14 +83,14 @@ export default function AutoStringModal({ onClose }: { onClose: () => void }) {
                 onChange={() => setStringingMethod('equal')}
                 style={{ width: 18, height: 18, accentColor: '#2563eb' }}
               />
-              Equal String <Info size={14} color="#94a3b8" />
+              Same number in every string <Info size={14} color="#94a3b8" />
             </label>
           </div>
         </div>
 
         {/* Orientation Method */}
         <div style={{ marginBottom: 24 }}>
-          <label style={{ display: 'block', fontSize: 14, color: '#64748b', marginBottom: 12 }}>Choose String Orientation Method</label>
+          <label style={{ display: 'block', fontSize: 14, color: '#64748b', marginBottom: 12 }}>Panels that face different ways</label>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', color: '#0f172a', fontWeight: 500 }}>
               <input 
@@ -99,7 +100,7 @@ export default function AutoStringModal({ onClose }: { onClose: () => void }) {
                 onChange={() => setOrientationMethod('single')}
                 style={{ width: 18, height: 18, accentColor: '#2563eb' }}
               />
-              Single Orientation String (Recommended) <Info size={14} color="#94a3b8" />
+              Keep apart (recommended) <Info size={14} color="#94a3b8" />
             </label>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', color: '#0f172a', fontWeight: 500 }}>
               <input 
@@ -109,14 +110,14 @@ export default function AutoStringModal({ onClose }: { onClose: () => void }) {
                 onChange={() => setOrientationMethod('mixed')}
                 style={{ width: 18, height: 18, accentColor: '#2563eb' }}
               />
-              Mixed Orientation String <Info size={14} color="#94a3b8" />
+              Allow in one string <Info size={14} color="#94a3b8" />
             </label>
           </div>
         </div>
 
         {/* Inverter Selection */}
         <div style={{ marginBottom: 32 }}>
-          <label style={{ display: 'block', fontSize: 14, color: '#64748b', marginBottom: 12 }}>Select Inverter</label>
+          <label style={{ display: 'block', fontSize: 14, color: '#64748b', marginBottom: 12 }}>Inverter</label>
           <select 
             value={selectedInverter} 
             onChange={(e) => setSelectedInverter(e.target.value)}
@@ -140,7 +141,7 @@ export default function AutoStringModal({ onClose }: { onClose: () => void }) {
             onClick={handleApply}
             style={{ flex: 1, padding: '10px 0', border: 'none', backgroundColor: '#3b82f6', color: '#fff', borderRadius: 6, fontWeight: 600, cursor: 'pointer' }}
           >
-            Apply
+            Wire the panels
           </button>
         </div>
       </div>
