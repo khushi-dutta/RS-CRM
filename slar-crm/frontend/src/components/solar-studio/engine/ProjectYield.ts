@@ -1,4 +1,4 @@
-import { MODULE_DATABASE, getEffectiveInverters, getTotalInverterCapacityKw, getWiredSubArrays, useDesignStore } from '../store/designStore';
+import { MODULE_DATABASE, getEffectiveInverters, getTotalInverterCapacityKw, getWiredSubArrays, type DesignStoreState } from '../store/designStore';
 import { aggregateSystemYield, energyOptionsToYield } from './SystemYield';
 import { computeSiteHorizonProfile } from './HorizonProfileEngine';
 
@@ -6,7 +6,7 @@ import { computeSiteHorizonProfile } from './HorizonProfileEngine';
  * Yearly generation of the whole design, from its tilt, direction, shading, weather and inverters.
  * Every figure on screen and in the reports comes from here, so they always agree. Panels left unwired give nothing. Null without panels.
  */
-export function calculateProjectYield(state: ReturnType<typeof useDesignStore.getState>) {
+export function calculateProjectYield(state: DesignStoreState) {
   const { weatherData, energyOptions } = state;
   const subArrays = getWiredSubArrays(state.inverters, state.subArrays);
   if (!subArrays.some(sa => sa.modules.length > 0)) return null;

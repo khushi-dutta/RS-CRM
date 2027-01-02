@@ -29,6 +29,7 @@ import { generateSLDConfiguration, SLDConfiguration } from '../../utils/sld-calc
 import SLDViewer from '../../components/solar-designer/SLDViewer';
 import { invertersNeeded, joinInverterModel, MAX_DC_PER_AC } from '@slar-crm/shared';
 import { errorText, saveFile } from '../../lib/documents';
+import { quoteEnergyKwh } from '../../utils/quote-energy';
 import type { DesignSummary } from '../../components/solar-studio/store/designStore';
 import { useShareProposal } from '../../components/proposal/useShareProposal';
 
@@ -333,8 +334,7 @@ export default function SolarDesigner() {
     const { systemKw, tariff } = state;
     // Panel count
     const panelCount = Math.ceil(systemKw * 1000 / selectedPanel.wattage - 1e-6); // 6.6 kW of 550 W is 12 panels, not 13
-    // Annual generation: Delhi default 5.5 PSH, 80% PR
-    const annualKwh = Math.round(systemKw * 5.5 * 0.80 * 365);
+    const annualKwh = quoteEnergyKwh(systemKw, design);
     const annualSavings = Math.round(annualKwh * tariff);
 
     // Cost lines from admin Solar Config + Billing Settings
@@ -429,7 +429,7 @@ export default function SolarDesigner() {
           paybackYears, irr: irrVal, lifetimeSavings, co2Tonnes, treesEquivalent, emi, costLines });
   }, [state.systemKw, state.panelBrand, state.panelModel, state.inverterBrand, state.inverterModel, state.inverterCount,
       state.tariff, state.subsidyScheme, state.loanEnabled, state.loanAmount, state.loanRate,
-      state.loanTenure, state.tariffEscalation, proposalConfig]);
+      state.loanTenure, state.tariffEscalation, proposalConfig, design?.annualKwh, design?.systemKw]);
 
   const runLayout = useCallback(() => {
     if (state.roofSections.length === 0) return;
@@ -681,6 +681,11 @@ export default function SolarDesigner() {
                   description={`It is priced for ${state.panelCount} × ${selectedPanel.brand} ${selectedPanel.model} (${selectedPanel.wattage} W). Check that the panel and system size are what you want to sell.`}
                 />
               )}
+              <Text type="secondary" className="max-w-md">
+                {design.annualKwh
+                  ? 'The yearly energy comes from this design.'
+                  : 'The yearly energy is a standard estimate. Save this design again in the 3D studio to use its own figure.'}
+              </Text>
               <Button onClick={() => navigate(studioLink)}>Edit in 3D Studio</Button>
             </div>
           ) : (

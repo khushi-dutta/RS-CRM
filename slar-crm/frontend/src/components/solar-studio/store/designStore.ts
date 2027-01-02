@@ -19,6 +19,7 @@ import type {
 import { uid, pointInPolygon, polygonArea } from '../utils/geometry';
 import { generateStructure, resolveMountingConfig } from '../engine/MountingStructureEngine';
 import { relayoutSubArrayModules } from '../engine/PlacementEngine';
+import { calculateProjectYield } from '../engine/ProjectYield';
 import { parseTMY, type HourlyWeatherRecord } from '../engine/TMYImport';
 import { parseElevationCsv, TerrainSurface } from '../engine/TerrainSurface';
 
@@ -327,7 +328,7 @@ export function getTotalInverterCapacityKw(inverters: DesignInverter[]): number 
 
 // ─── Store State Interface ───────────────────────────────────────────────────
 
-interface DesignStoreState {
+export interface DesignStoreState {
   projectId: string | null;
   projectName: string;
   projectConfig: { type: 'residential' | 'commercial' | 'utility'; defaultModuleId: string; defaultInverterId: string; } | null;
@@ -717,6 +718,8 @@ export interface DesignSummary {
   systemKw: number;
   /** The panel used most. */
   panel: { brand: string; model: string; wattage: number } | null;
+  /** Yearly energy as the studio works it out. Missing in designs saved before it was kept. */
+  annualKwh?: number | null;
 }
 
 export function summarizeDesign(subArrays: DesignSubArray[]): DesignSummary {
@@ -737,7 +740,10 @@ export function summarizeDesign(subArrays: DesignSubArray[]): DesignSummary {
 function getSavedDesign(s: DesignStoreState) {
   return {
     ...Object.fromEntries(SAVED_FIELDS.map((key) => [key, s[key]])),
-    summary: summarizeDesign(getWiredSubArrays(s.inverters, s.subArrays)),
+    summary: {
+      ...summarizeDesign(getWiredSubArrays(s.inverters, s.subArrays)),
+      annualKwh: calculateProjectYield(s)?.annualKwh ?? null,
+    },
   };
 }
 

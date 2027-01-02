@@ -1,6 +1,8 @@
 import { message } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { dcSystemVoltage } from '../../../../utils/sld-calculator';
+import { api } from '../../../../lib/api';
+import { useAuthStore } from '../../../../store/authStore';
 import { calculateProjectYield } from '../../engine/ProjectYield';
 import { INVERTER_DATABASE, MODULE_DATABASE, getEffectiveInverters, getWiredSubArrays, summarizeDesign, shortestString, useDesignStore } from '../designStore';
 
@@ -84,6 +86,21 @@ it('gives the stand-in wiring of an unwired design even strings', () => {
     .flatMap(inv => inv.strings.map(s => s.moduleIds.length));
   expect(sizes.reduce((a, b) => a + b, 0)).toBe(297);
   expect(Math.max(...sizes) - Math.min(...sizes)).toBeLessThanOrEqual(1);
+});
+
+it('saves the yearly energy the studio shows, for the quote', async () => {
+  const warn = vi.spyOn(message, 'warning').mockReturnValue(undefined as any);
+  const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { data: { project: { id: 'd1', name: 'D' } } } });
+  const token = useAuthStore.getState().accessToken;
+  useAuthStore.setState({ accessToken: 'test' } as any);
+  wire([3, 200], 'overload');
+  useDesignStore.setState({ locationData: { address: '', lat: 28.6, lng: 77.2, elevation: 0, imageUrl: '' } as any });
+  const shown = calculateProjectYield(useDesignStore.getState())!.annualKwh;
+  await useDesignStore.getState().saveDesign({ quiet: true });
+  expect((post.mock.calls[0][1] as any).designData.summary).toMatchObject({ panelCount: 200, annualKwh: shown });
+  useAuthStore.setState({ accessToken: token } as any);
+  post.mockRestore();
+  warn.mockRestore();
 });
 
 it('leaves unwired panels out of the energy and the quote', () => {
